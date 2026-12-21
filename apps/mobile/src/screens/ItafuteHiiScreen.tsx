@@ -116,44 +116,56 @@ export function ItafuteHiiScreen({ lang, onSelectListing, onStartRequest }: Itaf
     return scoreB - scoreA;
   });
 
+  const isInitialEmpty = !brief && !loading && matches.length === 0 && !errorMsg;
+
   return (
     <ScrollView
       style={styles.container}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[styles.content, isInitialEmpty && styles.contentCentered]}
       showsVerticalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled"
     >
-      {/* Ultra-Clean Minimalist Header (Perplexity / Apple style — zero colored banners) */}
-      <View style={styles.headerBlock}>
-        <Text style={styles.heroTitle}>
-          {lang === 'sw' ? 'Unatafuta nini?' : 'What are you looking for?'}
-        </Text>
-        <Text style={styles.heroSub}>{t.hiiSubtitle}</Text>
-      </View>
+      {/* Centered Modern AI Welcome & Prompt Composer (ChatGPT / Perplexity style) */}
+      <View style={[styles.promptStage, isInitialEmpty && styles.promptStageCentered]}>
+        <View style={[styles.headerBlock, isInitialEmpty && styles.headerBlockCentered]}>
+          {isInitialEmpty ? (
+            <View style={styles.aiEmblem}>
+              <Ionicons name="sparkles" size={22} color="#1D4ED8" />
+            </View>
+          ) : null}
+          <Text style={[styles.heroTitle, isInitialEmpty && styles.heroTitleCentered]}>
+            {lang === 'sw' ? 'Unatafuta nini?' : 'What are you looking for?'}
+          </Text>
+          <Text style={[styles.heroSub, isInitialEmpty && styles.heroSubCentered]}>
+            {t.hiiSubtitle}
+          </Text>
+        </View>
 
-      {/* Sleek Single-Surface Monochrome Prompt Bar with Circular Send Button */}
-      <View style={styles.composerBar}>
-        <TextInput
-          style={styles.input}
-          value={query}
-          onChangeText={setQuery}
-          placeholder={t.hiiPlaceholder}
-          placeholderTextColor="#9CA3AF"
-          multiline
-          returnKeyType="search"
-          onSubmitEditing={runQuery}
-        />
-        <TouchableOpacity
-          style={[styles.sendCircle, (!query.trim() || loading) && styles.btnDisabled]}
-          onPress={runQuery}
-          disabled={!query.trim() || loading}
-          activeOpacity={0.8}
-        >
-          {loading ? (
-            <ActivityIndicator size="small" color="#FFFFFF" />
-          ) : (
-            <Ionicons name="arrow-up" size={18} color="#FFFFFF" />
-          )}
-        </TouchableOpacity>
+        {/* Elevated Modern Prompt Composer */}
+        <View style={styles.composerBar}>
+          <TextInput
+            style={styles.input}
+            value={query}
+            onChangeText={setQuery}
+            placeholder={t.hiiPlaceholder}
+            placeholderTextColor="#94A3B8"
+            multiline
+            returnKeyType="search"
+            onSubmitEditing={runQuery}
+          />
+          <TouchableOpacity
+            style={[styles.sendCircle, (!query.trim() || loading) && styles.btnDisabled]}
+            onPress={runQuery}
+            disabled={!query.trim() || loading}
+            activeOpacity={0.85}
+          >
+            {loading ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : (
+              <Ionicons name="arrow-up" size={18} color="#FFFFFF" />
+            )}
+          </TouchableOpacity>
+        </View>
       </View>
 
       {errorMsg ? <Text style={styles.errorText}>{errorMsg}</Text> : null}
@@ -454,46 +466,85 @@ const styles = StyleSheet.create({
     gap: 22,
     paddingBottom: 56,
   },
+  contentCentered: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    paddingTop: 0,
+    paddingBottom: 72,
+  },
+  promptStage: {
+    gap: 16,
+  },
+  promptStageCentered: {
+    gap: 22,
+  },
   headerBlock: {
     gap: 6,
   },
+  headerBlockCentered: {
+    alignItems: 'center',
+    gap: 10,
+  },
+  aiEmblem: {
+    width: 48,
+    height: 48,
+    borderRadius: 16,
+    backgroundColor: '#EFF6FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 2,
+  },
   heroTitle: {
-    fontSize: 28,
-    lineHeight: 34,
+    fontSize: 26,
+    lineHeight: 32,
     fontWeight: '700',
-    letterSpacing: -0.6,
-    color: '#111111',
+    letterSpacing: -0.5,
+    color: '#0F172A',
+  },
+  heroTitleCentered: {
+    textAlign: 'center',
   },
   heroSub: {
     fontSize: 14,
     lineHeight: 20,
-    color: '#717171',
+    color: '#64748B',
+  },
+  heroSubCentered: {
+    textAlign: 'center',
+    maxWidth: 300,
   },
   composerBar: {
     flexDirection: 'row',
     alignItems: 'flex-end',
-    backgroundColor: '#F5F5F5',
-    borderRadius: 20,
-    paddingLeft: 16,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    paddingLeft: 18,
     paddingRight: 8,
-    paddingVertical: 8,
+    paddingVertical: 9,
     gap: 10,
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.07,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 3,
   },
   input: {
     flex: 1,
     fontSize: 15,
     lineHeight: 21,
-    color: '#111111',
-    minHeight: 40,
-    maxHeight: 110,
-    paddingVertical: 6,
+    color: '#0F172A',
+    minHeight: 42,
+    maxHeight: 120,
+    paddingVertical: 7,
     textAlignVertical: 'top',
   },
   sendCircle: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: '#111111',
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#1D4ED8',
     alignItems: 'center',
     justifyContent: 'center',
   },
