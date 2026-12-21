@@ -131,7 +131,6 @@ export function DiscoveryFeedSection({
   }
 
   const hasAnyContent =
-    feed.videosAndReels.length > 0 ||
     feed.newFromConnectedShops.length > 0 ||
     feed.trendingProducts.length > 0 ||
     feed.sponsoredProducts.length > 0 ||
@@ -141,56 +140,7 @@ export function DiscoveryFeedSection({
 
   return (
     <View style={styles.wrapper}>
-      {/* 1. Product Videos & Instagram Reels Carousel */}
-      {feed.videosAndReels.length > 0 ? (
-        <View style={styles.shelf}>
-          <View style={styles.shelfHeader}>
-            <View style={{ gap: 2 }}>
-              <Text style={styles.shelfTitle}>{t.discoverVideosTitle}</Text>
-              <Text style={styles.shelfSub}>{t.discoverVideosSub}</Text>
-            </View>
-          </View>
-
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelfRow}>
-            {feed.videosAndReels.map((video) => (
-              <TouchableOpacity
-                key={video.mediaId}
-                style={styles.reelCard}
-                onPress={() => setActiveVideo(video)}
-                activeOpacity={0.85}
-              >
-                <Image source={{ uri: video.thumbnailUrl }} style={styles.reelImage} resizeMode="cover" />
-                <View style={styles.reelOverlay}>
-                  <View style={styles.reelTopRow}>
-                    <View style={styles.reelPill}>
-                      <Ionicons name="play" size={10} color="#FFFFFF" />
-                      <Text style={styles.reelPillText}>
-                        {video.mediaProductType === 'REELS' ? t.reelBadge : t.videoBadge}
-                      </Text>
-                    </View>
-                    <View style={styles.reelCountPill}>
-                      <Text style={styles.reelPillText}>
-                        {video.products.length} {lang === 'sw' ? 'bidhaa' : video.products.length === 1 ? 'item' : 'items'}
-                      </Text>
-                    </View>
-                  </View>
-
-                  <View style={styles.reelBottom}>
-                    <Text style={styles.reelShop} numberOfLines={1}>
-                      {video.seller.shopName}
-                    </Text>
-                    <Text style={styles.reelCaption} numberOfLines={2}>
-                      {video.products[0]?.title || video.caption}
-                    </Text>
-                  </View>
-                </View>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
-        </View>
-      ) : null}
-
-      {/* 2. Sponsored Products (Clearly Labelled) */}
+      {/* 1. Sponsored Products (Clearly Labelled) */}
       {renderHorizontalShelf(t.discoverSponsoredTitle, feed.sponsoredProducts, { sponsored: true })}
 
       {/* 3. New from Connected Shops */}

@@ -90,6 +90,7 @@ export function HomeScreen({
   const [searchText, setSearchText] = useState('');
   const [district, setDistrict] = useState<string>('');
   const [category, setCategory] = useState<string>('');
+  const [bannerIdx, setBannerIdx] = useState(0);
   const [sort, setSort] = useState<'price_asc' | 'price_desc'>('price_asc');
   const [results, setResults] = useState<ListingWithSeller[]>([]);
   const [discoveryFeed, setDiscoveryFeed] = useState<DiscoveryFeedResponse | null>(null);
@@ -201,7 +202,7 @@ export function HomeScreen({
         </View>
       </View>
 
-      {/* 5 Clean Quick-Action Tiles (Shop · Videos · Ask AI · Scan · Deals) */}
+      {/* 5 Clean Quick-Action Tiles (Shop · Trending · Ask AI · Scan · Deals) */}
       <View style={styles.quickTileRow}>
         <TouchableOpacity
           style={[styles.quickTile, { backgroundColor: '#EFF6FF' }]}
@@ -218,13 +219,13 @@ export function HomeScreen({
         <TouchableOpacity
           style={[styles.quickTile, { backgroundColor: '#EFF6FF' }]}
           onPress={() => {
-            setCategory('');
+            setCategory('fashion');
             setSearchText('');
           }}
           activeOpacity={0.8}
         >
-          <Ionicons name="play-circle-outline" size={22} color="#1D4ED8" />
-          <Text style={styles.quickTileLabel}>{lang === 'sw' ? 'Video' : 'Videos'}</Text>
+          <Ionicons name="flame-outline" size={22} color="#1D4ED8" />
+          <Text style={styles.quickTileLabel}>{lang === 'sw' ? 'Maarufu' : 'Trending'}</Text>
         </TouchableOpacity>
 
         <TouchableOpacity
@@ -253,6 +254,68 @@ export function HomeScreen({
           <Ionicons name="pricetag-outline" size={22} color="#D97706" />
           <Text style={styles.quickTileLabel}>{lang === 'sw' ? 'Ofa' : 'Deals'}</Text>
         </TouchableOpacity>
+      </View>
+
+      {/* Classic Royal-Blue Feature Banner + Pagination Dots (Inspiration Match) */}
+      <View style={styles.bannerWrap}>
+        {(() => {
+          const slides = [
+            {
+              lines: lang === 'sw' ? ['Pata Bidhaa', 'Linganisha Bei', 'Nunua Tanzania'] : ['Find Products', 'Compare Shops', 'Shop Tanzania'],
+              cta: lang === 'sw' ? 'Gundua Sasa' : 'Explore Now',
+              image: 'https://images.unsplash.com/photo-1483985988355-763728e1935b?w=500&q=80',
+              onPress: () => setCategory('fashion'),
+            },
+            {
+              lines: lang === 'sw' ? ['Piga Picha', 'Tafuta Sawa', 'Pata Haraka'] : ['Snap a Photo', 'Match Local', 'Shop Fast'],
+              cta: lang === 'sw' ? 'Tafuta kwa Picha' : 'Scan Now',
+              image: 'https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=500&q=80',
+              onPress: onOpenVisual,
+            },
+            {
+              lines: lang === 'sw' ? ['Uliza ITAFUTE', 'Pata Ushauri', 'Bei Halisi TZ'] : ['Ask ITAFUTE AI', 'Live TZ Prices', 'Trusted Shops'],
+              cta: lang === 'sw' ? 'Uliza AI' : 'Ask Assistant',
+              image: 'https://images.unsplash.com/photo-1548036328-c9fa89d128fa?w=500&q=80',
+              onPress: onOpenHii,
+            },
+          ];
+          const slide = slides[bannerIdx % slides.length];
+          return (
+            <>
+              <TouchableOpacity
+                style={styles.promoBanner}
+                onPress={slide.onPress}
+                activeOpacity={0.9}
+              >
+                <View style={styles.promoLeft}>
+                  <View style={{ gap: 2 }}>
+                    {slide.lines.map((line) => (
+                      <Text key={line} style={styles.promoHeadline}>
+                        {line}
+                      </Text>
+                    ))}
+                  </View>
+                  <View style={styles.promoCta}>
+                    <Text style={styles.promoCtaText}>{slide.cta}</Text>
+                    <Ionicons name="arrow-forward" size={14} color="#0F172A" />
+                  </View>
+                </View>
+                <Image source={{ uri: slide.image }} style={styles.promoImage} resizeMode="cover" />
+              </TouchableOpacity>
+
+              <View style={styles.dotsRow}>
+                {slides.map((_, idx) => (
+                  <TouchableOpacity
+                    key={idx}
+                    onPress={() => setBannerIdx(idx)}
+                    style={[styles.dot, bannerIdx === idx && styles.dotActive]}
+                    hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+                  />
+                ))}
+              </View>
+            </>
+          );
+        })()}
       </View>
 
       {/* Popular Categories Visual Strip */}
@@ -514,6 +577,69 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '600',
     color: '#0F172A',
+  },
+  bannerWrap: {
+    gap: 10,
+  },
+  promoBanner: {
+    flexDirection: 'row',
+    backgroundColor: '#1340A8',
+    borderRadius: 20,
+    overflow: 'hidden',
+    minHeight: 148,
+    shadowColor: '#1340A8',
+    shadowOpacity: 0.16,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 3,
+  },
+  promoLeft: {
+    flex: 1,
+    padding: 18,
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  promoHeadline: {
+    fontSize: 18,
+    lineHeight: 22,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    letterSpacing: -0.2,
+  },
+  promoCta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 6,
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+  },
+  promoCtaText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  promoImage: {
+    width: 132,
+    height: '100%',
+  },
+  dotsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  dot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#CBD5E1',
+  },
+  dotActive: {
+    width: 18,
+    backgroundColor: '#1D4ED8',
   },
   popCatHeader: {
     flexDirection: 'row',

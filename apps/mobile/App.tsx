@@ -215,6 +215,22 @@ export default function App() {
               })
             : TABS.map((tab) => {
                 const focused = activeTab === tab.key;
+                const isCenterScan = tab.key === 'visual';
+                if (isCenterScan) {
+                  return (
+                    <TouchableOpacity
+                      key={tab.key}
+                      style={styles.centerTabItem}
+                      onPress={() => setActiveTab(tab.key)}
+                      activeOpacity={0.85}
+                    >
+                      <View style={styles.centerActionBtn}>
+                        <Ionicons name="scan-outline" size={20} color="#FFFFFF" />
+                        <Text style={styles.centerActionLabel}>{t[tab.labelKey]}</Text>
+                      </View>
+                    </TouchableOpacity>
+                  );
+                }
                 return (
                   <TouchableOpacity
                     key={tab.key}
@@ -370,11 +386,36 @@ const styles = StyleSheet.create({
   },
   tabItem: {
     flex: 1,
-    height: 52,
+    height: 54,
     alignItems: 'center',
     justifyContent: 'center',
     gap: TOKENS.space[1],
     position: 'relative',
+  },
+  centerTabItem: {
+    flex: 1.15,
+    height: 54,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  centerActionBtn: {
+    backgroundColor: '#1D4ED8',
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 1,
+    shadowColor: '#1D4ED8',
+    shadowOpacity: 0.24,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 3,
+  },
+  centerActionLabel: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
   tabRule: {
     position: 'absolute',
