@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
@@ -54,6 +54,7 @@ export default function App() {
   const [checkoutOffer, setCheckoutOffer] = useState<ListingWithSeller | null>(null);
   const [requestPrefill, setRequestPrefill] = useState<RequestPrefill | null>(null);
   const [ordersRefreshSignal, setOrdersRefreshSignal] = useState(0);
+  const [accountSheetOpen, setAccountSheetOpen] = useState(false);
 
   const t = I18N_STRINGS[lang];
   const sw = lang === 'sw';
@@ -90,68 +91,59 @@ export default function App() {
       <SafeAreaView style={styles.root} edges={['top', 'bottom']}>
         <StatusBar style="dark" />
 
-        {/* Refined Top Header */}
+        {/* Inspiration Mockup Clean Header: Bold ITAFUTE logo + crisp Bell, Bag & Account icons */}
         <View style={styles.header}>
-          <TouchableOpacity style={styles.brandBlock} onPress={() => setRole(null)} activeOpacity={0.75}>
+          <TouchableOpacity
+            style={styles.brandBlock}
+            onPress={() => {
+              if (role === 'customer') setActiveTab('home');
+              else setSellerTab('inventory');
+            }}
+            activeOpacity={0.75}
+          >
             <View style={styles.logoMark}>
-              <Ionicons name="bag-handle" size={17} color="#FFFFFF" />
-              <View style={styles.logoSpark} />
-            </View>
-            <View style={styles.brandTextCol}>
-              <Text style={styles.wordmark}>{t.appName}</Text>
-              <View style={styles.locationRow}>
-                <View style={[styles.liveDot, role === 'seller' && { backgroundColor: '#1D4ED8' }]} />
-                <Text style={styles.cityLabel}>
-                  {role === 'seller'
-                    ? authenticatedSeller
-                      ? authenticatedSeller.shopName
-                      : sw
-                        ? 'Kituo cha Muuzaji'
-                        : 'Seller Studio'
-                    : 'Dar es Salaam · TZ'}
-                </Text>
+              <Ionicons name="bag-handle" size={18} color="#FFFFFF" />
+              <View style={styles.logoLens}>
+                <Ionicons name="search" size={9} color="#1D4ED8" />
               </View>
             </View>
+            <Text style={styles.wordmark}>ITAFUTE</Text>
           </TouchableOpacity>
 
-          <View style={styles.headerRight}>
-            <View style={styles.roleSwitchTrack}>
-              <TouchableOpacity
-                style={[styles.roleSwitchBtn, role === 'customer' && styles.roleSwitchBtnActive]}
-                onPress={() => setRole('customer')}
-                activeOpacity={0.8}
-              >
-                <Ionicons
-                  name="bag-outline"
-                  size={13}
-                  color={role === 'customer' ? '#1D4ED8' : '#64748B'}
-                />
-                <Text style={[styles.roleSwitchText, role === 'customer' && styles.roleSwitchTextActive]}>
-                  {sw ? 'Nunua' : 'Shop'}
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.roleSwitchBtn, role === 'seller' && styles.roleSwitchBtnActive]}
-                onPress={() => setRole('seller')}
-                activeOpacity={0.8}
-              >
-                <Ionicons
-                  name="storefront-outline"
-                  size={13}
-                  color={role === 'seller' ? '#1D4ED8' : '#64748B'}
-                />
-                <Text style={[styles.roleSwitchText, role === 'seller' && styles.roleSwitchTextActive]}>
-                  {sw ? 'Uza' : 'Sell'}
-                </Text>
-              </TouchableOpacity>
-            </View>
+          <View style={styles.headerIcons}>
+            <TouchableOpacity
+              style={styles.headerIconBtn}
+              onPress={() => {
+                if (role === 'customer') setActiveTab('requests');
+                else setSellerTab('requests');
+              }}
+              activeOpacity={0.7}
+            >
+              <Ionicons name="notifications-outline" size={23} color="#0F172A" />
+              <View style={styles.notifDot} />
+            </TouchableOpacity>
 
             <TouchableOpacity
-              style={styles.langCircleBtn}
-              onPress={() => setLang((l) => (l === 'en' ? 'sw' : 'en'))}
+              style={styles.headerIconBtn}
+              onPress={() => {
+                if (role === 'customer') setActiveTab('orders');
+                else setSellerTab('orders');
+              }}
+              activeOpacity={0.7}
+            >
+              <Ionicons name="cart-outline" size={24} color="#0F172A" />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.accountAvatarBtn}
+              onPress={() => setAccountSheetOpen(true)}
               activeOpacity={0.75}
             >
-              <Text style={styles.langCircleText}>{lang.toUpperCase()}</Text>
+              <Ionicons
+                name={role === 'seller' ? 'storefront-outline' : 'person-outline'}
+                size={18}
+                color="#0F172A"
+              />
             </TouchableOpacity>
           </View>
         </View>
@@ -304,6 +296,89 @@ export default function App() {
           onClose={() => setCheckoutOffer(null)}
           onOrderComplete={handleOrderComplete}
         />
+
+        {/* Clean Account, Role Switcher & Language Slide-Up Sheet */}
+        <Modal
+          visible={accountSheetOpen}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setAccountSheetOpen(false)}
+        >
+          <TouchableOpacity
+            style={styles.sheetBackdrop}
+            activeOpacity={1}
+            onPress={() => setAccountSheetOpen(false)}
+          >
+            <TouchableOpacity activeOpacity={1} style={styles.sheetCard}>
+              <View style={styles.sheetHandle} />
+              <Text style={styles.sheetTitle}>{sw ? 'Akaunti & Mipangilio' : 'Account & Mode'}</Text>
+
+              <Text style={styles.sheetLabel}>{sw ? 'Chagua Hali' : 'Switch Mode'}</Text>
+              <View style={styles.sheetRow}>
+                <TouchableOpacity
+                  style={[styles.sheetOption, role === 'customer' && styles.sheetOptionActive]}
+                  onPress={() => {
+                    setRole('customer');
+                    setAccountSheetOpen(false);
+                  }}
+                >
+                  <Ionicons
+                    name="bag-handle-outline"
+                    size={18}
+                    color={role === 'customer' ? '#1D4ED8' : '#475569'}
+                  />
+                  <Text style={[styles.sheetOptionText, role === 'customer' && styles.sheetOptionTextActive]}>
+                    {sw ? 'Mnunuzi (Shop)' : 'Customer (Shop)'}
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.sheetOption, role === 'seller' && styles.sheetOptionActive]}
+                  onPress={() => {
+                    setRole('seller');
+                    setAccountSheetOpen(false);
+                  }}
+                >
+                  <Ionicons
+                    name="storefront-outline"
+                    size={18}
+                    color={role === 'seller' ? '#1D4ED8' : '#475569'}
+                  />
+                  <Text style={[styles.sheetOptionText, role === 'seller' && styles.sheetOptionTextActive]}>
+                    {sw ? 'Muuzaji (Sell)' : 'Seller (My Shop)'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              <Text style={styles.sheetLabel}>{sw ? 'Lugha' : 'Language'}</Text>
+              <View style={styles.sheetRow}>
+                <TouchableOpacity
+                  style={[styles.sheetOption, lang === 'en' && styles.sheetOptionActive]}
+                  onPress={() => setLang('en')}
+                >
+                  <Text style={[styles.sheetOptionText, lang === 'en' && styles.sheetOptionTextActive]}>
+                    English (EN)
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.sheetOption, lang === 'sw' && styles.sheetOptionActive]}
+                  onPress={() => setLang('sw')}
+                >
+                  <Text style={[styles.sheetOptionText, lang === 'sw' && styles.sheetOptionTextActive]}>
+                    Kiswahili (SW)
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              <TouchableOpacity
+                style={styles.sheetCloseBtn}
+                onPress={() => setAccountSheetOpen(false)}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.sheetCloseText}>{sw ? 'Funga' : 'Done'}</Text>
+              </TouchableOpacity>
+            </TouchableOpacity>
+          </TouchableOpacity>
+        </Modal>
       </SafeAreaView>
     </SafeAreaProvider>
   );
@@ -315,125 +390,154 @@ const styles = StyleSheet.create({
     backgroundColor: TOKENS.color.bg,
   },
   header: {
-    height: 62,
-    paddingHorizontal: 18,
+    height: 58,
+    paddingHorizontal: 20,
     backgroundColor: '#FFFFFF',
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(15, 23, 42, 0.06)',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 10,
   },
   brandBlock: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    flexShrink: 1,
   },
   logoMark: {
-    width: 36,
-    height: 36,
-    borderRadius: 11,
+    width: 34,
+    height: 34,
+    borderRadius: 10,
     backgroundColor: '#1D4ED8',
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#1D4ED8',
-    shadowOpacity: 0.24,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 2,
     position: 'relative',
   },
-  logoSpark: {
+  logoLens: {
     position: 'absolute',
-    top: 5,
-    right: 5,
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#FACC15',
-  },
-  brandTextCol: {
-    gap: 1,
-    flexShrink: 1,
-  },
-  wordmark: {
-    fontSize: 17,
-    lineHeight: 20,
-    fontWeight: '800',
-    color: '#0F172A',
-    letterSpacing: 0.4,
-  },
-  locationRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  liveDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#10B981',
-  },
-  cityLabel: {
-    fontSize: 11,
-    lineHeight: 14,
-    fontWeight: '500',
-    color: '#64748B',
-  },
-  headerRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  roleSwitchTrack: {
-    flexDirection: 'row',
-    backgroundColor: '#F1F5F9',
-    borderRadius: 999,
-    padding: 3,
-    gap: 2,
-  },
-  roleSwitchBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 11,
-    height: 30,
-    borderRadius: 999,
-  },
-  roleSwitchBtnActive: {
+    right: -3,
+    bottom: -3,
+    width: 16,
+    height: 16,
+    borderRadius: 8,
     backgroundColor: '#FFFFFF',
-    shadowColor: '#0F172A',
-    shadowOpacity: 0.08,
-    shadowRadius: 4,
-    shadowOffset: { width: 0, height: 1 },
-    elevation: 1,
-  },
-  roleSwitchText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#64748B',
-  },
-  roleSwitchTextActive: {
-    color: '#0F172A',
-    fontWeight: '700',
-  },
-  langCircleBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderWidth: 1.5,
+    borderColor: '#1D4ED8',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  langCircleText: {
-    fontSize: 11,
+  wordmark: {
+    fontSize: 22,
+    lineHeight: 26,
+    fontWeight: '900',
+    fontStyle: 'italic',
+    color: '#0F172A',
+    letterSpacing: 0.4,
+  },
+  headerIcons: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  headerIconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  notifDot: {
+    position: 'absolute',
+    top: 7,
+    right: 8,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#EF4444',
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
+  },
+  accountAvatarBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sheetBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.4)',
+    justifyContent: 'flex-end',
+  },
+  sheetCard: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: 20,
+    paddingBottom: 32,
+    gap: 14,
+  },
+  sheetHandle: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#E2E8F0',
+    alignSelf: 'center',
+    marginBottom: 4,
+  },
+  sheetTitle: {
+    fontSize: 18,
     fontWeight: '700',
     color: '#0F172A',
-    letterSpacing: 0.3,
+  },
+  sheetLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#64748B',
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+  },
+  sheetRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  sheetOption: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    height: 46,
+    borderRadius: 14,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1.5,
+    borderColor: '#E2E8F0',
+  },
+  sheetOptionActive: {
+    backgroundColor: '#EFF6FF',
+    borderColor: '#1D4ED8',
+  },
+  sheetOptionText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#475569',
+  },
+  sheetOptionTextActive: {
+    color: '#1D4ED8',
+    fontWeight: '700',
+  },
+  sheetCloseBtn: {
+    height: 46,
+    borderRadius: 999,
+    backgroundColor: '#0F172A',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 6,
+  },
+  sheetCloseText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
   screenContainer: {
     flex: 1,
