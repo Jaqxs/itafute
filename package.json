@@ -27,9 +27,5 @@
     "test:mobile": "npm --workspace=apps/mobile run test",
     "typecheck:mobile": "npm --workspace=apps/mobile run typecheck",
     "typecheck:seller": "npm --workspace=apps/seller-mobile run typecheck"
-  },
-  "overrides": {
-    "react": "19.3.1",
-    "react-dom": "19.3.1"
   }
 }
