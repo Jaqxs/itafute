@@ -205,7 +205,7 @@ export default function App() {
                     <Ionicons
                       name={tab.icon}
                       size={18}
-                      color={focused ? TOKENS.color.accent : TOKENS.color.textMuted}
+                      color={focused ? '#111111' : TOKENS.color.textMuted}
                     />
                     <Text style={[styles.tabLabel, focused && styles.tabLabelActive]}>
                       {sw ? tab.labelSw : tab.labelEn}
@@ -226,7 +226,7 @@ export default function App() {
                     <Ionicons
                       name={tab.icon}
                       size={18}
-                      color={focused ? TOKENS.color.accent : TOKENS.color.textMuted}
+                      color={focused ? '#111111' : TOKENS.color.textMuted}
                     />
                     <Text style={[styles.tabLabel, focused && styles.tabLabelActive]}>
                       {t[tab.labelKey]}
@@ -311,7 +311,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   roleSwitchBtnActive: {
-    backgroundColor: TOKENS.color.accent,
+    backgroundColor: '#111111',
   },
   roleSwitchText: {
     fontSize: 11,
@@ -377,7 +377,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
   },
   tabRuleActive: {
-    backgroundColor: TOKENS.color.accent,
+    backgroundColor: '#111111',
   },
   tabLabel: {
     fontSize: 12,
@@ -386,7 +386,7 @@ const styles = StyleSheet.create({
     color: TOKENS.color.textMuted,
   },
   tabLabelActive: {
-    color: TOKENS.color.accent,
-    fontWeight: '500',
+    color: '#111111',
+    fontWeight: '600',
   },
 });

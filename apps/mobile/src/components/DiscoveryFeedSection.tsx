@@ -111,7 +111,7 @@ export function DiscoveryFeedSection({
                       {listing.title}
                     </Text>
                     <View style={styles.miniRating}>
-                      <Ionicons name="star" size={12} color="#F59E0B" />
+                      <Ionicons name="star" size={11} color="#111111" />
                       <Text style={styles.miniRatingText}>{seller.ratingAvg.toFixed(1)}</Text>
                     </View>
                   </View>
@@ -402,7 +402,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: 'rgba(91, 33, 182, 0.9)',
+    backgroundColor: 'rgba(17, 17, 17, 0.8)',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 999,
@@ -463,14 +463,14 @@ const styles = StyleSheet.create({
   },
   miniVideoBadge: {
     position: 'absolute',
-    top: 6,
-    right: 6,
+    top: 8,
+    right: 8,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 3,
-    backgroundColor: 'rgba(91, 33, 182, 0.9)',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
+    backgroundColor: 'rgba(17, 17, 17, 0.8)',
+    paddingHorizontal: 7,
+    paddingVertical: 3,
     borderRadius: 999,
   },
   miniBadgeText: {

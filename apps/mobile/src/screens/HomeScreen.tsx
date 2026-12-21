@@ -133,54 +133,32 @@ export function HomeScreen({
         />
       }
     >
-      {/* Airbnb-style Floating Pill Search Bar + Inline Visual Scan */}
+      {/* Clean Monochrome Search Pill (Airbnb style) */}
       <View style={styles.searchRow}>
         <View style={styles.searchBar}>
-          <Ionicons name="search" size={19} color={TOKENS.color.textPrimary} />
-          <View style={styles.searchTextWrap}>
-            <TextInput
-              style={styles.searchInput}
-              value={searchText}
-              onChangeText={setSearchText}
-              placeholder={lang === 'sw' ? 'Tafuta chochote Tanzania...' : 'Start your search'}
-              placeholderTextColor={TOKENS.color.textPrimary}
-              returnKeyType="search"
-              onSubmitEditing={() => loadListings()}
-            />
-            {searchText.length === 0 ? (
-              <Text style={styles.searchHintSub} numberOfLines={1}>
-                {lang === 'sw' ? 'Viatu · Laptop · Mikoba · Maduka yote' : 'Shoes · Laptops · Bags · Any shop'}
-              </Text>
-            ) : null}
-          </View>
+          <Ionicons name="search" size={18} color="#111111" />
+          <TextInput
+            style={styles.searchInput}
+            value={searchText}
+            onChangeText={setSearchText}
+            placeholder={lang === 'sw' ? 'Tafuta viatu, laptop, maduka...' : 'Search shoes, laptops, shops...'}
+            placeholderTextColor="#717171"
+            returnKeyType="search"
+            onSubmitEditing={() => loadListings()}
+          />
           {searchText.length > 0 ? (
             <TouchableOpacity onPress={() => setSearchText('')} style={styles.iconBtn}>
-              <Ionicons name="close-circle" size={18} color={TOKENS.color.textMuted} />
+              <Ionicons name="close-circle" size={18} color="#9CA3AF" />
             </TouchableOpacity>
-          ) : null}
+          ) : (
+            <TouchableOpacity onPress={onOpenVisual} style={styles.iconBtn} activeOpacity={0.7}>
+              <Ionicons name="scan-outline" size={19} color="#111111" />
+            </TouchableOpacity>
+          )}
         </View>
-        <TouchableOpacity style={styles.scanCircleBtn} onPress={onOpenVisual} activeOpacity={0.8}>
-          <Ionicons name="scan-outline" size={20} color={TOKENS.color.textPrimary} />
-        </TouchableOpacity>
       </View>
 
-      {/* Bold ITAFUTE HII AI Spotlight Banner */}
-      <TouchableOpacity style={styles.hiiStrip} onPress={onOpenHii} activeOpacity={0.86}>
-        <View style={styles.hiiIconBadge}>
-          <Ionicons name="sparkles" size={18} color="#FFFFFF" />
-        </View>
-        <View style={styles.hiiCopy}>
-          <Text style={styles.hiiTitle}>{t.hiiTitle}</Text>
-          <Text style={styles.hiiSub} numberOfLines={1}>
-            {t.hiiSubtitle}
-          </Text>
-        </View>
-        <View style={styles.hiiCtaPill}>
-          <Text style={styles.hiiCtaText}>{lang === 'sw' ? 'Uliza AI' : 'Ask AI'}</Text>
-        </View>
-      </TouchableOpacity>
-
-      {/* Airbnb-style Icon Category Strip + District Pills */}
+      {/* Airbnb-style Monochrome Icon Category Strip */}
       <View style={styles.filtersGroup}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.airbnbCatRow}>
           {CATEGORIES.map((c) => {
@@ -201,8 +179,8 @@ export function HomeScreen({
               >
                 <Ionicons
                   name={c.icon}
-                  size={23}
-                  color={active ? TOKENS.color.accent : TOKENS.color.textMuted}
+                  size={22}
+                  color={active ? '#111111' : '#717171'}
                 />
                 <Text style={[styles.airbnbCatLabel, active && styles.airbnbCatLabelActive]}>
                   {t[c.labelKey]}
@@ -400,32 +378,28 @@ const styles = StyleSheet.create({
   },
   searchBar: {
     flex: 1,
-    minHeight: 54,
+    height: 50,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: TOKENS.color.white,
+    backgroundColor: '#FFFFFF',
     borderRadius: 999,
     borderWidth: 1,
-    borderColor: 'rgba(15, 23, 42, 0.09)',
-    paddingLeft: 18,
+    borderColor: '#E5E7EB',
+    paddingLeft: 16,
     paddingRight: 10,
-    paddingVertical: 8,
-    gap: 12,
+    gap: 10,
     shadowColor: '#000000',
-    shadowOpacity: 0.08,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 3,
-  },
-  searchTextWrap: {
-    flex: 1,
-    justifyContent: 'center',
+    shadowOpacity: 0.06,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
   },
   searchInput: {
-    fontSize: 14,
-    lineHeight: 18,
-    fontWeight: '600',
-    color: TOKENS.color.textPrimary,
+    flex: 1,
+    fontSize: 15,
+    lineHeight: 20,
+    fontWeight: '400',
+    color: '#111111',
     paddingVertical: 0,
   },
   searchHintSub: {
@@ -558,7 +532,7 @@ const styles = StyleSheet.create({
     marginTop: 3,
   },
   airbnbCatBarActive: {
-    backgroundColor: TOKENS.color.accent,
+    backgroundColor: '#111111',
   },
   filterTabActive: {
     backgroundColor: TOKENS.color.textPrimary,

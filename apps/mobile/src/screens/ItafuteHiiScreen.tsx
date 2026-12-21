@@ -150,61 +150,54 @@ export function ItafuteHiiScreen({ lang, onSelectListing, onStartRequest }: Itaf
       contentContainerStyle={styles.content}
       showsVerticalScrollIndicator={false}
     >
-      {/* Royal-Violet AI Hero + Elevated Prompt Composer */}
-      <View style={styles.heroCard}>
-        <View style={styles.heroBadge}>
-          <Ionicons name="sparkles" size={12} color="#FFFFFF" />
-          <Text style={styles.heroBadgeText}>
-            {lang === 'sw' ? 'ITAFUTE HII · MSAIDIZI WA AI' : 'ITAFUTE HII · AI SHOPPING'}
-          </Text>
-        </View>
+      {/* Ultra-Clean Minimalist Header (Perplexity / Apple style — zero colored banners) */}
+      <View style={styles.headerBlock}>
         <Text style={styles.heroTitle}>
-          {lang === 'sw' ? 'Eleza unachotafuta, tutakupatia' : 'Describe anything you want to buy'}
+          {lang === 'sw' ? 'Unatafuta nini?' : 'What are you looking for?'}
         </Text>
         <Text style={styles.heroSub}>{t.hiiSubtitle}</Text>
-
-        <View style={styles.composerCard}>
-          <TextInput
-            style={styles.input}
-            value={query}
-            onChangeText={setQuery}
-            placeholder={t.hiiPlaceholder}
-            placeholderTextColor={TOKENS.color.textMuted}
-            multiline
-          />
-
-          <TouchableOpacity
-            style={[styles.primaryBtn, (!query.trim() || loading) && styles.btnDisabled]}
-            onPress={runQuery}
-            disabled={!query.trim() || loading}
-            activeOpacity={0.85}
-          >
-            {loading ? (
-              <ActivityIndicator size="small" color={TOKENS.color.white} />
-            ) : (
-              <View style={styles.btnInner}>
-                <Ionicons name="sparkles" size={16} color={TOKENS.color.white} />
-                <Text style={styles.primaryBtnText}>{t.hiiButton}</Text>
-              </View>
-            )}
-          </TouchableOpacity>
-        </View>
       </View>
 
-      {/* Quick Tap Example Prompts */}
+      {/* Sleek Single-Surface Monochrome Prompt Bar with Circular Send Button */}
+      <View style={styles.composerBar}>
+        <TextInput
+          style={styles.input}
+          value={query}
+          onChangeText={setQuery}
+          placeholder={t.hiiPlaceholder}
+          placeholderTextColor="#9CA3AF"
+          multiline
+          returnKeyType="search"
+          onSubmitEditing={runQuery}
+        />
+        <TouchableOpacity
+          style={[styles.sendCircle, (!query.trim() || loading) && styles.btnDisabled]}
+          onPress={runQuery}
+          disabled={!query.trim() || loading}
+          activeOpacity={0.8}
+        >
+          {loading ? (
+            <ActivityIndicator size="small" color="#FFFFFF" />
+          ) : (
+            <Ionicons name="arrow-up" size={18} color="#FFFFFF" />
+          )}
+        </TouchableOpacity>
+      </View>
+
+      {/* Hairline-Separated Minimalist Prompt Suggestions (Zero Colored Pill Clutter) */}
       {!brief && !loading ? (
         <View style={styles.quickSection}>
           <Text style={styles.quickLabel}>{t.hiiExamplesTitle}</Text>
-          <View style={styles.quickWrap}>
-            {quickPrompts.map((prompt) => (
+          <View style={styles.quickList}>
+            {quickPrompts.map((prompt, idx) => (
               <TouchableOpacity
                 key={prompt}
-                style={styles.quickChip}
+                style={[styles.quickRow, idx > 0 && styles.quickRowBorder]}
                 onPress={() => runQueryWithText(prompt)}
-                activeOpacity={0.8}
+                activeOpacity={0.65}
               >
-                <Ionicons name="search-outline" size={13} color={TOKENS.color.accent} />
-                <Text style={styles.quickChipText}>{prompt}</Text>
+                <Text style={styles.quickRowText}>{prompt}</Text>
+                <Ionicons name="arrow-forward" size={15} color="#9CA3AF" />
               </TouchableOpacity>
             ))}
           </View>
@@ -282,7 +275,7 @@ export function ItafuteHiiScreen({ lang, onSelectListing, onStartRequest }: Itaf
               </Text>
               {brief.qualityChecks.map((check) => (
                 <View key={check} style={styles.checkRow}>
-                  <Ionicons name="checkmark-circle" size={16} color={TOKENS.color.positive} />
+                  <Ionicons name="checkmark" size={15} color="#111111" />
                   <Text style={styles.checkText}>{check}</Text>
                 </View>
               ))}
@@ -501,120 +494,89 @@ export function ItafuteHiiScreen({ lang, onSelectListing, onStartRequest }: Itaf
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: TOKENS.color.white,
+    backgroundColor: '#FFFFFF',
   },
   content: {
-    padding: TOKENS.space[5],
-    gap: TOKENS.space[5],
-    paddingBottom: TOKENS.space[12],
+    paddingHorizontal: 20,
+    paddingTop: 18,
+    gap: 22,
+    paddingBottom: 56,
   },
-  heroCard: {
-    backgroundColor: '#5B21B6',
-    borderRadius: 22,
-    padding: TOKENS.space[4],
-    gap: 10,
-    shadowColor: '#5B21B6',
-    shadowOpacity: 0.22,
-    shadowRadius: 16,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 5,
-  },
-  heroBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    alignSelf: 'flex-start',
+  headerBlock: {
     gap: 6,
-    backgroundColor: 'rgba(255, 255, 255, 0.16)',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 999,
-  },
-  heroBadgeText: {
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 0.7,
-    color: '#FFFFFF',
   },
   heroTitle: {
-    fontSize: 22,
-    lineHeight: 28,
+    fontSize: 28,
+    lineHeight: 34,
     fontWeight: '700',
-    letterSpacing: -0.3,
-    color: '#FFFFFF',
+    letterSpacing: -0.6,
+    color: '#111111',
   },
   heroSub: {
-    fontSize: 13,
-    lineHeight: 18,
-    color: 'rgba(255, 255, 255, 0.84)',
-  },
-  composerCard: {
-    backgroundColor: TOKENS.color.white,
-    borderRadius: 16,
-    padding: 12,
-    gap: 10,
-    marginTop: 4,
-  },
-  input: {
-    backgroundColor: TOKENS.color.raised,
-    borderRadius: 12,
-    padding: 12,
     fontSize: 14,
     lineHeight: 20,
-    color: TOKENS.color.textPrimary,
-    minHeight: 68,
+    color: '#717171',
+  },
+  composerBar: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    backgroundColor: '#F5F5F5',
+    borderRadius: 20,
+    paddingLeft: 16,
+    paddingRight: 8,
+    paddingVertical: 8,
+    gap: 10,
+  },
+  input: {
+    flex: 1,
+    fontSize: 15,
+    lineHeight: 21,
+    color: '#111111',
+    minHeight: 40,
+    maxHeight: 110,
+    paddingVertical: 6,
     textAlignVertical: 'top',
   },
-  primaryBtn: {
-    height: 46,
-    borderRadius: 999,
-    backgroundColor: '#18181B',
+  sendCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#111111',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  btnInner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
   btnDisabled: {
-    opacity: 0.45,
-  },
-  primaryBtnText: {
-    color: TOKENS.color.white,
-    fontSize: 14,
-    lineHeight: 20,
-    fontWeight: '600',
+    opacity: 0.28,
   },
   quickSection: {
-    gap: 10,
+    gap: 8,
   },
   quickLabel: {
     fontSize: 12,
     fontWeight: '600',
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-    color: TOKENS.color.textMuted,
+    color: '#9CA3AF',
+    letterSpacing: 0.3,
   },
-  quickWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
+  quickList: {
+    borderTopWidth: 1,
+    borderTopColor: '#F0F0F0',
   },
-  quickChip: {
+  quickRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    backgroundColor: TOKENS.color.accentSoft,
-    borderWidth: 1,
-    borderColor: 'rgba(109, 40, 217, 0.16)',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 999,
+    justifyContent: 'space-between',
+    paddingVertical: 14,
+    gap: 12,
   },
-  quickChipText: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: TOKENS.color.textPrimary,
+  quickRowBorder: {
+    borderTopWidth: 1,
+    borderTopColor: '#F0F0F0',
+  },
+  quickRowText: {
+    flex: 1,
+    fontSize: 15,
+    lineHeight: 20,
+    color: '#111111',
   },
   checkRow: {
     flexDirection: 'row',
@@ -624,20 +586,14 @@ const styles = StyleSheet.create({
   errorText: {
     fontSize: 13,
     lineHeight: 20,
-    color: TOKENS.color.negative,
+    color: '#DC2626',
   },
   briefCard: {
-    backgroundColor: TOKENS.color.white,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: TOKENS.color.hairline,
-    padding: TOKENS.space[4],
-    gap: TOKENS.space[3],
-    shadowColor: '#000000',
-    shadowOpacity: 0.05,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 2,
+    backgroundColor: '#FFFFFF',
+    borderTopWidth: 1,
+    borderTopColor: '#EBEBEB',
+    paddingTop: 18,
+    gap: 14,
   },
   verdictRow: {
     flexDirection: 'row',

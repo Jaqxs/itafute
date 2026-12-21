@@ -136,7 +136,7 @@ export function ListingCard({ listing, seller, lang, matchBadge, onPress }: List
             </Text>
           </View>
           <View style={styles.ratingRow}>
-            <Ionicons name="star" size={13} color="#F59E0B" />
+            <Ionicons name="star" size={12} color="#111111" />
             <Text style={styles.ratingText}>{seller.ratingAvg.toFixed(1)}</Text>
           </View>
         </View>
@@ -457,11 +457,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: 'rgba(91, 33, 182, 0.9)',
+    backgroundColor: 'rgba(17, 17, 17, 0.82)',
     paddingHorizontal: 8,
-    paddingVertical: 3,
+    paddingVertical: 4,
     borderRadius: 999,
-    marginLeft: 'auto',
   },
   videoPillText: {
     fontSize: 10,
