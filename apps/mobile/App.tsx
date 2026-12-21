@@ -90,13 +90,28 @@ export default function App() {
       <SafeAreaView style={styles.root} edges={['top', 'bottom']}>
         <StatusBar style="dark" />
 
-        {/* Quiet Top Bar with Role Switcher (Shop / Sell) + Language Toggle */}
+        {/* Refined Top Header */}
         <View style={styles.header}>
           <TouchableOpacity style={styles.brandBlock} onPress={() => setRole(null)} activeOpacity={0.75}>
             <View style={styles.logoMark}>
-              <Ionicons name="bag-handle" size={14} color="#FFFFFF" />
+              <Ionicons name="bag-handle" size={17} color="#FFFFFF" />
+              <View style={styles.logoSpark} />
             </View>
-            <Text style={styles.wordmark}>{t.appName}</Text>
+            <View style={styles.brandTextCol}>
+              <Text style={styles.wordmark}>{t.appName}</Text>
+              <View style={styles.locationRow}>
+                <View style={[styles.liveDot, role === 'seller' && { backgroundColor: '#1D4ED8' }]} />
+                <Text style={styles.cityLabel}>
+                  {role === 'seller'
+                    ? authenticatedSeller
+                      ? authenticatedSeller.shopName
+                      : sw
+                        ? 'Kituo cha Muuzaji'
+                        : 'Seller Studio'
+                    : 'Dar es Salaam · TZ'}
+                </Text>
+              </View>
+            </View>
           </TouchableOpacity>
 
           <View style={styles.headerRight}>
@@ -104,8 +119,13 @@ export default function App() {
               <TouchableOpacity
                 style={[styles.roleSwitchBtn, role === 'customer' && styles.roleSwitchBtnActive]}
                 onPress={() => setRole('customer')}
-                activeOpacity={0.75}
+                activeOpacity={0.8}
               >
+                <Ionicons
+                  name="bag-outline"
+                  size={13}
+                  color={role === 'customer' ? '#1D4ED8' : '#64748B'}
+                />
                 <Text style={[styles.roleSwitchText, role === 'customer' && styles.roleSwitchTextActive]}>
                   {sw ? 'Nunua' : 'Shop'}
                 </Text>
@@ -113,30 +133,26 @@ export default function App() {
               <TouchableOpacity
                 style={[styles.roleSwitchBtn, role === 'seller' && styles.roleSwitchBtnActive]}
                 onPress={() => setRole('seller')}
-                activeOpacity={0.75}
+                activeOpacity={0.8}
               >
+                <Ionicons
+                  name="storefront-outline"
+                  size={13}
+                  color={role === 'seller' ? '#1D4ED8' : '#64748B'}
+                />
                 <Text style={[styles.roleSwitchText, role === 'seller' && styles.roleSwitchTextActive]}>
                   {sw ? 'Uza' : 'Sell'}
                 </Text>
               </TouchableOpacity>
             </View>
 
-            <View style={styles.langTrack}>
-              <TouchableOpacity
-                style={[styles.langCell, lang === 'en' && styles.langCellActive]}
-                onPress={() => setLang('en')}
-                activeOpacity={0.75}
-              >
-                <Text style={[styles.langText, lang === 'en' && styles.langTextActive]}>EN</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.langCell, lang === 'sw' && styles.langCellActive]}
-                onPress={() => setLang('sw')}
-                activeOpacity={0.75}
-              >
-                <Text style={[styles.langText, lang === 'sw' && styles.langTextActive]}>SW</Text>
-              </TouchableOpacity>
-            </View>
+            <TouchableOpacity
+              style={styles.langCircleBtn}
+              onPress={() => setLang((l) => (l === 'en' ? 'sw' : 'en'))}
+              activeOpacity={0.75}
+            >
+              <Text style={styles.langCircleText}>{lang.toUpperCase()}</Text>
+            </TouchableOpacity>
           </View>
         </View>
 
@@ -299,97 +315,125 @@ const styles = StyleSheet.create({
     backgroundColor: TOKENS.color.bg,
   },
   header: {
-    height: 56,
-    paddingHorizontal: TOKENS.space[5],
-    backgroundColor: TOKENS.color.bg,
+    height: 62,
+    paddingHorizontal: 18,
+    backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
-    borderBottomColor: TOKENS.color.hairline,
+    borderBottomColor: 'rgba(15, 23, 42, 0.06)',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 10,
   },
   brandBlock: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
+    flexShrink: 1,
   },
   logoMark: {
-    width: 28,
-    height: 28,
-    borderRadius: 8,
-    backgroundColor: TOKENS.color.accent,
+    width: 36,
+    height: 36,
+    borderRadius: 11,
+    backgroundColor: '#1D4ED8',
     alignItems: 'center',
     justifyContent: 'center',
+    shadowColor: '#1D4ED8',
+    shadowOpacity: 0.24,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
+    position: 'relative',
+  },
+  logoSpark: {
+    position: 'absolute',
+    top: 5,
+    right: 5,
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#FACC15',
+  },
+  brandTextCol: {
+    gap: 1,
+    flexShrink: 1,
   },
   wordmark: {
-    fontSize: 19,
-    lineHeight: 22,
+    fontSize: 17,
+    lineHeight: 20,
     fontWeight: '800',
     color: '#0F172A',
-    letterSpacing: 0.6,
+    letterSpacing: 0.4,
+  },
+  locationRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  liveDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#10B981',
   },
   cityLabel: {
-    fontSize: 12,
-    lineHeight: 16,
-    fontWeight: '400',
-    color: TOKENS.color.textMuted,
+    fontSize: 11,
+    lineHeight: 14,
+    fontWeight: '500',
+    color: '#64748B',
   },
   headerRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: TOKENS.space[2],
+    gap: 8,
   },
   roleSwitchTrack: {
     flexDirection: 'row',
-    backgroundColor: TOKENS.color.raised,
+    backgroundColor: '#F1F5F9',
     borderRadius: 999,
-    borderWidth: 1,
-    borderColor: TOKENS.color.hairline,
-    padding: 2,
+    padding: 3,
     gap: 2,
   },
   roleSwitchBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 11,
+    height: 30,
     borderRadius: 999,
   },
   roleSwitchBtnActive: {
-    backgroundColor: TOKENS.color.accent,
+    backgroundColor: '#FFFFFF',
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.08,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 1 },
+    elevation: 1,
   },
   roleSwitchText: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
-    color: TOKENS.color.textSecondary,
+    color: '#64748B',
   },
   roleSwitchTextActive: {
-    color: TOKENS.color.white,
+    color: '#0F172A',
+    fontWeight: '700',
   },
-  langTrack: {
-    flexDirection: 'row',
-    backgroundColor: TOKENS.color.raised,
-    borderRadius: TOKENS.radius.control,
+  langCircleBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: TOKENS.color.hairline,
-    padding: 2,
-    gap: 2,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  langCell: {
-    paddingHorizontal: TOKENS.space[3],
-    paddingVertical: TOKENS.space[1],
-    borderRadius: TOKENS.radius.tag,
-  },
-  langCellActive: {
-    backgroundColor: TOKENS.color.surface,
-    ...TOKENS.shadow.subtle,
-  },
-  langText: {
-    fontSize: 12,
-    lineHeight: 16,
-    fontWeight: '500',
-    color: TOKENS.color.textMuted,
-  },
-  langTextActive: {
-    color: TOKENS.color.textPrimary,
+  langCircleText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#0F172A',
+    letterSpacing: 0.3,
   },
   screenContainer: {
     flex: 1,
