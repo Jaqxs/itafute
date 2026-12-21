@@ -94,6 +94,36 @@ export function HomeScreen({
   const [sort, setSort] = useState<'price_asc' | 'price_desc'>('price_asc');
   const [results, setResults] = useState<ListingWithSeller[]>([]);
   const [discoveryFeed, setDiscoveryFeed] = useState<DiscoveryFeedResponse | null>(null);
+
+  // Build dynamic spotlight slides from live trending/sponsored/search listings
+  const dynamicSlides = React.useMemo(() => {
+    const pool: ListingWithSeller[] = [
+      ...(discoveryFeed?.sponsoredProducts ?? []),
+      ...(discoveryFeed?.trendingProducts ?? []),
+      ...(discoveryFeed?.newFromConnectedShops ?? []),
+      ...results,
+    ];
+    const seen = new Set<string>();
+    const unique: ListingWithSeller[] = [];
+    for (const item of pool) {
+      if (seen.has(item.listing.id)) continue;
+      if (!item.listing.imageUrls[0]) continue;
+      seen.add(item.listing.id);
+      unique.push(item);
+      if (unique.length >= 5) break;
+    }
+    return unique;
+  }, [discoveryFeed, results]);
+
+  // Auto-advance the dynamic hero spotlight every 4.5 seconds
+  useEffect(() => {
+    const total = dynamicSlides.length;
+    if (total <= 1) return;
+    const id = setInterval(() => {
+      setBannerIdx((prev) => (prev + 1) % total);
+    }, 4500);
+    return () => clearInterval(id);
+  }, [dynamicSlides.length]);
   const [recentCategories, setRecentCategories] = useState<string[]>([]);
   const [sourcesSearched, setSourcesSearched] = useState<string[]>([]);
   const [exactOnly, setExactOnly] = useState(true);
@@ -202,121 +232,75 @@ export function HomeScreen({
         </View>
       </View>
 
-      {/* 5 Clean Quick-Action Tiles (Shop · Trending · Ask AI · Scan · Deals) */}
-      <View style={styles.quickTileRow}>
-        <TouchableOpacity
-          style={[styles.quickTile, { backgroundColor: '#EFF6FF' }]}
-          onPress={() => {
-            setCategory('');
-            setSearchText('');
-          }}
-          activeOpacity={0.8}
-        >
-          <Ionicons name="bag-handle-outline" size={22} color="#1D4ED8" />
-          <Text style={styles.quickTileLabel}>{lang === 'sw' ? 'Maduka' : 'Shop'}</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.quickTile, { backgroundColor: '#EFF6FF' }]}
-          onPress={() => {
-            setCategory('fashion');
-            setSearchText('');
-          }}
-          activeOpacity={0.8}
-        >
-          <Ionicons name="flame-outline" size={22} color="#1D4ED8" />
-          <Text style={styles.quickTileLabel}>{lang === 'sw' ? 'Maarufu' : 'Trending'}</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.quickTile, { backgroundColor: '#F1F5F9' }]}
-          onPress={onOpenHii}
-          activeOpacity={0.8}
-        >
-          <Ionicons name="sparkles-outline" size={22} color="#0F172A" />
-          <Text style={styles.quickTileLabel}>{lang === 'sw' ? 'Uliza AI' : 'Ask AI'}</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.quickTile, { backgroundColor: '#F1F5F9' }]}
-          onPress={onOpenVisual}
-          activeOpacity={0.8}
-        >
-          <Ionicons name="camera-outline" size={22} color="#0F172A" />
-          <Text style={styles.quickTileLabel}>{lang === 'sw' ? 'Picha' : 'Scan'}</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.quickTile, { backgroundColor: '#FFF7ED' }]}
-          onPress={() => setSort('price_asc')}
-          activeOpacity={0.8}
-        >
-          <Ionicons name="pricetag-outline" size={22} color="#D97706" />
-          <Text style={styles.quickTileLabel}>{lang === 'sw' ? 'Ofa' : 'Deals'}</Text>
-        </TouchableOpacity>
-      </View>
-
-      {/* Classic Royal-Blue Feature Banner + Pagination Dots (Inspiration Match) */}
-      <View style={styles.bannerWrap}>
-        {(() => {
-          const slides = [
-            {
-              lines: lang === 'sw' ? ['Pata Bidhaa', 'Linganisha Bei', 'Nunua Tanzania'] : ['Find Products', 'Compare Shops', 'Shop Tanzania'],
-              cta: lang === 'sw' ? 'Gundua Sasa' : 'Explore Now',
-              image: 'https://images.unsplash.com/photo-1483985988355-763728e1935b?w=500&q=80',
-              onPress: () => setCategory('fashion'),
-            },
-            {
-              lines: lang === 'sw' ? ['Piga Picha', 'Tafuta Sawa', 'Pata Haraka'] : ['Snap a Photo', 'Match Local', 'Shop Fast'],
-              cta: lang === 'sw' ? 'Tafuta kwa Picha' : 'Scan Now',
-              image: 'https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=500&q=80',
-              onPress: onOpenVisual,
-            },
-            {
-              lines: lang === 'sw' ? ['Uliza ITAFUTE', 'Pata Ushauri', 'Bei Halisi TZ'] : ['Ask ITAFUTE AI', 'Live TZ Prices', 'Trusted Shops'],
-              cta: lang === 'sw' ? 'Uliza AI' : 'Ask Assistant',
-              image: 'https://images.unsplash.com/photo-1548036328-c9fa89d128fa?w=500&q=80',
-              onPress: onOpenHii,
-            },
-          ];
-          const slide = slides[bannerIdx % slides.length];
-          return (
-            <>
-              <TouchableOpacity
-                style={styles.promoBanner}
-                onPress={slide.onPress}
-                activeOpacity={0.9}
-              >
-                <View style={styles.promoLeft}>
-                  <View style={{ gap: 2 }}>
-                    {slide.lines.map((line) => (
-                      <Text key={line} style={styles.promoHeadline}>
-                        {line}
+      {/* Dynamic Auto-Sliding Spotlight Banner (powered by live trending/featured listings) */}
+      {dynamicSlides.length > 0 ? (
+        <View style={styles.bannerWrap}>
+          {(() => {
+            const activeIdx = bannerIdx % dynamicSlides.length;
+            const item = dynamicSlides[activeIdx];
+            const isSponsored = Boolean(item.listing.isSponsored);
+            return (
+              <>
+                <TouchableOpacity
+                  style={styles.promoBanner}
+                  onPress={() => onSelectListing(item)}
+                  activeOpacity={0.9}
+                >
+                  <View style={styles.promoLeft}>
+                    <View style={{ gap: 6 }}>
+                      <View style={styles.promoTag}>
+                        <Text style={styles.promoTagText}>
+                          {isSponsored
+                            ? lang === 'sw'
+                              ? 'Tangazo'
+                              : 'Sponsored'
+                            : lang === 'sw'
+                              ? 'Inayovuma Sasa'
+                              : 'Trending Live'}
+                        </Text>
+                      </View>
+                      <Text style={styles.promoHeadline} numberOfLines={2}>
+                        {item.listing.title}
                       </Text>
+                      <Text style={styles.promoMeta} numberOfLines={1}>
+                        {item.seller.shopName} · {item.seller.district}
+                      </Text>
+                    </View>
+                    <View style={styles.promoCta}>
+                      <Text style={styles.promoCtaText}>
+                        {item.listing.basePriceTzs > 0
+                          ? `TZS ${item.listing.basePriceTzs.toLocaleString('en-US')}`
+                          : lang === 'sw'
+                            ? 'Tazama Sasa'
+                            : 'View Deal'}
+                      </Text>
+                      <Ionicons name="arrow-forward" size={14} color="#0F172A" />
+                    </View>
+                  </View>
+                  <Image
+                    source={{ uri: item.listing.imageUrls[0] }}
+                    style={styles.promoImage}
+                    resizeMode="cover"
+                  />
+                </TouchableOpacity>
+
+                {dynamicSlides.length > 1 ? (
+                  <View style={styles.dotsRow}>
+                    {dynamicSlides.map((slideItem, idx) => (
+                      <TouchableOpacity
+                        key={slideItem.listing.id}
+                        onPress={() => setBannerIdx(idx)}
+                        style={[styles.dot, activeIdx === idx && styles.dotActive]}
+                        hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+                      />
                     ))}
                   </View>
-                  <View style={styles.promoCta}>
-                    <Text style={styles.promoCtaText}>{slide.cta}</Text>
-                    <Ionicons name="arrow-forward" size={14} color="#0F172A" />
-                  </View>
-                </View>
-                <Image source={{ uri: slide.image }} style={styles.promoImage} resizeMode="cover" />
-              </TouchableOpacity>
-
-              <View style={styles.dotsRow}>
-                {slides.map((_, idx) => (
-                  <TouchableOpacity
-                    key={idx}
-                    onPress={() => setBannerIdx(idx)}
-                    style={[styles.dot, bannerIdx === idx && styles.dotActive]}
-                    hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
-                  />
-                ))}
-              </View>
-            </>
-          );
-        })()}
-      </View>
+                ) : null}
+              </>
+            );
+          })()}
+        </View>
+      ) : null}
 
       {/* Popular Categories Visual Strip */}
       <View style={styles.filtersGroup}>
@@ -599,12 +583,30 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 12,
   },
+  promoTag: {
+    alignSelf: 'flex-start',
+    backgroundColor: 'rgba(255, 255, 255, 0.18)',
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  promoTagText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    letterSpacing: 0.4,
+    textTransform: 'uppercase',
+  },
   promoHeadline: {
-    fontSize: 18,
+    fontSize: 17,
     lineHeight: 22,
     fontWeight: '700',
     color: '#FFFFFF',
     letterSpacing: -0.2,
+  },
+  promoMeta: {
+    fontSize: 12,
+    color: 'rgba(255, 255, 255, 0.82)',
   },
   promoCta: {
     flexDirection: 'row',
