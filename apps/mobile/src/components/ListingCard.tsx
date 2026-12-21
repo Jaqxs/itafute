@@ -136,7 +136,7 @@ export function ListingCard({ listing, seller, lang, matchBadge, onPress }: List
             </Text>
           </View>
           <View style={styles.ratingRow}>
-            <Ionicons name="star" size={12} color={TOKENS.color.textPrimary} />
+            <Ionicons name="star" size={13} color="#F59E0B" />
             <Text style={styles.ratingText}>{seller.ratingAvg.toFixed(1)}</Text>
           </View>
         </View>
@@ -367,11 +367,12 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   price: {
-    fontSize: 16,
-    lineHeight: 20,
-    fontWeight: '600',
+    fontSize: 17,
+    lineHeight: 22,
+    fontWeight: '700',
     fontVariant: TOKENS.type.tabular,
     color: TOKENS.color.textPrimary,
+    textDecorationLine: 'underline',
   },
   subPrice: {
     fontSize: 12,

@@ -64,8 +64,8 @@ export function DiscoveryFeedSection({
             ) : null}
           </View>
           {options?.onSeeAll ? (
-            <TouchableOpacity onPress={options.onSeeAll} activeOpacity={0.75}>
-              <Text style={styles.seeAllText}>{lang === 'sw' ? 'Zote' : 'See all'}</Text>
+            <TouchableOpacity style={styles.seeAllCircle} onPress={options.onSeeAll} activeOpacity={0.75}>
+              <Ionicons name="chevron-forward" size={15} color={TOKENS.color.textPrimary} />
             </TouchableOpacity>
           ) : null}
         </View>
@@ -111,7 +111,7 @@ export function DiscoveryFeedSection({
                       {listing.title}
                     </Text>
                     <View style={styles.miniRating}>
-                      <Ionicons name="star" size={11} color={TOKENS.color.textPrimary} />
+                      <Ionicons name="star" size={12} color="#F59E0B" />
                       <Text style={styles.miniRatingText}>{seller.ratingAvg.toFixed(1)}</Text>
                     </View>
                   </View>
@@ -347,10 +347,13 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: TOKENS.color.textMuted,
   },
-  seeAllText: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: TOKENS.color.accent,
+  seeAllCircle: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: TOKENS.color.raised,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   sponsoredTag: {
     backgroundColor: TOKENS.color.raised,

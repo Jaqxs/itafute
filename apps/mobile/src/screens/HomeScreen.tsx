@@ -164,10 +164,10 @@ export function HomeScreen({
         </TouchableOpacity>
       </View>
 
-      {/* Compact ITAFUTE HII AI Assistant Strip */}
-      <TouchableOpacity style={styles.hiiStrip} onPress={onOpenHii} activeOpacity={0.82}>
+      {/* Bold ITAFUTE HII AI Spotlight Banner */}
+      <TouchableOpacity style={styles.hiiStrip} onPress={onOpenHii} activeOpacity={0.86}>
         <View style={styles.hiiIconBadge}>
-          <Ionicons name="sparkles" size={15} color={TOKENS.color.accent} />
+          <Ionicons name="sparkles" size={18} color="#FFFFFF" />
         </View>
         <View style={styles.hiiCopy}>
           <Text style={styles.hiiTitle}>{t.hiiTitle}</Text>
@@ -175,8 +175,8 @@ export function HomeScreen({
             {t.hiiSubtitle}
           </Text>
         </View>
-        <View style={styles.hiiArrowCircle}>
-          <Ionicons name="arrow-forward" size={14} color={TOKENS.color.textPrimary} />
+        <View style={styles.hiiCtaPill}>
+          <Text style={styles.hiiCtaText}>{lang === 'sw' ? 'Uliza AI' : 'Ask AI'}</Text>
         </View>
       </TouchableOpacity>
 
@@ -201,8 +201,8 @@ export function HomeScreen({
               >
                 <Ionicons
                   name={c.icon}
-                  size={22}
-                  color={active ? TOKENS.color.textPrimary : TOKENS.color.textMuted}
+                  size={23}
+                  color={active ? TOKENS.color.accent : TOKENS.color.textMuted}
                 />
                 <Text style={[styles.airbnbCatLabel, active && styles.airbnbCatLabelActive]}>
                   {t[c.labelKey]}
@@ -466,46 +466,51 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 12,
-    backgroundColor: '#FAF7FF',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(91, 33, 182, 0.14)',
-    paddingHorizontal: 14,
-    paddingVertical: 11,
+    backgroundColor: '#5B21B6',
+    borderRadius: 18,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    shadowColor: '#5B21B6',
+    shadowOpacity: 0.22,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 4,
   },
   hiiIconBadge: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: 'rgba(91, 33, 182, 0.1)',
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255, 255, 255, 0.18)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  hiiArrowCircle: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: TOKENS.color.white,
-    borderWidth: 1,
-    borderColor: TOKENS.color.hairline,
-    alignItems: 'center',
-    justifyContent: 'center',
+  hiiCtaPill: {
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+  },
+  hiiCtaText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#5B21B6',
   },
   hiiCopy: {
     flex: 1,
-    gap: 1,
+    gap: 2,
   },
   hiiTitle: {
-    fontSize: 13,
+    fontSize: 14,
     lineHeight: 18,
     fontWeight: '700',
-    color: TOKENS.color.accent,
+    color: '#FFFFFF',
+    letterSpacing: 0.2,
   },
   hiiSub: {
     fontSize: 12,
     lineHeight: 16,
     fontWeight: '400',
-    color: TOKENS.color.textSecondary,
+    color: 'rgba(255, 255, 255, 0.85)',
   },
   filtersGroup: {
     gap: TOKENS.space[2],
@@ -553,7 +558,7 @@ const styles = StyleSheet.create({
     marginTop: 3,
   },
   airbnbCatBarActive: {
-    backgroundColor: TOKENS.color.textPrimary,
+    backgroundColor: TOKENS.color.accent,
   },
   filterTabActive: {
     backgroundColor: TOKENS.color.textPrimary,
