@@ -10,6 +10,11 @@ import {
   scoreVisualMatch,
   verifyAndRankListingsWithAI,
 } from './ai.ts';
+import {
+  indexerStatus,
+  runTanzaniaCatalogIndexPass,
+  startBackgroundCatalogIndexer,
+} from './catalogIndexer.ts';
 import { parseHiiQuery } from './hiiParser.ts';
 import {
   buildSocialSearchLinks,
@@ -94,7 +99,8 @@ async function applyGeminiPrecisionFilter(
   candidates: LiveVendorMatch[],
 ): Promise<LiveVendorMatch[]> {
   if (!userQuery.trim() || candidates.length === 0) return candidates;
-  const batch = candidates.slice(0, 18);
+  const broad = isBroadCategoryQuery(userQuery);
+  const batch = candidates.slice(0, broad ? 36 : 24);
   const decisions = await verifyAndRankListingsWithAI(
     userQuery,
     batch.map((c) => ({
@@ -111,15 +117,19 @@ async function applyGeminiPrecisionFilter(
   if (decisions.size === 0) return batch;
 
   const verified: LiveVendorMatch[] = [];
+  const minScore = broad ? 65 : 75;
   for (const item of batch) {
     const decision = decisions.get(item.listing.id);
-    // Strict whole-description bar: exact requires >= 90, similar is 75-89 (near-matches only), < 75 or reject is dropped
-    if (!decision || decision.verdict === 'reject' || decision.matchScore < 75) continue;
+    if (!decision) {
+      if (broad && item.listing.matchTier === 'exact') verified.push(item);
+      continue;
+    }
+    if (decision.verdict === 'reject' || decision.matchScore < minScore) continue;
     verified.push({
       ...item,
       listing: {
         ...item.listing,
-        matchTier: decision.verdict === 'exact' && decision.matchScore >= 90 ? 'exact' : 'close',
+        matchTier: decision.verdict === 'exact' && decision.matchScore >= (broad ? 85 : 90) ? 'exact' : 'close',
         aiMatchScore: decision.matchScore,
         aiMatchReason: decision.matchReason,
       },
@@ -247,7 +257,7 @@ export function createApiServer() {
           maxPriceTzs: maxPrice,
           district: district || undefined,
           category: category || undefined,
-          limit: 24,
+          limit: 48,
         });
         const liveMatched = liveBundle.matches;
 
@@ -335,7 +345,7 @@ export function createApiServer() {
           maxPriceTzs: parsed.maxPriceTzs,
           district: brief?.district || parsed.district,
           category: parsed.category,
-          limit: 24,
+          limit: 42,
         });
 
         // If strict district/budget filters returned 0 live listings, broaden search query while STILL matching against full description
@@ -1346,6 +1356,21 @@ export function createApiServer() {
         return json(res, 200, { auditLogs });
       }
 
+      // Admin Tanzania Catalog Indexer Status & On-Demand Trigger
+      if (req.method === 'GET' && path === '/api/v1/admin/indexer/status') {
+        return json(res, 200, { indexer: indexerStatus });
+      }
+
+      if (req.method === 'POST' && path === '/api/v1/admin/indexer/run') {
+        const status = await runTanzaniaCatalogIndexPass({
+          sellers,
+          listings,
+          onSave: saveStore,
+        });
+        recordAudit('admin-1', 'RUN_TANZANIA_CATALOG_INDEXER', 'system', 'indexer');
+        return json(res, 200, { indexer: status });
+      }
+
       // Phase 2 Payment Adapter Status
       if (req.method === 'GET' && path === '/api/v1/payments/status') {
         return json(res, 200, {
@@ -1507,6 +1532,7 @@ if (isMain) {
   const port = Number(process.env.PORT ?? 4000);
   createApiServer().listen(port, '0.0.0.0', () => {
     console.log(`ITAFUTE API listening on http://localhost:${port}`);
+    startBackgroundCatalogIndexer({ sellers, listings, onSave: saveStore });
     const nets = os.networkInterfaces();
     for (const iface of Object.values(nets)) {
       for (const info of iface ?? []) {

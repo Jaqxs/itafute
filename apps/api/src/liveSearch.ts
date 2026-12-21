@@ -138,6 +138,10 @@ function extractWard(regionText: string, district: string): string | undefined {
   return parts[0];
 }
 
+export function inferCategoryIdFromText(categorySlug?: string, title?: string): string {
+  return inferCategoryId(categorySlug, title);
+}
+
 function inferCategoryId(categorySlug?: string, title?: string): string {
   const hay = `${categorySlug ?? ''} ${title ?? ''}`.toLowerCase();
   if (/bag|pochi|mkoba|tote|backpack|handbag|clutch|crossbody/.test(hay)) return 'bags';
@@ -630,7 +634,7 @@ function extractInstagramAccountFromUrl(urlStr: string): string | undefined {
   }
 }
 
-async function callSerper<T>(endpoint: 'search' | 'shopping', body: Record<string, unknown>): Promise<T | null> {
+async function callSerper<T>(endpoint: 'search' | 'shopping' | 'images', body: Record<string, unknown>): Promise<T | null> {
   const apiKey = process.env.SERPER_API_KEY?.trim();
   if (!apiKey) return null;
   const controller = new AbortController();
@@ -1052,29 +1056,132 @@ async function searchSerperTzWeb(query: string, matchAgainst: string): Promise<L
   return enrichWebMatchesFromPageMeta(out);
 }
 
+interface SerperImageItem {
+  title?: string;
+  imageUrl?: string;
+  thumbnailUrl?: string;
+  link?: string;
+  source?: string;
+  domain?: string;
+}
+
 async function searchSerperSocialVendors(
   query: string,
   matchAgainst: string,
 ): Promise<{ matches: LiveVendorMatch[]; accounts: SocialSearchLink[] }> {
   const shortQuery = buildShortModelQuery(query);
-  const [tzSocial, globalSocial] = await Promise.all([
-    callSerper<{ organic?: SerperOrganicItem[] }>('search', {
-      q: `${shortQuery} Tanzania (site:instagram.com OR site:facebook.com)`,
+  const [igImagesTz, igImagesDar, tzSocial, globalSocial] = await Promise.all([
+    // 1. Serper Images on Instagram Tanzania — returns real Instagram post/Reel photos + handles!
+    callSerper<{ images?: SerperImageItem[] }>('images', {
+      q: `${shortQuery} Tanzania site:instagram.com`,
       gl: 'tz',
       hl: 'en',
-      num: 10,
+      num: 15,
+    }),
+    callSerper<{ images?: SerperImageItem[] }>('images', {
+      q: `${shortQuery} "Dar es Salaam" OR TZS OR TSh site:instagram.com`,
+      gl: 'tz',
+      hl: 'en',
+      num: 12,
+    }),
+    // 2. Organic Instagram & Facebook product posts
+    callSerper<{ organic?: SerperOrganicItem[] }>('search', {
+      q: `${shortQuery} (Tanzania OR "Dar es Salaam" OR TZS OR TSh) site:instagram.com`,
+      gl: 'tz',
+      hl: 'en',
+      num: 15,
     }),
     callSerper<{ organic?: SerperOrganicItem[] }>('search', {
       q: `${query} (site:instagram.com OR site:facebook.com)`,
       gl: 'tz',
       hl: 'en',
-      num: 8,
+      num: 10,
     }),
   ]);
-  const items = [...(tzSocial?.organic ?? []), ...(globalSocial?.organic ?? [])];
+
   const matches: LiveVendorMatch[] = [];
   const accounts: SocialSearchLink[] = [];
   const seenSocial = new Set<string>();
+  const broadQuery = isBroadCategoryQuery(matchAgainst);
+
+  // Process Instagram Image results first (highest visual quality — real post/Reel thumbnails!)
+  const imageItems = [...(igImagesTz?.images ?? []), ...(igImagesDar?.images ?? [])];
+  for (let i = 0; i < imageItems.length; i++) {
+    const img = imageItems[i];
+    if (!img.link || !img.link.includes('instagram.com')) continue;
+    const photo = img.imageUrl || img.thumbnailUrl;
+    if (!photo) continue;
+    const title = decodeHtml(img.title ?? `${shortQuery} on Instagram`);
+    if (hasSpecConflict(matchAgainst, title, title)) continue;
+    const dedupKey = `ig-img|${img.link.split('?')[0].toLowerCase()}`;
+    if (seenSocial.has(dedupKey)) continue;
+    seenSocial.add(dedupKey);
+
+    const igHandle =
+      extractInstagramAccountFromUrl(img.link) ??
+      extractInstagramHandle(title) ??
+      (img.source && !/instagram/i.test(img.source) ? `@${img.source.replace(/[^a-z0-9._]/gi, '')}` : undefined);
+    const { priceTzs: price, originalPriceLabel } = parsePriceToTzs(title);
+    const rel = computeRelevanceAndTier(matchAgainst, title, `${title} ${shortQuery}`);
+    // Keep genuine Instagram shop photos even when the caption omits the exact price ("DM for price")
+    if (rel.matchTier === 'drop' && !broadQuery) continue;
+
+    const { district, ward } = normalizeDistrict(title);
+    const tzPhone = extractTzPhone(title);
+    const shopName = igHandle || 'Instagram Shop TZ';
+    const sellerId = `ig-img-${i}-${price}`;
+    const isReelUrl = /\/reels?\//i.test(img.link);
+
+    matches.push({
+      listing: {
+        id: `igimg-${i}-${price}-${title.length}`,
+        sellerId,
+        categoryId: inferCategoryId('', `${title} ${shortQuery}`),
+        vertical: 'product',
+        title: title.replace(/\s*\(@[^)]+\)\s*•\s*Instagram.*$/i, '').slice(0, 90) || `${shortQuery} (${shopName})`,
+        description: title,
+        basePriceTzs: price,
+        status: 'active',
+        source: 'instagram',
+        colors: [],
+        sizes: [],
+        stockQty: 1,
+        imageUrls: [photo],
+        deliveryFeeTzs: 0,
+        mediaType: isReelUrl ? 'reel' : 'image',
+        videoThumbnailUrl: isReelUrl ? photo : undefined,
+        videoPermalink: isReelUrl ? img.link : undefined,
+        sourceUrl: img.link,
+        sourcePlatform: 'instagram',
+        sourceLabel: 'Instagram',
+        photosCount: 1,
+        specsSummary: [
+          `Instagram: ${shopName}`,
+          ...(originalPriceLabel ? [originalPriceLabel] : price <= 0 ? ['DM / tap to verify price'] : []),
+        ],
+        authenticityScore: tzPhone ? 78 : 72,
+        trustSignals: [
+          `Instagram shop · ${shopName}`,
+          ...(tzPhone ? ['Phone listed in caption'] : ['Live Instagram post']),
+        ],
+        relevanceScore: rel.matchTier === 'drop' ? 0.78 : rel.relevanceScore,
+        matchTier: rel.matchTier === 'exact' || broadQuery ? 'exact' : 'close',
+      },
+      seller: {
+        id: sellerId,
+        shopName,
+        slug: sellerId,
+        district,
+        ward,
+        instagramHandle: igHandle,
+        whatsappNumber: tzPhone,
+        verificationStatus: 'pending',
+        ratingAvg: 4.6,
+      },
+    });
+  }
+
+  const items = [...(tzSocial?.organic ?? []), ...(globalSocial?.organic ?? [])];
 
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
@@ -1118,10 +1225,11 @@ async function searchSerperSocialVendors(
       });
     }
 
-    // Include matching Instagram/Facebook posts with a price (TZS or USD/etc.) directly in vendor comparison
+    // Include matching Instagram/Facebook posts directly in vendor comparison (even when caption says DM for price)
     const { priceTzs: price, originalPriceLabel } = parsePriceToTzs(`${title} ${desc}`);
     const { relevanceScore, matchTier } = computeRelevanceAndTier(matchAgainst, title, desc);
-    if (matchTier !== 'drop' && (price > 0 || matchTier === 'exact')) {
+    const keepSocial = matchTier !== 'drop' || (isIg && broadQuery);
+    if (keepSocial) {
       const { district, ward } = normalizeDistrict(`${title} ${desc}`);
       const shopName = isIg ? igHandle || 'Instagram Shop' : title.split(/[|\-–]/)[0].trim().slice(0, 32);
       const sellerId = `${isIg ? 'ig' : 'fb'}-${i}-${price}`;
@@ -1157,8 +1265,8 @@ async function searchSerperSocialVendors(
             isIg ? 'Live Instagram seller' : 'Live Facebook shop',
             ...(tzPhone ? ['Phone listed in post'] : []),
           ],
-          relevanceScore,
-          matchTier,
+          relevanceScore: matchTier === 'drop' ? 0.74 : relevanceScore,
+          matchTier: matchTier === 'drop' ? 'close' : matchTier,
         },
         seller: {
           id: sellerId,
@@ -1569,9 +1677,20 @@ export async function searchLiveDarVendorsBundle(params: {
   const wooQuery = shortModelQ.split(/\s+/).slice(0, 2).join(' ') || storeQuery;
   const matchAgainst = rawMatch;
 
-  const limit = params.limit ?? 24;
+  const limit = params.limit ?? 48;
 
-  const jijiQueries = [...new Set([humanQ, shortModelQ, ...(alt ? [buildHumanSearchQuery(alt)] : [])])];
+  // For broad single-category queries (e.g. "shoes", "laptop", "bag"), expand into sub-types for rich multi-style recall
+  const broadFamily = isBroadCategoryQuery(matchAgainst) ? detectProductFamily(matchAgainst) : null;
+  const subTypeExpansions: Record<string, string[]> = {
+    shoe: ['sneakers', 'heels', 'sandals'],
+    laptop: ['hp elitebook', 'macbook', 'dell latitude'],
+    bag: ['handbag', 'tote bag', 'backpack'],
+    dress: ['midi dress', 'abaya'],
+    beauty: ['skincare serum', 'perfume'],
+    home: ['table lamp', 'home decor'],
+  };
+  const extraJiji = broadFamily ? (subTypeExpansions[broadFamily] ?? []).slice(0, 2) : [];
+  const jijiQueries = [...new Set([humanQ, shortModelQ, ...extraJiji, ...(alt ? [buildHumanSearchQuery(alt)] : [])])];
 
   const [socialSettled, ...storeSettled] = await Promise.allSettled([
     searchSerperSocialVendors(storeQuery, matchAgainst),
