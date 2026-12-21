@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -34,18 +35,48 @@ interface HomeScreenProps {
   onStartRequest: (prefill: { descriptionText: string; district?: string }) => void;
 }
 
-const CATEGORIES: {
+const POPULAR_CATEGORIES: {
   id: string;
   labelKey: string;
-  icon: keyof typeof Ionicons.glyphMap;
+  bg: string;
+  image: string;
 }[] = [
-  { id: '', labelKey: 'allCategories', icon: 'sparkles-outline' },
-  { id: 'fashion', labelKey: 'catFashion', icon: 'shirt-outline' },
-  { id: 'shoes', labelKey: 'catShoes', icon: 'footsteps-outline' },
-  { id: 'bags', labelKey: 'catBags', icon: 'bag-handle-outline' },
-  { id: 'beauty', labelKey: 'catBeauty', icon: 'color-wand-outline' },
-  { id: 'electronics', labelKey: 'catElectronics', icon: 'laptop-outline' },
-  { id: 'home', labelKey: 'catHome', icon: 'home-outline' },
+  {
+    id: 'beauty',
+    labelKey: 'catBeauty',
+    bg: '#F5F3FF',
+    image: 'https://images.unsplash.com/photo-1620916566398-39f1143ab7be?w=300&q=80',
+  },
+  {
+    id: 'fashion',
+    labelKey: 'catFashion',
+    bg: '#FFF7ED',
+    image: 'https://images.unsplash.com/photo-1483985988355-763728e1935b?w=300&q=80',
+  },
+  {
+    id: 'shoes',
+    labelKey: 'catShoes',
+    bg: '#F1F5F9',
+    image: 'https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=300&q=80',
+  },
+  {
+    id: 'bags',
+    labelKey: 'catBags',
+    bg: '#FEF3C7',
+    image: 'https://images.unsplash.com/photo-1548036328-c9fa89d128fa?w=300&q=80',
+  },
+  {
+    id: 'electronics',
+    labelKey: 'catElectronics',
+    bg: '#EFF6FF',
+    image: 'https://images.unsplash.com/photo-1517336714731-489689fd1ca8?w=300&q=80',
+  },
+  {
+    id: 'home',
+    labelKey: 'catHome',
+    bg: '#F0FDF4',
+    image: 'https://images.unsplash.com/photo-1507473885765-e6ed057f782c?w=300&q=80',
+  },
 ];
 
 export function HomeScreen({
@@ -133,59 +164,136 @@ export function HomeScreen({
         />
       }
     >
-      {/* Clean Monochrome Search Pill (Airbnb style) */}
+      {/* Classic Centered Tagline */}
+      <View style={styles.heroHeader}>
+        <Text style={styles.heroHeadline}>
+          {lang === 'sw' ? 'Nunua · Gundua · Ungana' : 'Shop · Discover · Connect'}
+        </Text>
+        <Text style={styles.heroSub}>
+          {lang === 'sw'
+            ? 'Bidhaa, maduka na biashara za Tanzania mahali pamoja.'
+            : 'Products, shops and local businesses all in one place.'}
+        </Text>
+      </View>
+
+      {/* Clean Floating Search Pill with Inline Visual Scan */}
       <View style={styles.searchRow}>
         <View style={styles.searchBar}>
-          <Ionicons name="search" size={18} color="#111111" />
+          <Ionicons name="search" size={19} color="#0F172A" />
           <TextInput
             style={styles.searchInput}
             value={searchText}
             onChangeText={setSearchText}
-            placeholder={lang === 'sw' ? 'Tafuta viatu, laptop, maduka...' : 'Search shoes, laptops, shops...'}
-            placeholderTextColor="#717171"
+            placeholder={lang === 'sw' ? 'Tafuta bidhaa, maduka...' : 'Search for products, shops...'}
+            placeholderTextColor="#64748B"
             returnKeyType="search"
             onSubmitEditing={() => loadListings()}
           />
           {searchText.length > 0 ? (
             <TouchableOpacity onPress={() => setSearchText('')} style={styles.iconBtn}>
-              <Ionicons name="close-circle" size={18} color="#9CA3AF" />
+              <Ionicons name="close-circle" size={18} color="#94A3B8" />
             </TouchableOpacity>
           ) : (
             <TouchableOpacity onPress={onOpenVisual} style={styles.iconBtn} activeOpacity={0.7}>
-              <Ionicons name="scan-outline" size={19} color="#111111" />
+              <Ionicons name="scan-outline" size={20} color="#0F172A" />
             </TouchableOpacity>
           )}
         </View>
       </View>
 
-      {/* Airbnb-style Monochrome Icon Category Strip */}
+      {/* 5 Clean Quick-Action Tiles (Shop · Videos · Ask AI · Scan · Deals) */}
+      <View style={styles.quickTileRow}>
+        <TouchableOpacity
+          style={[styles.quickTile, { backgroundColor: '#EFF6FF' }]}
+          onPress={() => {
+            setCategory('');
+            setSearchText('');
+          }}
+          activeOpacity={0.8}
+        >
+          <Ionicons name="bag-handle-outline" size={22} color="#1D4ED8" />
+          <Text style={styles.quickTileLabel}>{lang === 'sw' ? 'Maduka' : 'Shop'}</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[styles.quickTile, { backgroundColor: '#EFF6FF' }]}
+          onPress={() => {
+            setCategory('');
+            setSearchText('');
+          }}
+          activeOpacity={0.8}
+        >
+          <Ionicons name="play-circle-outline" size={22} color="#1D4ED8" />
+          <Text style={styles.quickTileLabel}>{lang === 'sw' ? 'Video' : 'Videos'}</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[styles.quickTile, { backgroundColor: '#F1F5F9' }]}
+          onPress={onOpenHii}
+          activeOpacity={0.8}
+        >
+          <Ionicons name="sparkles-outline" size={22} color="#0F172A" />
+          <Text style={styles.quickTileLabel}>{lang === 'sw' ? 'Uliza AI' : 'Ask AI'}</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[styles.quickTile, { backgroundColor: '#F1F5F9' }]}
+          onPress={onOpenVisual}
+          activeOpacity={0.8}
+        >
+          <Ionicons name="camera-outline" size={22} color="#0F172A" />
+          <Text style={styles.quickTileLabel}>{lang === 'sw' ? 'Picha' : 'Scan'}</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[styles.quickTile, { backgroundColor: '#FFF7ED' }]}
+          onPress={() => setSort('price_asc')}
+          activeOpacity={0.8}
+        >
+          <Ionicons name="pricetag-outline" size={22} color="#D97706" />
+          <Text style={styles.quickTileLabel}>{lang === 'sw' ? 'Ofa' : 'Deals'}</Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Popular Categories Visual Strip */}
       <View style={styles.filtersGroup}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.airbnbCatRow}>
-          {CATEGORIES.map((c) => {
+        <View style={styles.popCatHeader}>
+          <Text style={styles.popCatTitle}>
+            {lang === 'sw' ? 'Kategoria Maarufu' : 'Popular Categories'}
+          </Text>
+          {category ? (
+            <TouchableOpacity onPress={() => setCategory('')} activeOpacity={0.75}>
+              <Text style={styles.seeAllLink}>{lang === 'sw' ? 'Onyesha zote' : 'See All'}</Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
+
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.popCatRow}>
+          {POPULAR_CATEGORIES.map((c) => {
             const active = category === c.id;
             return (
               <TouchableOpacity
-                key={c.id || 'all'}
-                style={styles.airbnbCatItem}
+                key={c.id}
+                style={[
+                  styles.popCatCard,
+                  { backgroundColor: c.bg },
+                  active && styles.popCatCardActive,
+                ]}
                 onPress={() => {
-                  setCategory(c.id);
-                  if (c.id) {
+                  const next = active ? '' : c.id;
+                  setCategory(next);
+                  if (next) {
                     setRecentCategories((prev) =>
-                      prev.includes(c.id) ? prev : [c.id, ...prev].slice(0, 4),
+                      prev.includes(next) ? prev : [next, ...prev].slice(0, 4),
                     );
                   }
                 }}
-                activeOpacity={0.75}
+                activeOpacity={0.82}
               >
-                <Ionicons
-                  name={c.icon}
-                  size={22}
-                  color={active ? '#111111' : '#717171'}
-                />
-                <Text style={[styles.airbnbCatLabel, active && styles.airbnbCatLabelActive]}>
+                <Image source={{ uri: c.image }} style={styles.popCatImg} resizeMode="cover" />
+                <Text style={[styles.popCatLabel, active && styles.popCatLabelActive]} numberOfLines={1}>
                   {t[c.labelKey]}
                 </Text>
-                <View style={[styles.airbnbCatBar, active && styles.airbnbCatBarActive]} />
               </TouchableOpacity>
             );
           })}
@@ -368,8 +476,91 @@ const styles = StyleSheet.create({
   content: {
     paddingHorizontal: TOKENS.space[5],
     paddingTop: TOKENS.space[3],
-    gap: TOKENS.space[4],
+    gap: 18,
     paddingBottom: TOKENS.space[12],
+  },
+  heroHeader: {
+    alignItems: 'center',
+    gap: 4,
+    paddingTop: 2,
+  },
+  heroHeadline: {
+    fontSize: 22,
+    lineHeight: 28,
+    fontWeight: '700',
+    letterSpacing: -0.4,
+    color: '#0F172A',
+    textAlign: 'center',
+  },
+  heroSub: {
+    fontSize: 13,
+    lineHeight: 18,
+    color: '#64748B',
+    textAlign: 'center',
+  },
+  quickTileRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  quickTile: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 12,
+    borderRadius: 16,
+    gap: 5,
+  },
+  quickTileLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#0F172A',
+  },
+  popCatHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 4,
+  },
+  popCatTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    letterSpacing: -0.2,
+    color: '#0F172A',
+  },
+  seeAllLink: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#1D4ED8',
+  },
+  popCatRow: {
+    gap: 10,
+    paddingVertical: 2,
+  },
+  popCatCard: {
+    width: 96,
+    borderRadius: 16,
+    padding: 8,
+    alignItems: 'center',
+    gap: 7,
+    borderWidth: 1.5,
+    borderColor: 'transparent',
+  },
+  popCatCardActive: {
+    borderColor: '#1D4ED8',
+  },
+  popCatImg: {
+    width: 76,
+    height: 62,
+    borderRadius: 11,
+  },
+  popCatLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#0F172A',
+    textAlign: 'center',
+  },
+  popCatLabelActive: {
+    color: '#1D4ED8',
   },
   searchRow: {
     flexDirection: 'row',

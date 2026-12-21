@@ -91,10 +91,10 @@ export default function App() {
         {/* Quiet Top Bar with Role Switcher (Shop / Sell) + Language Toggle */}
         <View style={styles.header}>
           <TouchableOpacity style={styles.brandBlock} onPress={() => setRole(null)} activeOpacity={0.75}>
+            <View style={styles.logoMark}>
+              <Ionicons name="bag-handle" size={14} color="#FFFFFF" />
+            </View>
             <Text style={styles.wordmark}>{t.appName}</Text>
-            <Text style={styles.cityLabel}>
-              {role === 'seller' ? (sw ? 'Muuzaji' : 'Seller') : 'Tanzania'}
-            </Text>
           </TouchableOpacity>
 
           <View style={styles.headerRight}>
@@ -204,8 +204,8 @@ export default function App() {
                     <View style={[styles.tabRule, focused && styles.tabRuleActive]} />
                     <Ionicons
                       name={tab.icon}
-                      size={18}
-                      color={focused ? '#111111' : TOKENS.color.textMuted}
+                      size={19}
+                      color={focused ? TOKENS.color.accent : TOKENS.color.textMuted}
                     />
                     <Text style={[styles.tabLabel, focused && styles.tabLabelActive]}>
                       {sw ? tab.labelSw : tab.labelEn}
@@ -225,8 +225,8 @@ export default function App() {
                     <View style={[styles.tabRule, focused && styles.tabRuleActive]} />
                     <Ionicons
                       name={tab.icon}
-                      size={18}
-                      color={focused ? '#111111' : TOKENS.color.textMuted}
+                      size={19}
+                      color={focused ? TOKENS.color.accent : TOKENS.color.textMuted}
                     />
                     <Text style={[styles.tabLabel, focused && styles.tabLabelActive]}>
                       {t[tab.labelKey]}
@@ -275,15 +275,23 @@ const styles = StyleSheet.create({
   },
   brandBlock: {
     flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: TOKENS.space[2],
+    alignItems: 'center',
+    gap: 8,
+  },
+  logoMark: {
+    width: 28,
+    height: 28,
+    borderRadius: 8,
+    backgroundColor: TOKENS.color.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   wordmark: {
-    fontSize: 18,
-    lineHeight: 20,
-    fontWeight: '600',
-    color: TOKENS.color.textPrimary,
-    letterSpacing: 0.4,
+    fontSize: 19,
+    lineHeight: 22,
+    fontWeight: '800',
+    color: '#0F172A',
+    letterSpacing: 0.6,
   },
   cityLabel: {
     fontSize: 12,
@@ -311,7 +319,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   roleSwitchBtnActive: {
-    backgroundColor: '#111111',
+    backgroundColor: TOKENS.color.accent,
   },
   roleSwitchText: {
     fontSize: 11,
@@ -377,16 +385,16 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
   },
   tabRuleActive: {
-    backgroundColor: '#111111',
+    backgroundColor: TOKENS.color.accent,
   },
   tabLabel: {
-    fontSize: 12,
-    lineHeight: 16,
-    fontWeight: '400',
+    fontSize: 11,
+    lineHeight: 15,
+    fontWeight: '500',
     color: TOKENS.color.textMuted,
   },
   tabLabelActive: {
-    color: '#111111',
-    fontWeight: '600',
+    color: TOKENS.color.accent,
+    fontWeight: '700',
   },
 });
