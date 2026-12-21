@@ -116,42 +116,100 @@ export function ItafuteHiiScreen({ lang, onSelectListing, onStartRequest }: Itaf
     return scoreB - scoreA;
   });
 
+  const quickPrompts =
+    lang === 'sw'
+      ? ['Viatu vya kiume', 'Pochi ya ngozi chini ya laki moja', 'Laptop nzuri chini ya 1M', 'iPhone 13 Kariakoo']
+      : ['Shoes', 'Laptop under 1,000,000', 'Brown leather handbag below 100k', 'iPhone 13 128GB'];
+
+  async function runQueryWithText(raw: string) {
+    const q = raw.trim();
+    if (!q) return;
+    setQuery(q);
+    setLoading(true);
+    setErrorMsg('');
+    try {
+      const data = await itafuteApi.queryHii(q);
+      setParsed(data.parsed);
+      setBrief(data.brief ?? null);
+      setMatches(data.matches);
+      const hasExact = data.matches.some((m) => m.listing.matchTier === 'exact');
+      setMatchFilter(hasExact ? 'exact' : 'similar');
+      setPriceSummary(data.priceSummary ?? null);
+      setSourcesSearched(data.sourcesSearched ?? []);
+      setSuggestRequest(data.suggestProductRequest);
+    } catch {
+      setErrorMsg(`${t.offlineBanner} (${getApiBaseUrl()})`);
+    } finally {
+      setLoading(false);
+    }
+  }
+
   return (
     <ScrollView
       style={styles.container}
       contentContainerStyle={styles.content}
       showsVerticalScrollIndicator={false}
     >
-      {/* Page Title */}
-      <View style={styles.titleBlock}>
-        <Text style={styles.pageTitle}>{t.hiiTitle}</Text>
-        <Text style={styles.pageSub}>{t.hiiSubtitle}</Text>
+      {/* Royal-Violet AI Hero + Elevated Prompt Composer */}
+      <View style={styles.heroCard}>
+        <View style={styles.heroBadge}>
+          <Ionicons name="sparkles" size={12} color="#FFFFFF" />
+          <Text style={styles.heroBadgeText}>
+            {lang === 'sw' ? 'ITAFUTE HII · MSAIDIZI WA AI' : 'ITAFUTE HII · AI SHOPPING'}
+          </Text>
+        </View>
+        <Text style={styles.heroTitle}>
+          {lang === 'sw' ? 'Eleza unachotafuta, tutakupatia' : 'Describe anything you want to buy'}
+        </Text>
+        <Text style={styles.heroSub}>{t.hiiSubtitle}</Text>
+
+        <View style={styles.composerCard}>
+          <TextInput
+            style={styles.input}
+            value={query}
+            onChangeText={setQuery}
+            placeholder={t.hiiPlaceholder}
+            placeholderTextColor={TOKENS.color.textMuted}
+            multiline
+          />
+
+          <TouchableOpacity
+            style={[styles.primaryBtn, (!query.trim() || loading) && styles.btnDisabled]}
+            onPress={runQuery}
+            disabled={!query.trim() || loading}
+            activeOpacity={0.85}
+          >
+            {loading ? (
+              <ActivityIndicator size="small" color={TOKENS.color.white} />
+            ) : (
+              <View style={styles.btnInner}>
+                <Ionicons name="sparkles" size={16} color={TOKENS.color.white} />
+                <Text style={styles.primaryBtnText}>{t.hiiButton}</Text>
+              </View>
+            )}
+          </TouchableOpacity>
+        </View>
       </View>
 
-      {/* Live Prompt Card */}
-      <View style={styles.composerCard}>
-        <TextInput
-          style={styles.input}
-          value={query}
-          onChangeText={setQuery}
-          placeholder={t.hiiPlaceholder}
-          placeholderTextColor={TOKENS.color.textMuted}
-          multiline
-        />
-
-        <TouchableOpacity
-          style={[styles.primaryBtn, (!query.trim() || loading) && styles.btnDisabled]}
-          onPress={runQuery}
-          disabled={!query.trim() || loading}
-          activeOpacity={0.8}
-        >
-          {loading ? (
-            <ActivityIndicator size="small" color={TOKENS.color.white} />
-          ) : (
-            <Text style={styles.primaryBtnText}>{t.hiiButton}</Text>
-          )}
-        </TouchableOpacity>
-      </View>
+      {/* Quick Tap Example Prompts */}
+      {!brief && !loading ? (
+        <View style={styles.quickSection}>
+          <Text style={styles.quickLabel}>{t.hiiExamplesTitle}</Text>
+          <View style={styles.quickWrap}>
+            {quickPrompts.map((prompt) => (
+              <TouchableOpacity
+                key={prompt}
+                style={styles.quickChip}
+                onPress={() => runQueryWithText(prompt)}
+                activeOpacity={0.8}
+              >
+                <Ionicons name="search-outline" size={13} color={TOKENS.color.accent} />
+                <Text style={styles.quickChipText}>{prompt}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
+      ) : null}
 
       {errorMsg ? <Text style={styles.errorText}>{errorMsg}</Text> : null}
 
@@ -223,9 +281,10 @@ export function ItafuteHiiScreen({ lang, onSelectListing, onStartRequest }: Itaf
                 {lang === 'sw' ? 'Kagua kabla ya kulipa' : 'Inspect before paying'}
               </Text>
               {brief.qualityChecks.map((check) => (
-                <Text key={check} style={styles.checkText}>
-                  · {check}
-                </Text>
+                <View key={check} style={styles.checkRow}>
+                  <Ionicons name="checkmark-circle" size={16} color={TOKENS.color.positive} />
+                  <Text style={styles.checkText}>{check}</Text>
+                </View>
               ))}
             </View>
           ) : null}
@@ -442,53 +501,80 @@ export function ItafuteHiiScreen({ lang, onSelectListing, onStartRequest }: Itaf
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: TOKENS.color.bg,
+    backgroundColor: TOKENS.color.white,
   },
   content: {
     padding: TOKENS.space[5],
     gap: TOKENS.space[5],
-    paddingBottom: TOKENS.space[10],
+    paddingBottom: TOKENS.space[12],
   },
-  titleBlock: {
-    gap: TOKENS.space[1],
+  heroCard: {
+    backgroundColor: '#5B21B6',
+    borderRadius: 22,
+    padding: TOKENS.space[4],
+    gap: 10,
+    shadowColor: '#5B21B6',
+    shadowOpacity: 0.22,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 5,
   },
-  pageTitle: {
-    fontSize: 24,
+  heroBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 6,
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  heroBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.7,
+    color: '#FFFFFF',
+  },
+  heroTitle: {
+    fontSize: 22,
     lineHeight: 28,
-    fontWeight: '500',
-    color: TOKENS.color.textPrimary,
+    fontWeight: '700',
+    letterSpacing: -0.3,
+    color: '#FFFFFF',
   },
-  pageSub: {
-    fontSize: 14,
-    lineHeight: 20,
-    color: TOKENS.color.textSecondary,
+  heroSub: {
+    fontSize: 13,
+    lineHeight: 18,
+    color: 'rgba(255, 255, 255, 0.84)',
   },
   composerCard: {
-    backgroundColor: TOKENS.color.surface,
-    borderRadius: TOKENS.radius.card,
-    padding: TOKENS.space[4],
-    borderWidth: 1,
-    borderColor: TOKENS.color.hairline,
-    gap: TOKENS.space[3],
+    backgroundColor: TOKENS.color.white,
+    borderRadius: 16,
+    padding: 12,
+    gap: 10,
+    marginTop: 4,
   },
   input: {
-    backgroundColor: TOKENS.color.bg,
-    borderRadius: TOKENS.radius.control,
-    borderWidth: 1,
-    borderColor: TOKENS.color.hairlineStrong,
-    padding: TOKENS.space[3],
+    backgroundColor: TOKENS.color.raised,
+    borderRadius: 12,
+    padding: 12,
     fontSize: 14,
     lineHeight: 20,
     color: TOKENS.color.textPrimary,
-    minHeight: 72,
+    minHeight: 68,
     textAlignVertical: 'top',
   },
   primaryBtn: {
-    height: 44,
-    borderRadius: TOKENS.radius.control,
-    backgroundColor: TOKENS.color.accent,
+    height: 46,
+    borderRadius: 999,
+    backgroundColor: '#18181B',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  btnInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
   btnDisabled: {
     opacity: 0.45,
@@ -497,7 +583,43 @@ const styles = StyleSheet.create({
     color: TOKENS.color.white,
     fontSize: 14,
     lineHeight: 20,
+    fontWeight: '600',
+  },
+  quickSection: {
+    gap: 10,
+  },
+  quickLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+    color: TOKENS.color.textMuted,
+  },
+  quickWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  quickChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: TOKENS.color.accentSoft,
+    borderWidth: 1,
+    borderColor: 'rgba(109, 40, 217, 0.16)',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 999,
+  },
+  quickChipText: {
+    fontSize: 13,
     fontWeight: '500',
+    color: TOKENS.color.textPrimary,
+  },
+  checkRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
   },
   errorText: {
     fontSize: 13,
@@ -505,12 +627,17 @@ const styles = StyleSheet.create({
     color: TOKENS.color.negative,
   },
   briefCard: {
-    backgroundColor: TOKENS.color.surface,
-    borderRadius: TOKENS.radius.card,
+    backgroundColor: TOKENS.color.white,
+    borderRadius: 20,
     borderWidth: 1,
     borderColor: TOKENS.color.hairline,
     padding: TOKENS.space[4],
     gap: TOKENS.space[3],
+    shadowColor: '#000000',
+    shadowOpacity: 0.05,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 2,
   },
   verdictRow: {
     flexDirection: 'row',
@@ -559,21 +686,19 @@ const styles = StyleSheet.create({
   sortTrack: {
     flexDirection: 'row',
     backgroundColor: TOKENS.color.raised,
-    borderRadius: TOKENS.radius.control,
-    borderWidth: 1,
-    borderColor: TOKENS.color.hairline,
-    padding: 2,
-    gap: 2,
+    borderRadius: 999,
+    padding: 3,
+    gap: 3,
   },
   sortCell: {
     flex: 1,
-    height: 32,
-    borderRadius: TOKENS.radius.tag,
+    height: 34,
+    borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
   },
   sortCellActive: {
-    backgroundColor: TOKENS.color.surface,
+    backgroundColor: TOKENS.color.white,
     ...TOKENS.shadow.subtle,
   },
   sortCellText: {
