@@ -21,8 +21,18 @@ export interface AuditLogEntry {
   createdAt: string;
 }
 
+export interface SellerAccount {
+  id: string;
+  sellerId: string;
+  phoneNormalized: string;
+  pinSalt: string;
+  pinHash: string;
+  createdAt: string;
+}
+
 interface PersistedState {
   sellers: SellerProfile[];
+  sellerAccounts: SellerAccount[];
   listings: ProductListing[];
   productRequests: ProductRequest[];
   sellerOffers: SellerOffer[];
@@ -37,6 +47,7 @@ const dir = path.dirname(fileURLToPath(import.meta.url));
 const dbPath = path.resolve(dir, '../data/db.json');
 
 export const sellers: SellerProfile[] = [];
+export const sellerAccounts: SellerAccount[] = [];
 export const listings: ProductListing[] = [];
 export const productRequests: ProductRequest[] = [];
 export const sellerOffers: SellerOffer[] = [];
@@ -57,6 +68,7 @@ export function loadStore(): void {
     const raw = fs.readFileSync(dbPath, 'utf8');
     const parsed = JSON.parse(raw) as Partial<PersistedState>;
     sellers.splice(0, sellers.length, ...(parsed.sellers ?? []));
+    sellerAccounts.splice(0, sellerAccounts.length, ...(parsed.sellerAccounts ?? []));
     listings.splice(0, listings.length, ...(parsed.listings ?? []));
     productRequests.splice(0, productRequests.length, ...(parsed.productRequests ?? []));
     sellerOffers.splice(0, sellerOffers.length, ...(parsed.sellerOffers ?? []));
@@ -76,6 +88,7 @@ export function saveStore(): void {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
     const payload: PersistedState = {
       sellers,
+      sellerAccounts,
       listings,
       productRequests,
       sellerOffers,
@@ -93,6 +106,7 @@ export function saveStore(): void {
 
 export function resetStore(): void {
   sellers.length = 0;
+  sellerAccounts.length = 0;
   listings.length = 0;
   productRequests.length = 0;
   sellerOffers.length = 0;

@@ -3,7 +3,7 @@ import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
-import { I18N_STRINGS, type LanguageCode } from '@itafute/shared';
+import { I18N_STRINGS, type LanguageCode, type SellerProfile } from '@itafute/shared';
 import type { ListingWithSeller } from './src/api/client';
 import { CheckoutModal } from './src/components/CheckoutModal';
 import { ProductCompareModal } from './src/components/ProductCompareModal';
@@ -12,6 +12,7 @@ import { ItafuteHiiScreen } from './src/screens/ItafuteHiiScreen';
 import { OrdersScreen } from './src/screens/OrdersScreen';
 import { RequestsScreen, type RequestPrefill } from './src/screens/RequestsScreen';
 import { RolePickerScreen, type AppRole } from './src/screens/RolePickerScreen';
+import { SellerAuthScreen } from './src/screens/SellerAuthScreen';
 import { SellerPortalScreen, type SellerTabKey } from './src/screens/SellerPortalScreen';
 import { VisualSearchScreen } from './src/screens/VisualSearchScreen';
 import { TOKENS } from './src/theme/tokens';
@@ -48,6 +49,7 @@ export default function App() {
   const [lang, setLang] = useState<LanguageCode>('en');
   const [activeTab, setActiveTab] = useState<TabKey>('home');
   const [sellerTab, setSellerTab] = useState<SellerTabKey>('inventory');
+  const [authenticatedSeller, setAuthenticatedSeller] = useState<SellerProfile | null>(null);
   const [selectedItem, setSelectedItem] = useState<ListingWithSeller | null>(null);
   const [checkoutOffer, setCheckoutOffer] = useState<ListingWithSeller | null>(null);
   const [requestPrefill, setRequestPrefill] = useState<RequestPrefill | null>(null);
@@ -141,7 +143,22 @@ export default function App() {
         {/* Active Screen */}
         <View style={styles.screenContainer}>
           {role === 'seller' ? (
-            <SellerPortalScreen lang={lang} activeTab={sellerTab} />
+            authenticatedSeller ? (
+              <SellerPortalScreen
+                lang={lang}
+                activeTab={sellerTab}
+                authenticatedSeller={authenticatedSeller}
+                onSignOut={() => setAuthenticatedSeller(null)}
+              />
+            ) : (
+              <SellerAuthScreen
+                lang={lang}
+                onAuthenticated={(seller) => {
+                  setAuthenticatedSeller(seller);
+                  setSellerTab('inventory');
+                }}
+              />
+            )
           ) : (
             <>
               {activeTab === 'home' ? (
@@ -189,7 +206,8 @@ export default function App() {
           )}
         </View>
 
-        {/* Quiet Bottom Navigation (Customer vs Seller) */}
+        {/* Quiet Bottom Navigation (Customer vs Signed-In Seller) */}
+        {role === 'customer' || authenticatedSeller ? (
         <View style={styles.tabBar}>
           {role === 'seller'
             ? SELLER_TABS.map((tab) => {
@@ -251,6 +269,7 @@ export default function App() {
                 );
               })}
         </View>
+        ) : null}
 
         {/* Product Detail & Price Comparison Ledger */}
         <ProductCompareModal

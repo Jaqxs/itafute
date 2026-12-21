@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -46,6 +47,7 @@ import {
   productRequests,
   riders,
   saveStore,
+  sellerAccounts,
   sellerOffers,
   sellers,
 } from './store.ts';
@@ -80,6 +82,30 @@ async function readRawBody(req: http.IncomingMessage): Promise<string> {
 async function readBody<T = Record<string, unknown>>(req: http.IncomingMessage): Promise<T> {
   const raw = (await readRawBody(req)).trim();
   return raw ? (JSON.parse(raw) as T) : ({} as T);
+}
+
+function normalizeTzPhone(raw: string): string {
+  const digits = raw.replace(/[^\d]/g, '');
+  if (digits.startsWith('0') && digits.length >= 10) return `255${digits.slice(1)}`;
+  if (digits.startsWith('255')) return digits;
+  return digits;
+}
+
+function hashSellerPin(pin: string, salt: string): string {
+  return crypto.scryptSync(pin, salt, 32).toString('hex');
+}
+
+function verifySellerPin(pin: string, salt: string, expectedHash: string): boolean {
+  const actual = hashSellerPin(pin, salt);
+  if (actual.length !== expectedHash.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(actual), Buffer.from(expectedHash));
+}
+
+function issueSellerToken(sellerId: string): string {
+  const secret = process.env.JWT_SECRET?.trim() || 'itafute-dev-jwt-secret';
+  const payload = Buffer.from(JSON.stringify({ sellerId, role: 'seller', iat: Date.now() })).toString('base64url');
+  const sig = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
 }
 
 function recordAudit(actorId: string, action: string, entityType: string, entityId: string) {
@@ -484,6 +510,100 @@ export function createApiServer() {
           detectedCategory: vision.detectedCategory,
           sourcesSearched: LIVE_SOURCES_LIST,
           socialLinks: buildSocialSearchLinks(visionSearchTerm),
+        });
+      }
+
+      // Seller Auth: Register New Shop with Phone + PIN
+      if (req.method === 'POST' && path === '/api/v1/seller/auth/register') {
+        const body = await readBody<{
+          shopName: string;
+          district: string;
+          ward?: string;
+          whatsappNumber: string;
+          instagramHandle?: string;
+          returnPolicy?: string;
+          pin: string;
+        }>(req);
+
+        const shopName = body.shopName?.trim();
+        const phoneNormalized = normalizeTzPhone(body.whatsappNumber ?? '');
+        const pin = String(body.pin ?? '').trim();
+
+        if (!shopName || phoneNormalized.length < 9 || pin.length < 4) {
+          return json(res, 400, {
+            error: 'Shop name, valid phone/WhatsApp number, and a 4+ digit PIN are required.',
+          });
+        }
+
+        const existingAcc = sellerAccounts.find((a) => a.phoneNormalized === phoneNormalized);
+        if (existingAcc) {
+          return json(res, 409, {
+            error: 'This phone number already has a registered shop. Please Sign In instead.',
+          });
+        }
+
+        const slug = shopName
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-|-$/g, '');
+        const seller: SellerProfile = {
+          id: `sel-${Date.now().toString(36)}-${sellers.length + 1}`,
+          shopName,
+          slug: slug || `shop-${sellers.length + 1}`,
+          district: body.district?.trim() || 'Ilala',
+          ward: body.ward?.trim() || undefined,
+          instagramHandle: body.instagramHandle?.trim() || undefined,
+          whatsappNumber: body.whatsappNumber.trim(),
+          verificationStatus: 'pending',
+          ratingAvg: 5.0,
+          returnPolicy: body.returnPolicy?.trim() || '7-day exchange for unused items with receipt',
+        };
+        sellers.push(seller);
+
+        const pinSalt = crypto.randomBytes(16).toString('hex');
+        const pinHash = hashSellerPin(pin, pinSalt);
+        sellerAccounts.push({
+          id: `sacc-${sellerAccounts.length + 1}`,
+          sellerId: seller.id,
+          phoneNormalized,
+          pinSalt,
+          pinHash,
+          createdAt: new Date().toISOString(),
+        });
+
+        recordAudit(seller.id, 'REGISTER_SELLER_ACCOUNT', 'seller', seller.id);
+        return json(res, 201, {
+          seller,
+          token: issueSellerToken(seller.id),
+        });
+      }
+
+      // Seller Auth: Sign In with Phone + PIN to access own shop
+      if (req.method === 'POST' && path === '/api/v1/seller/auth/login') {
+        const body = await readBody<{ phone: string; pin: string }>(req);
+        const phoneNormalized = normalizeTzPhone(body.phone ?? '');
+        const pin = String(body.pin ?? '').trim();
+
+        if (phoneNormalized.length < 9 || pin.length < 4) {
+          return json(res, 400, { error: 'Enter your phone number and PIN.' });
+        }
+
+        const account = sellerAccounts.find((a) => a.phoneNormalized === phoneNormalized);
+        if (!account) {
+          return json(res, 404, { error: 'No shop found for this phone number. Register your shop first.' });
+        }
+        if (!verifySellerPin(pin, account.pinSalt, account.pinHash)) {
+          return json(res, 401, { error: 'Incorrect PIN. Please try again.' });
+        }
+
+        const seller = sellers.find((s) => s.id === account.sellerId);
+        if (!seller) {
+          return json(res, 404, { error: 'Shop profile not found.' });
+        }
+
+        return json(res, 200, {
+          seller,
+          token: issueSellerToken(seller.id),
         });
       }
 

@@ -91,6 +91,31 @@ async function apiFetch<T>(path: string, init?: RequestInit, timeoutMs = 25000):
 }
 
 export const sellerApi = {
+  registerSellerAccount(payload: {
+    shopName: string;
+    district: string;
+    ward?: string;
+    whatsappNumber: string;
+    instagramHandle?: string;
+    returnPolicy?: string;
+    pin: string;
+  }): Promise<{ seller: SellerProfile; token: string }> {
+    return apiFetch('/api/v1/seller/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  loginSellerAccount(payload: {
+    phone: string;
+    pin: string;
+  }): Promise<{ seller: SellerProfile; token: string }> {
+    return apiFetch('/api/v1/seller/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
   listSellers(): Promise<{ sellers: SellerProfile[] }> {
     return apiFetch('/api/v1/sellers');
   },

@@ -36,6 +36,8 @@ type InventoryFilter = 'all' | 'active' | 'out_of_stock' | 'draft';
 interface SellerPortalScreenProps {
   lang: LanguageCode;
   activeTab: SellerTabKey;
+  authenticatedSeller?: SellerProfile;
+  onSignOut?: () => void;
 }
 
 const DISTRICTS = ['Ilala', 'Kinondoni', 'Ubungo', 'Temeke', 'Kigamboni'] as const;
@@ -54,7 +56,12 @@ function getInitials(name: string): string {
   return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
 }
 
-export function SellerPortalScreen({ lang, activeTab }: SellerPortalScreenProps) {
+export function SellerPortalScreen({
+  lang,
+  activeTab,
+  authenticatedSeller,
+  onSignOut,
+}: SellerPortalScreenProps) {
   const sw = lang === 'sw';
   const [sellers, setSellers] = useState<SellerProfile[]>([]);
   const [selectedSellerId, setSelectedSellerId] = useState<string>('');
@@ -135,6 +142,10 @@ export function SellerPortalScreen({ lang, activeTab }: SellerPortalScreenProps)
           text: sw ? 'Ondoka' : 'Log Out',
           style: 'destructive',
           onPress: () => {
+            if (onSignOut) {
+              onSignOut();
+              return;
+            }
             setLoggedOut(true);
             setNotice({ kind: 'info', text: sw ? 'Umeondoka kwenye duka.' : 'Signed out of your shop.' });
           },
@@ -144,6 +155,12 @@ export function SellerPortalScreen({ lang, activeTab }: SellerPortalScreenProps)
   }
 
   const loadSellers = useCallback(async () => {
+    if (authenticatedSeller) {
+      setSellers([authenticatedSeller]);
+      setSelectedSellerId(authenticatedSeller.id);
+      setLoading(false);
+      return;
+    }
     try {
       const res = await sellerApi.listSellers();
       setSellers(res.sellers);
@@ -160,7 +177,7 @@ export function SellerPortalScreen({ lang, activeTab }: SellerPortalScreenProps)
     } finally {
       setLoading(false);
     }
-  }, [sw]);
+  }, [sw, authenticatedSeller]);
 
   const loadWorkspace = useCallback(async (sellerId: string) => {
     if (!sellerId) return;

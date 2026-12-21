@@ -637,4 +637,55 @@ describe('ITAFUTE API v1 Endpoints', () => {
     assert.equal(meta.priceTzs, 145000);
     assert.equal(meta.imageUrl, 'https://shop.co.tz/img/shoe.jpg');
   });
+
+  it('registers a seller shop with Phone + PIN, blocks duplicate phone, rejects wrong PIN, and signs into own shop', async () => {
+    const regRes = await fetch(`${baseUrl}/api/v1/seller/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        shopName: 'Sinza Luxury Shoes',
+        district: 'Kinondoni',
+        ward: 'Sinza',
+        whatsappNumber: '0755123456',
+        instagramHandle: '@sinzaluxury',
+        pin: '2580',
+      }),
+    });
+    assert.equal(regRes.status, 201);
+    const registered = await regRes.json();
+    assert.equal(registered.seller.shopName, 'Sinza Luxury Shoes');
+    assert.ok(registered.token);
+
+    // Duplicate phone blocked (normalized +255755123456 matches 0755123456)
+    const dupRes = await fetch(`${baseUrl}/api/v1/seller/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        shopName: 'Another Shop',
+        district: 'Ilala',
+        whatsappNumber: '+255755123456',
+        pin: '9999',
+      }),
+    });
+    assert.equal(dupRes.status, 409);
+
+    // Wrong PIN rejected
+    const badPinRes = await fetch(`${baseUrl}/api/v1/seller/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '+255755123456', pin: '0000' }),
+    });
+    assert.equal(badPinRes.status, 401);
+
+    // Valid login succeeds and returns the exact shop
+    const loginRes = await fetch(`${baseUrl}/api/v1/seller/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '+255 755 123 456', pin: '2580' }),
+    });
+    assert.equal(loginRes.status, 200);
+    const loggedIn = await loginRes.json();
+    assert.equal(loggedIn.seller.id, registered.seller.id);
+    assert.ok(loggedIn.token);
+  });
 });
