@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "node src/server.ts",
+    "start": "node src/server.ts",
     "test": "node --test test/api.test.ts"
   },
   "dependencies": {

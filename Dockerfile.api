@@ -1,0 +1,11 @@
+FROM node:24-alpine
+WORKDIR /app
+ENV NODE_ENV=production
+ENV PORT=4000
+
+COPY package.json ./
+COPY packages/shared ./packages/shared
+COPY apps/api ./apps/api
+
+EXPOSE 4000
+CMD ["node", "apps/api/src/server.ts"]

@@ -1,0 +1,9 @@
+node_modules
+.git
+.env
+apps/mobile/.env
+.next
+.expo
+apps/api/data
+unslop
+*.log
