@@ -107,7 +107,9 @@ export default function App() {
                 <Ionicons name="search" size={9} color="#1D4ED8" />
               </View>
             </View>
-            <Text style={styles.wordmark}>ITAFUTE</Text>
+            <Text style={styles.wordmark}>
+              itafute<Text style={styles.wordmarkDot}>.</Text>
+            </Text>
           </TouchableOpacity>
 
           <View style={styles.headerIcons}>
@@ -425,12 +427,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   wordmark: {
-    fontSize: 22,
+    fontSize: 23,
     lineHeight: 26,
-    fontWeight: '900',
-    fontStyle: 'italic',
+    fontWeight: '700',
     color: '#0F172A',
-    letterSpacing: 0.4,
+    letterSpacing: -0.9,
+  },
+  wordmarkDot: {
+    color: '#1D4ED8',
+    fontWeight: '800',
   },
   headerIcons: {
     flexDirection: 'row',
