@@ -202,6 +202,7 @@ export default function App() {
                   lang={lang}
                   prefill={requestPrefill}
                   onConsumePrefill={() => setRequestPrefill(null)}
+                  onSelectListing={setSelectedItem}
                 />
               ) : null}
 

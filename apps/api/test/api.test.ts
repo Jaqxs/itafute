@@ -602,11 +602,12 @@ describe('ITAFUTE API v1 Endpoints', () => {
     assert.equal(computeRelevanceAndTier('shoes', 'Replacement Flat Cotton Shoelaces', 'Pair').matchTier, 'drop');
     assert.equal(computeRelevanceAndTier('shoes', 'Tan Leather Crossbody Handbag', 'Women bag').matchTier, 'drop');
 
-    // Broad "laptop" matches EliteBook & MacBook, rejects charger & iPhone
+    // Broad "laptop" matches EliteBook & MacBook, rejects charger, iPhone, AND backpacks whose description mentions laptop
     assert.equal(computeRelevanceAndTier('laptop', 'HP EliteBook 840 G11 Core Ultra 7', '16GB 512GB').matchTier, 'exact');
     assert.equal(computeRelevanceAndTier('laptop', 'Apple MacBook Air M2 256GB', 'Sealed').matchTier, 'exact');
     assert.equal(computeRelevanceAndTier('laptop', 'HP 65W USB-C Laptop Charger Adapter', 'Original').matchTier, 'drop');
     assert.equal(computeRelevanceAndTier('laptop', 'iPhone 14 Pro Max 256GB', 'Clean used').matchTier, 'drop');
+    assert.equal(computeRelevanceAndTier('laptop', 'Canvas Travel Backpack', 'Fits a 15-inch laptop easily').matchTier, 'drop');
 
     // Broad "bag" matches tote/crossbody/backpack even without literal word "bag"
     assert.equal(computeRelevanceAndTier('bag', 'Structured Tan Leather Tote', 'Office size').matchTier, 'exact');

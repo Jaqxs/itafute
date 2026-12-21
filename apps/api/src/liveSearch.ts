@@ -441,9 +441,11 @@ export function computeRelevanceAndTier(
 
   // Broad / General Category Intelligence:
   // When user types a broad term like "shoes", "laptop", "bag", "viatu", "simu", "black shoes", or "leather bag",
-  // match ALL genuine products in that product family (e.g. Nike Air Force 1 / Heels for "shoes", HP EliteBook / MacBook for "laptop")
-  // without requiring the literal generic word to appear in the title.
-  if (isBroadCategoryQuery(normQuery) && queryFamily && (titleFamily === queryFamily || detectProductFamily(hayLower) === queryFamily)) {
+  // require the TITLE itself to belong to that exact product family (never match descriptions like "fits a laptop" on a backpack).
+  if (isBroadCategoryQuery(normQuery) && queryFamily) {
+    if (titleFamily !== queryFamily) {
+      return { relevanceScore: 0.2, matchTier: 'drop' };
+    }
     const modifierTokens = tokens.filter((t) => PRODUCT_MODIFIER_WORDS.has(t));
     const modifierHits = modifierTokens.filter((t) => hasTokenMatch(hayLower, t)).length;
     if (modifierTokens.length === 0) {
@@ -455,7 +457,12 @@ export function computeRelevanceAndTier(
     if (modifierHits > 0) {
       return { relevanceScore: 0.8, matchTier: 'close' };
     }
-    return { relevanceScore: 0.72, matchTier: 'close' };
+    return { relevanceScore: 0.4, matchTier: 'drop' };
+  }
+
+  // If the user asked for a known product family (e.g. "HP laptop", "Nike shoes"), require the title to be in that family or contain core tokens
+  if (queryFamily && titleFamily && titleFamily !== queryFamily) {
+    return { relevanceScore: 0.18, matchTier: 'drop' };
   }
 
   // If the query has core product nouns/models (not just colors/adjectives), at least one MUST appear in the title
@@ -1122,9 +1129,9 @@ async function searchSerperSocialVendors(
       extractInstagramHandle(title) ??
       (img.source && !/instagram/i.test(img.source) ? `@${img.source.replace(/[^a-z0-9._]/gi, '')}` : undefined);
     const { priceTzs: price, originalPriceLabel } = parsePriceToTzs(title);
-    const rel = computeRelevanceAndTier(matchAgainst, title, `${title} ${shortQuery}`);
-    // Keep genuine Instagram shop photos even when the caption omits the exact price ("DM for price")
-    if (rel.matchTier === 'drop' && !broadQuery) continue;
+    const rel = computeRelevanceAndTier(matchAgainst, title, title);
+    // Strict: NEVER let unrelated Instagram posts through — must pass relevance check!
+    if (rel.matchTier === 'drop') continue;
 
     const { district, ward } = normalizeDistrict(title);
     const tzPhone = extractTzPhone(title);
@@ -1225,11 +1232,10 @@ async function searchSerperSocialVendors(
       });
     }
 
-    // Include matching Instagram/Facebook posts directly in vendor comparison (even when caption says DM for price)
+    // Include matching Instagram/Facebook posts directly in vendor comparison ONLY when they pass strict relevance
     const { priceTzs: price, originalPriceLabel } = parsePriceToTzs(`${title} ${desc}`);
     const { relevanceScore, matchTier } = computeRelevanceAndTier(matchAgainst, title, desc);
-    const keepSocial = matchTier !== 'drop' || (isIg && broadQuery);
-    if (keepSocial) {
+    if (matchTier !== 'drop') {
       const { district, ward } = normalizeDistrict(`${title} ${desc}`);
       const shopName = isIg ? igHandle || 'Instagram Shop' : title.split(/[|\-–]/)[0].trim().slice(0, 32);
       const sellerId = `${isIg ? 'ig' : 'fb'}-${i}-${price}`;

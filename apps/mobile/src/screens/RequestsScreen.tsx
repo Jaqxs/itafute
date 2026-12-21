@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Image,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -20,7 +21,7 @@ import {
   type ProductRequest,
   type SellerOffer,
 } from '@itafute/shared';
-import { getApiBaseUrl, itafuteApi } from '../api/client';
+import { getApiBaseUrl, itafuteApi, type ListingWithSeller } from '../api/client';
 import { TOKENS } from '../theme/tokens';
 import { formatTzs, getTotalPriceTzs } from '../utils/format';
 
@@ -34,12 +35,13 @@ interface RequestsScreenProps {
   lang: LanguageCode;
   prefill?: RequestPrefill | null;
   onConsumePrefill: () => void;
+  onSelectListing?: (item: ListingWithSeller) => void;
 }
 
 type PublicRequest = Omit<ProductRequest, 'customerId'>;
 type RequestSegment = 'active' | 'new';
 
-export function RequestsScreen({ lang, prefill, onConsumePrefill }: RequestsScreenProps) {
+export function RequestsScreen({ lang, prefill, onConsumePrefill, onSelectListing }: RequestsScreenProps) {
   const t = I18N_STRINGS[lang];
   const [segment, setSegment] = useState<RequestSegment>('active');
   const [descriptionText, setDescriptionText] = useState('');
@@ -50,6 +52,7 @@ export function RequestsScreen({ lang, prefill, onConsumePrefill }: RequestsScre
 
   const [requests, setRequests] = useState<PublicRequest[]>([]);
   const [offersByReq, setOffersByReq] = useState<Record<string, SellerOffer[]>>({});
+  const [matchesByReq, setMatchesByReq] = useState<Record<string, ListingWithSeller[]>>({});
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -78,15 +81,24 @@ export function RequestsScreen({ lang, prefill, onConsumePrefill }: RequestsScre
 
       const entries = await Promise.all(
         list.map(async (req) => {
-          try {
-            const { offers } = await itafuteApi.listRequestOffers(req.id);
-            return [req.id, offers] as const;
-          } catch {
-            return [req.id, [] as SellerOffer[]] as const;
-          }
+          const [offersRes, searchRes] = await Promise.all([
+            itafuteApi.listRequestOffers(req.id).catch(() => ({ offers: [] as SellerOffer[] })),
+            itafuteApi
+              .searchListings({
+                q: req.descriptionText,
+                maxPrice: req.budgetMaxTzs,
+              })
+              .catch(() => ({ results: [] as ListingWithSeller[] })),
+          ]);
+          return {
+            id: req.id,
+            offers: offersRes.offers,
+            matches: searchRes.results.slice(0, 6),
+          };
         }),
       );
-      setOffersByReq(Object.fromEntries(entries));
+      setOffersByReq(Object.fromEntries(entries.map((e) => [e.id, e.offers])));
+      setMatchesByReq(Object.fromEntries(entries.map((e) => [e.id, e.matches])));
     } catch {
       setErrorMsg(`${t.offlineBanner} (${getApiBaseUrl()})`);
     } finally {
@@ -296,6 +308,68 @@ export function RequestsScreen({ lang, prefill, onConsumePrefill }: RequestsScre
                   {req.budgetMaxTzs ? ` · Max ${formatTzs(req.budgetMaxTzs)}` : ''}
                   {req.deliveryRequired ? ` · ${t.deliveryLabel}` : ''}
                 </Text>
+
+                {/* Live Matching Search Results for this Request */}
+                {(() => {
+                  const matches = matchesByReq[req.id] ?? [];
+                  return (
+                    <View style={styles.matchesSection}>
+                      <View style={styles.offersHeader}>
+                        <Text style={styles.offersTitle}>
+                          {lang === 'sw' ? 'Matokeo ya Utafutaji' : 'Matching Search Results'}
+                        </Text>
+                        <Text style={styles.offersCount}>{matches.length}</Text>
+                      </View>
+                      {matches.length === 0 ? (
+                        <Text style={styles.noOffers}>
+                          {lang === 'sw'
+                            ? 'Hakuna bidhaa za moja kwa moja bado — maduka yatakutumia ofa hapa.'
+                            : 'No direct listings matched yet — shops will send quotes below.'}
+                        </Text>
+                      ) : (
+                        <ScrollView
+                          horizontal
+                          showsHorizontalScrollIndicator={false}
+                          contentContainerStyle={styles.matchScroll}
+                        >
+                          {matches.map((item) => (
+                            <TouchableOpacity
+                              key={item.listing.id}
+                              style={styles.matchCard}
+                              onPress={() => onSelectListing?.(item)}
+                              activeOpacity={0.82}
+                            >
+                              {item.listing.imageUrls[0] ? (
+                                <Image
+                                  source={{ uri: item.listing.imageUrls[0] }}
+                                  style={styles.matchImg}
+                                  resizeMode="cover"
+                                />
+                              ) : (
+                                <View style={styles.matchImgFallback}>
+                                  <Ionicons name="bag-outline" size={18} color={TOKENS.color.textMuted} />
+                                </View>
+                              )}
+                              <View style={styles.matchBody}>
+                                <Text style={styles.matchTitle} numberOfLines={2}>
+                                  {item.listing.title}
+                                </Text>
+                                <Text style={styles.matchShop} numberOfLines={1}>
+                                  {item.seller.shopName} · {item.seller.district}
+                                </Text>
+                                <Text style={styles.matchPrice}>
+                                  {item.listing.basePriceTzs > 0
+                                    ? formatTzs(item.listing.basePriceTzs)
+                                    : 'TZS —'}
+                                </Text>
+                              </View>
+                            </TouchableOpacity>
+                          ))}
+                        </ScrollView>
+                      )}
+                    </View>
+                  );
+                })()}
 
                 {/* Shop Quotes Ledger */}
                 <View style={styles.offersSection}>
@@ -670,5 +744,56 @@ const styles = StyleSheet.create({
     lineHeight: 16,
     fontWeight: '500',
     color: TOKENS.color.positive,
+  },
+  matchesSection: {
+    marginTop: TOKENS.space[2],
+    paddingTop: TOKENS.space[3],
+    borderTopWidth: 1,
+    borderTopColor: TOKENS.color.hairline,
+    gap: TOKENS.space[2],
+  },
+  matchScroll: {
+    gap: 10,
+    paddingVertical: 2,
+  },
+  matchCard: {
+    width: 156,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: TOKENS.color.hairline,
+    backgroundColor: '#FFFFFF',
+    overflow: 'hidden',
+  },
+  matchImg: {
+    width: '100%',
+    height: 98,
+    backgroundColor: TOKENS.color.raised,
+  },
+  matchImgFallback: {
+    width: '100%',
+    height: 98,
+    backgroundColor: TOKENS.color.raised,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  matchBody: {
+    padding: 8,
+    gap: 3,
+  },
+  matchTitle: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: TOKENS.color.textPrimary,
+    lineHeight: 16,
+  },
+  matchShop: {
+    fontSize: 11,
+    color: TOKENS.color.textMuted,
+  },
+  matchPrice: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: TOKENS.color.accent,
+    marginTop: 2,
   },
 });

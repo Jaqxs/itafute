@@ -230,14 +230,13 @@ export function createApiServer() {
               `${listing.description} ${listing.categoryId} ${listing.colors.join(' ')}`,
             );
 
-            // Intelligent broad-term category match (e.g. "shoes", "laptop", "bag", "viatu", "beauty", "home")
-            const listingFamily = detectProductFamily(`${listing.title} ${listing.description} ${listing.categoryId}`);
+            // Strict broad-term match: require the listing's TITLE product family to match the query's product family
+            // (so searching "laptop" never returns phones/TVs/headphones just because they share categoryId "electronics")
+            const listingTitleFamily = detectProductFamily(`${listing.title} ${listing.brand ?? ''}`);
             const broadCategoryHit =
               broadSearch &&
-              ((queryFamily && listingFamily === queryFamily) ||
-                (parsedSearch?.category &&
-                  listing.categoryId.toLowerCase() === parsedSearch.category.toLowerCase() &&
-                  (!queryFamily || !listingFamily || listingFamily === queryFamily)));
+              Boolean(queryFamily) &&
+              listingTitleFamily === queryFamily;
 
             if (rel.matchTier !== 'drop') {
               return {
@@ -251,7 +250,7 @@ export function createApiServer() {
                 seller,
               };
             }
-            if (directHit) {
+            if (!queryFamily && directHit) {
               return {
                 listing: { ...listing, matchTier: 'exact' as const, relevanceScore: 0.88 },
                 seller,
@@ -287,16 +286,23 @@ export function createApiServer() {
         });
         const liveMatched = liveBundle.matches;
 
-        const matched = [...localMatched, ...liveMatched];
+        const matched = [...localMatched, ...liveMatched].filter((m) => {
+          if (!q) return true;
+          const rel = 'relevanceScore' in m.listing ? (m.listing.relevanceScore ?? 0.8) : 0.8;
+          return rel >= 0.6;
+        });
 
-        if (sort === 'price_asc') {
-          matched.sort((a, b) => {
-            const pA = a.listing.basePriceTzs > 0 ? a.listing.basePriceTzs : Number.MAX_SAFE_INTEGER;
-            const pB = b.listing.basePriceTzs > 0 ? b.listing.basePriceTzs : Number.MAX_SAFE_INTEGER;
-            return pA - pB;
-          });
-        }
-        if (sort === 'price_desc') matched.sort((a, b) => b.listing.basePriceTzs - a.listing.basePriceTzs);
+        matched.sort((a, b) => {
+          if (q) {
+            const tierA = 'matchTier' in a.listing && a.listing.matchTier === 'close' ? 1 : 0;
+            const tierB = 'matchTier' in b.listing && b.listing.matchTier === 'close' ? 1 : 0;
+            if (tierA !== tierB) return tierA - tierB;
+          }
+          if (sort === 'price_desc') return b.listing.basePriceTzs - a.listing.basePriceTzs;
+          const pA = a.listing.basePriceTzs > 0 ? a.listing.basePriceTzs : Number.MAX_SAFE_INTEGER;
+          const pB = b.listing.basePriceTzs > 0 ? b.listing.basePriceTzs : Number.MAX_SAFE_INTEGER;
+          return pA - pB;
+        });
 
         return json(res, 200, {
           count: matched.length,
