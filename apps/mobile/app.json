@@ -3,6 +3,7 @@
     "name": "ITAFUTE",
     "slug": "itafute",
     "version": "0.1.0",
+    "icon": "./assets/icon.png",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "splash": {
@@ -10,11 +11,15 @@
     },
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "tz.co.itafute.app"
+      "bundleIdentifier": "tz.co.itafute.app",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
     },
     "android": {
       "package": "tz.co.itafute.app",
       "adaptiveIcon": {
+        "foregroundImage": "./assets/icon.png",
         "backgroundColor": "#5B21B6"
       }
     },
