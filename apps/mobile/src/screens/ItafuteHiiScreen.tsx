@@ -116,34 +116,6 @@ export function ItafuteHiiScreen({ lang, onSelectListing, onStartRequest }: Itaf
     return scoreB - scoreA;
   });
 
-  const quickPrompts =
-    lang === 'sw'
-      ? ['Viatu vya kiume', 'Pochi ya ngozi chini ya laki moja', 'Laptop nzuri chini ya 1M', 'iPhone 13 Kariakoo']
-      : ['Shoes', 'Laptop under 1,000,000', 'Brown leather handbag below 100k', 'iPhone 13 128GB'];
-
-  async function runQueryWithText(raw: string) {
-    const q = raw.trim();
-    if (!q) return;
-    setQuery(q);
-    setLoading(true);
-    setErrorMsg('');
-    try {
-      const data = await itafuteApi.queryHii(q);
-      setParsed(data.parsed);
-      setBrief(data.brief ?? null);
-      setMatches(data.matches);
-      const hasExact = data.matches.some((m) => m.listing.matchTier === 'exact');
-      setMatchFilter(hasExact ? 'exact' : 'similar');
-      setPriceSummary(data.priceSummary ?? null);
-      setSourcesSearched(data.sourcesSearched ?? []);
-      setSuggestRequest(data.suggestProductRequest);
-    } catch {
-      setErrorMsg(`${t.offlineBanner} (${getApiBaseUrl()})`);
-    } finally {
-      setLoading(false);
-    }
-  }
-
   return (
     <ScrollView
       style={styles.container}
@@ -183,26 +155,6 @@ export function ItafuteHiiScreen({ lang, onSelectListing, onStartRequest }: Itaf
           )}
         </TouchableOpacity>
       </View>
-
-      {/* Hairline-Separated Minimalist Prompt Suggestions (Zero Colored Pill Clutter) */}
-      {!brief && !loading ? (
-        <View style={styles.quickSection}>
-          <Text style={styles.quickLabel}>{t.hiiExamplesTitle}</Text>
-          <View style={styles.quickList}>
-            {quickPrompts.map((prompt, idx) => (
-              <TouchableOpacity
-                key={prompt}
-                style={[styles.quickRow, idx > 0 && styles.quickRowBorder]}
-                onPress={() => runQueryWithText(prompt)}
-                activeOpacity={0.65}
-              >
-                <Text style={styles.quickRowText}>{prompt}</Text>
-                <Ionicons name="arrow-forward" size={15} color="#9CA3AF" />
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
-      ) : null}
 
       {errorMsg ? <Text style={styles.errorText}>{errorMsg}</Text> : null}
 
@@ -547,36 +499,6 @@ const styles = StyleSheet.create({
   },
   btnDisabled: {
     opacity: 0.28,
-  },
-  quickSection: {
-    gap: 8,
-  },
-  quickLabel: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#9CA3AF',
-    letterSpacing: 0.3,
-  },
-  quickList: {
-    borderTopWidth: 1,
-    borderTopColor: '#F0F0F0',
-  },
-  quickRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 14,
-    gap: 12,
-  },
-  quickRowBorder: {
-    borderTopWidth: 1,
-    borderTopColor: '#F0F0F0',
-  },
-  quickRowText: {
-    flex: 1,
-    fontSize: 15,
-    lineHeight: 20,
-    color: '#111111',
   },
   checkRow: {
     flexDirection: 'row',
