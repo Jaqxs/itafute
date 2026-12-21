@@ -2,7 +2,7 @@
 nixPkgs = ["nodejs_22"]
 
 [phases.install]
-cmds = ["npm ci --workspace=apps/web --workspace=packages/shared --include-workspace-root=false"]
+cmds = ["npm install --workspace=apps/web --workspace=packages/shared --include-workspace-root=false --no-audit --no-fund"]
 
 [phases.build]
 cmds = ["npm run build"]

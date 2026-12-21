@@ -11,7 +11,7 @@ COPY apps/api/package.json apps/api/
 COPY apps/mobile/package.json apps/mobile/
 COPY apps/seller-mobile/package.json apps/seller-mobile/
 
-RUN npm ci --workspace=apps/web --workspace=packages/shared --include-workspace-root=false
+RUN npm install --workspace=apps/web --workspace=packages/shared --include-workspace-root=false --no-audit --no-fund
 
 COPY packages/shared packages/shared
 COPY apps/web apps/web
