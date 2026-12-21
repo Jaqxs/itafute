@@ -171,9 +171,16 @@ export function setCustomApiBaseUrl(url: string | null): void {
   customApiBaseUrl = cleaned || null;
 }
 
+const PRODUCTION_API_URL = 'https://backend.itafute.app';
+
 export function getApiBaseUrl(): string {
   if (customApiBaseUrl) {
     return customApiBaseUrl;
+  }
+
+  const configuredUrl = process.env.EXPO_PUBLIC_API_URL?.trim().replace(/\/$/, '');
+  if (configuredUrl && /^https:\/\//i.test(configuredUrl)) {
+    return configuredUrl;
   }
 
   // Prefer Expo Go / Metro's live LAN host IP so Wi-Fi DHCP IP changes never go stale
@@ -199,14 +206,15 @@ export function getApiBaseUrl(): string {
     return detected;
   }
 
-  if (process.env.EXPO_PUBLIC_API_URL) {
-    return process.env.EXPO_PUBLIC_API_URL.replace(/\/$/, '');
+  if (configuredUrl) {
+    return configuredUrl;
   }
 
-  if (Platform.OS === 'android') {
-    return 'http://10.0.2.2:4000';
-  }
-  return 'http://localhost:4000';
+  return typeof __DEV__ !== 'undefined' && __DEV__
+    ? Platform.OS === 'android'
+      ? 'http://10.0.2.2:4000'
+      : 'http://localhost:4000'
+    : PRODUCTION_API_URL;
 }
 
 async function apiFetch<T>(path: string, init?: RequestInit, timeoutMs = 25000): Promise<T> {

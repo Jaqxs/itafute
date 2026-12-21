@@ -19,7 +19,7 @@ export function PortalShell({ title, subtitle, actions, children }: PortalShellP
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`${API_BASE}/health`)
+    fetch(`${API_BASE}/api/v1/health`)
       .then((r) => {
         if (!cancelled) setApiState(r.ok ? 'online' : 'offline');
       })
@@ -32,9 +32,7 @@ export function PortalShell({ title, subtitle, actions, children }: PortalShellP
   }, []);
 
   const navItems = [
-    { href: '/', label: 'Overview' },
-    { href: '/seller', label: 'Seller Portal' },
-    { href: '/admin', label: 'Admin Dashboard' },
+    { href: '/', label: 'Admin Dashboard' },
   ];
 
   return (
@@ -83,11 +81,11 @@ export function PortalShell({ title, subtitle, actions, children }: PortalShellP
                   display: 'inline-block',
                 }}
               />
-              ITAFUTE
+              ITAFUTE Admin
             </Link>
             <nav style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
               {navItems.map((item) => {
-                const active = pathname === item.href;
+                const active = pathname === item.href || pathname === '/admin';
                 return (
                   <Link
                     key={item.href}
@@ -125,9 +123,9 @@ export function PortalShell({ title, subtitle, actions, children }: PortalShellP
             />
             <span>
               {apiState === 'online'
-                ? 'API live · Dar es Salaam'
+                ? 'API live · backend.itafute.app'
                 : apiState === 'offline'
-                  ? 'API offline (start npm run dev:api)'
+                  ? 'API offline'
                   : 'Checking API...'}
             </span>
           </div>

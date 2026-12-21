@@ -31,7 +31,14 @@ function extractLanApiBase(uri?: string | null, port = 4000): string | null {
   return `http://${host}:${port}`;
 }
 
+const PRODUCTION_API_URL = 'https://backend.itafute.app';
+
 export function getApiBaseUrl(): string {
+  const configuredUrl = process.env.EXPO_PUBLIC_API_URL?.trim().replace(/\/$/, '');
+  if (configuredUrl && /^https:\/\//i.test(configuredUrl)) {
+    return configuredUrl;
+  }
+
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const Constants = require('expo-constants')?.default;
@@ -49,11 +56,15 @@ export function getApiBaseUrl(): string {
   const fromScript = extractLanApiBase(scriptURL, 4000);
   if (fromScript) return fromScript;
 
-  if (process.env.EXPO_PUBLIC_API_URL) {
-    return process.env.EXPO_PUBLIC_API_URL.replace(/\/$/, '');
+  if (configuredUrl) {
+    return configuredUrl;
   }
 
-  return Platform.OS === 'android' ? 'http://10.0.2.2:4000' : 'http://localhost:4000';
+  return typeof __DEV__ !== 'undefined' && __DEV__
+    ? Platform.OS === 'android'
+      ? 'http://10.0.2.2:4000'
+      : 'http://localhost:4000'
+    : PRODUCTION_API_URL;
 }
 
 async function apiFetch<T>(path: string, init?: RequestInit, timeoutMs = 25000): Promise<T> {
