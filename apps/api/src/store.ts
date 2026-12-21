@@ -129,9 +129,10 @@ export async function initStore(): Promise<void> {
     const pgMod = (await import('pg')) as { default?: { Pool: new (cfg: unknown) => PgPoolLike }; Pool?: new (cfg: unknown) => PgPoolLike };
     const PoolCtor = pgMod.Pool ?? pgMod.default?.Pool;
     if (!PoolCtor) throw new Error('pg Pool constructor not found');
+    const useSsl = /[?&](?:sslmode=require|ssl=true)/i.test(dbUrl) || process.env.PGSSLMODE === 'require';
     const pool = new PoolCtor({
       connectionString: dbUrl,
-      ssl: dbUrl.includes('localhost') || dbUrl.includes('127.0.0.1') ? false : { rejectUnauthorized: false },
+      ssl: useSsl ? { rejectUnauthorized: false } : false,
     });
     await pool.query(`
       CREATE TABLE IF NOT EXISTS itafute_app_state (
