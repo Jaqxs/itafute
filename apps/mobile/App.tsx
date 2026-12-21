@@ -11,10 +11,25 @@ import { HomeScreen } from './src/screens/HomeScreen';
 import { ItafuteHiiScreen } from './src/screens/ItafuteHiiScreen';
 import { OrdersScreen } from './src/screens/OrdersScreen';
 import { RequestsScreen, type RequestPrefill } from './src/screens/RequestsScreen';
+import { RolePickerScreen, type AppRole } from './src/screens/RolePickerScreen';
+import { SellerPortalScreen, type SellerTabKey } from './src/screens/SellerPortalScreen';
 import { VisualSearchScreen } from './src/screens/VisualSearchScreen';
 import { TOKENS } from './src/theme/tokens';
 
 type TabKey = 'home' | 'hii' | 'visual' | 'requests' | 'orders';
+
+const SELLER_TABS: {
+  key: SellerTabKey;
+  labelEn: string;
+  labelSw: string;
+  icon: keyof typeof Ionicons.glyphMap;
+}[] = [
+  { key: 'inventory', labelEn: 'Catalog', labelSw: 'Bidhaa', icon: 'cube-outline' },
+  { key: 'requests', labelEn: 'Requests', labelSw: 'Maombi', icon: 'chatbubbles-outline' },
+  { key: 'sync', labelEn: 'IG Sync', labelSw: 'Instagram', icon: 'logo-instagram' },
+  { key: 'orders', labelEn: 'Orders', labelSw: 'Maagizo', icon: 'bicycle-outline' },
+  { key: 'profile', labelEn: 'Shop', labelSw: 'Duka', icon: 'storefront-outline' },
+];
 
 const TABS: {
   key: TabKey;
@@ -29,14 +44,28 @@ const TABS: {
 ];
 
 export default function App() {
+  const [role, setRole] = useState<AppRole | null>(null);
   const [lang, setLang] = useState<LanguageCode>('en');
   const [activeTab, setActiveTab] = useState<TabKey>('home');
+  const [sellerTab, setSellerTab] = useState<SellerTabKey>('inventory');
   const [selectedItem, setSelectedItem] = useState<ListingWithSeller | null>(null);
   const [checkoutOffer, setCheckoutOffer] = useState<ListingWithSeller | null>(null);
   const [requestPrefill, setRequestPrefill] = useState<RequestPrefill | null>(null);
   const [ordersRefreshSignal, setOrdersRefreshSignal] = useState(0);
 
   const t = I18N_STRINGS[lang];
+  const sw = lang === 'sw';
+
+  if (role === null) {
+    return (
+      <SafeAreaProvider>
+        <SafeAreaView style={styles.root} edges={['top', 'bottom']}>
+          <StatusBar style="dark" />
+          <RolePickerScreen lang={lang} onChangeLang={setLang} onSelectRole={setRole} />
+        </SafeAreaView>
+      </SafeAreaProvider>
+    );
+  }
 
   function handleStartRequest(prefill: RequestPrefill) {
     setRequestPrefill(prefill);
@@ -59,99 +88,152 @@ export default function App() {
       <SafeAreaView style={styles.root} edges={['top', 'bottom']}>
         <StatusBar style="dark" />
 
-        {/* Quiet Top Bar */}
+        {/* Quiet Top Bar with Role Switcher (Shop / Sell) + Language Toggle */}
         <View style={styles.header}>
-          <View style={styles.brandBlock}>
+          <TouchableOpacity style={styles.brandBlock} onPress={() => setRole(null)} activeOpacity={0.75}>
             <Text style={styles.wordmark}>{t.appName}</Text>
-            <Text style={styles.cityLabel}>Dar es Salaam</Text>
-          </View>
+            <Text style={styles.cityLabel}>
+              {role === 'seller' ? (sw ? 'Muuzaji' : 'Seller') : 'Tanzania'}
+            </Text>
+          </TouchableOpacity>
 
-          <View style={styles.langTrack}>
-            <TouchableOpacity
-              style={[styles.langCell, lang === 'en' && styles.langCellActive]}
-              onPress={() => setLang('en')}
-              activeOpacity={0.75}
-            >
-              <Text style={[styles.langText, lang === 'en' && styles.langTextActive]}>EN</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.langCell, lang === 'sw' && styles.langCellActive]}
-              onPress={() => setLang('sw')}
-              activeOpacity={0.75}
-            >
-              <Text style={[styles.langText, lang === 'sw' && styles.langTextActive]}>SW</Text>
-            </TouchableOpacity>
+          <View style={styles.headerRight}>
+            <View style={styles.roleSwitchTrack}>
+              <TouchableOpacity
+                style={[styles.roleSwitchBtn, role === 'customer' && styles.roleSwitchBtnActive]}
+                onPress={() => setRole('customer')}
+                activeOpacity={0.75}
+              >
+                <Text style={[styles.roleSwitchText, role === 'customer' && styles.roleSwitchTextActive]}>
+                  {sw ? 'Nunua' : 'Shop'}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.roleSwitchBtn, role === 'seller' && styles.roleSwitchBtnActive]}
+                onPress={() => setRole('seller')}
+                activeOpacity={0.75}
+              >
+                <Text style={[styles.roleSwitchText, role === 'seller' && styles.roleSwitchTextActive]}>
+                  {sw ? 'Uza' : 'Sell'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.langTrack}>
+              <TouchableOpacity
+                style={[styles.langCell, lang === 'en' && styles.langCellActive]}
+                onPress={() => setLang('en')}
+                activeOpacity={0.75}
+              >
+                <Text style={[styles.langText, lang === 'en' && styles.langTextActive]}>EN</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.langCell, lang === 'sw' && styles.langCellActive]}
+                onPress={() => setLang('sw')}
+                activeOpacity={0.75}
+              >
+                <Text style={[styles.langText, lang === 'sw' && styles.langTextActive]}>SW</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
 
         {/* Active Screen */}
         <View style={styles.screenContainer}>
-          {activeTab === 'home' ? (
-            <HomeScreen
-              lang={lang}
-              onSelectListing={setSelectedItem}
-              onOpenHii={() => setActiveTab('hii')}
-              onOpenVisual={() => setActiveTab('visual')}
-              onStartRequest={handleStartRequest}
-            />
-          ) : null}
+          {role === 'seller' ? (
+            <SellerPortalScreen lang={lang} activeTab={sellerTab} />
+          ) : (
+            <>
+              {activeTab === 'home' ? (
+                <HomeScreen
+                  lang={lang}
+                  onSelectListing={setSelectedItem}
+                  onOpenHii={() => setActiveTab('hii')}
+                  onOpenVisual={() => setActiveTab('visual')}
+                  onStartRequest={handleStartRequest}
+                />
+              ) : null}
 
-          {activeTab === 'hii' ? (
-            <ItafuteHiiScreen
-              lang={lang}
-              onSelectListing={setSelectedItem}
-              onStartRequest={handleStartRequest}
-            />
-          ) : null}
+              {activeTab === 'hii' ? (
+                <ItafuteHiiScreen
+                  lang={lang}
+                  onSelectListing={setSelectedItem}
+                  onStartRequest={handleStartRequest}
+                />
+              ) : null}
 
-          {activeTab === 'visual' ? (
-            <VisualSearchScreen
-              lang={lang}
-              onSelectListing={setSelectedItem}
-              onStartRequest={handleStartRequest}
-            />
-          ) : null}
+              {activeTab === 'visual' ? (
+                <VisualSearchScreen
+                  lang={lang}
+                  onSelectListing={setSelectedItem}
+                  onStartRequest={handleStartRequest}
+                />
+              ) : null}
 
-          {activeTab === 'requests' ? (
-            <RequestsScreen
-              lang={lang}
-              prefill={requestPrefill}
-              onConsumePrefill={() => setRequestPrefill(null)}
-            />
-          ) : null}
+              {activeTab === 'requests' ? (
+                <RequestsScreen
+                  lang={lang}
+                  prefill={requestPrefill}
+                  onConsumePrefill={() => setRequestPrefill(null)}
+                />
+              ) : null}
 
-          {activeTab === 'orders' ? (
-            <OrdersScreen
-              lang={lang}
-              refreshSignal={ordersRefreshSignal}
-              onExplore={() => setActiveTab('home')}
-            />
-          ) : null}
+              {activeTab === 'orders' ? (
+                <OrdersScreen
+                  lang={lang}
+                  refreshSignal={ordersRefreshSignal}
+                  onExplore={() => setActiveTab('home')}
+                />
+              ) : null}
+            </>
+          )}
         </View>
 
-        {/* Quiet Bottom Navigation */}
+        {/* Quiet Bottom Navigation (Customer vs Seller) */}
         <View style={styles.tabBar}>
-          {TABS.map((tab) => {
-            const focused = activeTab === tab.key;
-            return (
-              <TouchableOpacity
-                key={tab.key}
-                style={styles.tabItem}
-                onPress={() => setActiveTab(tab.key)}
-                activeOpacity={0.75}
-              >
-                <View style={[styles.tabRule, focused && styles.tabRuleActive]} />
-                <Ionicons
-                  name={tab.icon}
-                  size={18}
-                  color={focused ? TOKENS.color.accent : TOKENS.color.textMuted}
-                />
-                <Text style={[styles.tabLabel, focused && styles.tabLabelActive]}>
-                  {t[tab.labelKey]}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
+          {role === 'seller'
+            ? SELLER_TABS.map((tab) => {
+                const focused = sellerTab === tab.key;
+                return (
+                  <TouchableOpacity
+                    key={tab.key}
+                    style={styles.tabItem}
+                    onPress={() => setSellerTab(tab.key)}
+                    activeOpacity={0.75}
+                  >
+                    <View style={[styles.tabRule, focused && styles.tabRuleActive]} />
+                    <Ionicons
+                      name={tab.icon}
+                      size={18}
+                      color={focused ? TOKENS.color.accent : TOKENS.color.textMuted}
+                    />
+                    <Text style={[styles.tabLabel, focused && styles.tabLabelActive]}>
+                      {sw ? tab.labelSw : tab.labelEn}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })
+            : TABS.map((tab) => {
+                const focused = activeTab === tab.key;
+                return (
+                  <TouchableOpacity
+                    key={tab.key}
+                    style={styles.tabItem}
+                    onPress={() => setActiveTab(tab.key)}
+                    activeOpacity={0.75}
+                  >
+                    <View style={[styles.tabRule, focused && styles.tabRuleActive]} />
+                    <Ionicons
+                      name={tab.icon}
+                      size={18}
+                      color={focused ? TOKENS.color.accent : TOKENS.color.textMuted}
+                    />
+                    <Text style={[styles.tabLabel, focused && styles.tabLabelActive]}>
+                      {t[tab.labelKey]}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
         </View>
 
         {/* Product Detail & Price Comparison Ledger */}
@@ -208,6 +290,36 @@ const styles = StyleSheet.create({
     lineHeight: 16,
     fontWeight: '400',
     color: TOKENS.color.textMuted,
+  },
+  headerRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: TOKENS.space[2],
+  },
+  roleSwitchTrack: {
+    flexDirection: 'row',
+    backgroundColor: TOKENS.color.raised,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: TOKENS.color.hairline,
+    padding: 2,
+    gap: 2,
+  },
+  roleSwitchBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  roleSwitchBtnActive: {
+    backgroundColor: TOKENS.color.accent,
+  },
+  roleSwitchText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: TOKENS.color.textSecondary,
+  },
+  roleSwitchTextActive: {
+    color: TOKENS.color.white,
   },
   langTrack: {
     flexDirection: 'row',

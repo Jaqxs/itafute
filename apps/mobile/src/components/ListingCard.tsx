@@ -26,6 +26,7 @@ export function ListingCard({ listing, seller, lang, matchBadge, onPress }: List
   const accent = getCategoryAccent(listing.categoryId);
   const isVerified = seller.verificationStatus === 'verified';
   const [imgFailed, setImgFailed] = useState(false);
+  const [saved, setSaved] = useState(false);
   const primaryImage = listing.imageUrls[0];
 
   const isVideoItem =
@@ -53,8 +54,8 @@ export function ListingCard({ listing, seller, lang, matchBadge, onPress }: List
             />
           </View>
         )}
-        {(isVideoItem || listing.isSponsored || isInstagramItem) ? (
-          <View style={styles.mediaBadges}>
+        <View style={styles.mediaBadges}>
+          <View style={styles.leftBadges}>
             {listing.isSponsored ? (
               <View style={styles.sponsoredPill}>
                 <Text style={styles.sponsoredPillText}>{listing.sponsorLabel || t.sponsoredBadge}</Text>
@@ -63,6 +64,12 @@ export function ListingCard({ listing, seller, lang, matchBadge, onPress }: List
               <View style={styles.igPill}>
                 <Ionicons name="logo-instagram" size={10} color="#FFFFFF" />
                 <Text style={styles.sponsoredPillText}>Instagram</Text>
+              </View>
+            ) : isVerified ? (
+              <View style={styles.verifiedOverlayPill}>
+                <Text style={styles.verifiedOverlayText}>
+                  {lang === 'sw' ? 'Duka la Uhakika' : 'Verified Shop'}
+                </Text>
               </View>
             ) : null}
             {isVideoItem ? (
@@ -74,7 +81,20 @@ export function ListingCard({ listing, seller, lang, matchBadge, onPress }: List
               </View>
             ) : null}
           </View>
-        ) : null}
+
+          <TouchableOpacity
+            style={styles.heartBtn}
+            onPress={() => setSaved((s) => !s)}
+            activeOpacity={0.8}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          >
+            <Ionicons
+              name={saved ? 'heart' : 'heart-outline'}
+              size={20}
+              color={saved ? '#E11D48' : '#FFFFFF'}
+            />
+          </TouchableOpacity>
+        </View>
       </View>
 
       {/* Quiet Editorial Details & Price Tag Ledger */}
@@ -115,7 +135,10 @@ export function ListingCard({ listing, seller, lang, matchBadge, onPress }: List
               {seller.district}
             </Text>
           </View>
-          <Text style={styles.ratingText}>{seller.ratingAvg.toFixed(1)}</Text>
+          <View style={styles.ratingRow}>
+            <Ionicons name="star" size={12} color={TOKENS.color.textPrimary} />
+            <Text style={styles.ratingText}>{seller.ratingAvg.toFixed(1)}</Text>
+          </View>
         </View>
 
         <Text style={styles.title} numberOfLines={2}>
@@ -214,7 +237,7 @@ const styles = StyleSheet.create({
   },
   mediaWrap: {
     width: '100%',
-    height: 200,
+    height: 228,
     backgroundColor: TOKENS.color.raised,
   },
   mediaImage: {
@@ -372,13 +395,43 @@ const styles = StyleSheet.create({
   },
   mediaBadges: {
     position: 'absolute',
-    top: 8,
-    left: 8,
-    right: 8,
+    top: 12,
+    left: 12,
+    right: 12,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     gap: 6,
+  },
+  leftBadges: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexWrap: 'wrap',
+  },
+  verifiedOverlayPill: {
+    backgroundColor: 'rgba(255, 255, 255, 0.94)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  verifiedOverlayText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: TOKENS.color.textPrimary,
+  },
+  heartBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: 'rgba(15, 23, 42, 0.36)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ratingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
   },
   sponsoredPill: {
     backgroundColor: 'rgba(15, 23, 42, 0.82)',

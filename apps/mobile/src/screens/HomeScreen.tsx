@@ -34,15 +34,19 @@ interface HomeScreenProps {
   onStartRequest: (prefill: { descriptionText: string; district?: string }) => void;
 }
 
-const CATEGORIES = [
-  { id: '', labelKey: 'allCategories' },
-  { id: 'fashion', labelKey: 'catFashion' },
-  { id: 'beauty', labelKey: 'catBeauty' },
-  { id: 'electronics', labelKey: 'catElectronics' },
-  { id: 'home', labelKey: 'catHome' },
-  { id: 'bags', labelKey: 'catBags' },
-  { id: 'shoes', labelKey: 'catShoes' },
-] as const;
+const CATEGORIES: {
+  id: string;
+  labelKey: string;
+  icon: keyof typeof Ionicons.glyphMap;
+}[] = [
+  { id: '', labelKey: 'allCategories', icon: 'sparkles-outline' },
+  { id: 'fashion', labelKey: 'catFashion', icon: 'shirt-outline' },
+  { id: 'shoes', labelKey: 'catShoes', icon: 'footsteps-outline' },
+  { id: 'bags', labelKey: 'catBags', icon: 'bag-handle-outline' },
+  { id: 'beauty', labelKey: 'catBeauty', icon: 'color-wand-outline' },
+  { id: 'electronics', labelKey: 'catElectronics', icon: 'laptop-outline' },
+  { id: 'home', labelKey: 'catHome', icon: 'home-outline' },
+];
 
 export function HomeScreen({
   lang,
@@ -163,15 +167,15 @@ export function HomeScreen({
         <Ionicons name="chevron-forward" size={18} color={TOKENS.color.accent} />
       </TouchableOpacity>
 
-      {/* Filters Group: Categories & Districts */}
+      {/* Airbnb-style Icon Category Strip + District Pills */}
       <View style={styles.filtersGroup}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.airbnbCatRow}>
           {CATEGORIES.map((c) => {
             const active = category === c.id;
             return (
               <TouchableOpacity
                 key={c.id || 'all'}
-                style={[styles.filterTab, active && styles.filterTabActive]}
+                style={styles.airbnbCatItem}
                 onPress={() => {
                   setCategory(c.id);
                   if (c.id) {
@@ -182,9 +186,15 @@ export function HomeScreen({
                 }}
                 activeOpacity={0.75}
               >
-                <Text style={[styles.filterText, active && styles.filterTextActive]}>
+                <Ionicons
+                  name={c.icon}
+                  size={22}
+                  color={active ? TOKENS.color.textPrimary : TOKENS.color.textMuted}
+                />
+                <Text style={[styles.airbnbCatLabel, active && styles.airbnbCatLabelActive]}>
                   {t[c.labelKey]}
                 </Text>
+                <View style={[styles.airbnbCatBar, active && styles.airbnbCatBarActive]} />
               </TouchableOpacity>
             );
           })}
@@ -441,6 +451,38 @@ const styles = StyleSheet.create({
     borderColor: TOKENS.color.hairline,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  airbnbCatRow: {
+    gap: TOKENS.space[5],
+    paddingHorizontal: 2,
+    borderBottomWidth: 1,
+    borderBottomColor: TOKENS.color.hairline,
+  },
+  airbnbCatItem: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingTop: 4,
+    minWidth: 54,
+  },
+  airbnbCatLabel: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: TOKENS.color.textMuted,
+  },
+  airbnbCatLabelActive: {
+    color: TOKENS.color.textPrimary,
+    fontWeight: '600',
+  },
+  airbnbCatBar: {
+    height: 2.5,
+    width: '100%',
+    borderRadius: 2,
+    backgroundColor: 'transparent',
+    marginTop: 3,
+  },
+  airbnbCatBarActive: {
+    backgroundColor: TOKENS.color.textPrimary,
   },
   filterTabActive: {
     backgroundColor: TOKENS.color.textPrimary,
