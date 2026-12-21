@@ -4,6 +4,11 @@ ENV NODE_ENV=production
 ENV PORT=4000
 
 COPY package.json ./
+COPY packages/shared/package.json ./packages/shared/
+COPY apps/api/package.json ./apps/api/
+
+RUN npm install --workspace=apps/api --workspace=packages/shared --include-workspace-root=false --omit=dev --no-audit --no-fund
+
 COPY packages/shared ./packages/shared
 COPY apps/api ./apps/api
 

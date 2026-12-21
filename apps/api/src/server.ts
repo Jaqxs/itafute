@@ -40,6 +40,7 @@ import {
 import { paymentGateway } from './payments.ts';
 import {
   auditLogs,
+  initStore,
   instagramConnections,
   instagramMediaItems,
   listings,
@@ -613,12 +614,13 @@ export function createApiServer() {
         });
       }
 
-      // List Registered Sellers (supports ?status=pending|verified|suspended)
+      // List Registered Sellers (excludes external auto-indexed web stores; supports ?status=pending|verified|suspended)
       if (req.method === 'GET' && path === '/api/v1/sellers') {
         const statusFilter = url.searchParams.get('status')?.trim().toLowerCase();
+        const registeredOnly = sellers.filter((s) => !s.id.startsWith('idx-'));
         const filtered = statusFilter
-          ? sellers.filter((s) => s.verificationStatus.toLowerCase() === statusFilter)
-          : sellers;
+          ? registeredOnly.filter((s) => s.verificationStatus.toLowerCase() === statusFilter)
+          : registeredOnly;
         return json(res, 200, { sellers: filtered });
       }
 
@@ -889,12 +891,19 @@ export function createApiServer() {
         }
         const videosAndReels = Array.from(videoMap.values()).slice(0, 12);
 
-        // 2. New from Connected Shops
+        // 2. New from Connected Shops (STRICT: only real ITAFUTE-connected / registered shops — never external indexed online stores)
         const newFromConnectedShops = [...activeItems]
-          .filter((i) => !i.listing.isSponsored)
+          .filter(
+            (i) =>
+              !i.listing.isSponsored &&
+              !i.seller.id.startsWith('idx-') &&
+              (connectedSellerIds.has(i.seller.id) ||
+                i.listing.source === 'instagram' ||
+                i.listing.source === 'manual'),
+          )
           .sort((a, b) => {
-            const aConn = connectedSellerIds.has(a.seller.id) || a.listing.source === 'instagram' ? 0 : 1;
-            const bConn = connectedSellerIds.has(b.seller.id) || b.listing.source === 'instagram' ? 0 : 1;
+            const aConn = connectedSellerIds.has(a.seller.id) ? 0 : 1;
+            const bConn = connectedSellerIds.has(b.seller.id) ? 0 : 1;
             if (aConn !== bConn) return aConn - bConn;
             const ta = a.listing.publishedAt ? Date.parse(a.listing.publishedAt) : 0;
             const tb = b.listing.publishedAt ? Date.parse(b.listing.publishedAt) : 0;
@@ -1656,6 +1665,7 @@ const isMain = process.argv[1] && import.meta.url === pathToFileURL(path.resolve
 
 if (isMain) {
   const port = Number(process.env.PORT ?? 4000);
+  await initStore();
   createApiServer().listen(port, '0.0.0.0', () => {
     console.log(`ITAFUTE API listening on http://localhost:${port}`);
     startBackgroundCatalogIndexer({ sellers, listings, onSave: saveStore });

@@ -9,6 +9,7 @@
     "test": "node --test test/api.test.ts"
   },
   "dependencies": {
-    "@itafute/shared": "*"
+    "@itafute/shared": "*",
+    "pg": "^8.13.1"
   }
 }

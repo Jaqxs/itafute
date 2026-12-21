@@ -44,7 +44,10 @@ interface PersistedState {
 }
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
-const dbPath = path.resolve(dir, '../data/db.json');
+const dataDir = process.env.ITAFUTE_DATA_DIR?.trim()
+  ? path.resolve(process.env.ITAFUTE_DATA_DIR.trim())
+  : path.resolve(dir, '../data');
+const dbPath = path.join(dataDir, 'db.json');
 
 export const sellers: SellerProfile[] = [];
 export const sellerAccounts: SellerAccount[] = [];
@@ -57,8 +60,43 @@ export const auditLogs: AuditLogEntry[] = [];
 export const instagramConnections: InstagramConnection[] = [];
 export const instagramMediaItems: InstagramMediaItem[] = [];
 
+type PgPoolLike = {
+  query: (text: string, params?: unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }>;
+};
+
+let pgPool: PgPoolLike | null = null;
+let pgWriteQueue: Promise<void> = Promise.resolve();
+
 function isMemoryOnly(): boolean {
   return process.env.ITAFUTE_IN_MEMORY === '1' || process.env.NODE_ENV === 'test';
+}
+
+function hydrateState(parsed: Partial<PersistedState>): void {
+  sellers.splice(0, sellers.length, ...(parsed.sellers ?? []));
+  sellerAccounts.splice(0, sellerAccounts.length, ...(parsed.sellerAccounts ?? []));
+  listings.splice(0, listings.length, ...(parsed.listings ?? []));
+  productRequests.splice(0, productRequests.length, ...(parsed.productRequests ?? []));
+  sellerOffers.splice(0, sellerOffers.length, ...(parsed.sellerOffers ?? []));
+  riders.splice(0, riders.length, ...(parsed.riders ?? []));
+  orders.splice(0, orders.length, ...(parsed.orders ?? []));
+  auditLogs.splice(0, auditLogs.length, ...(parsed.auditLogs ?? []));
+  instagramConnections.splice(0, instagramConnections.length, ...(parsed.instagramConnections ?? []));
+  instagramMediaItems.splice(0, instagramMediaItems.length, ...(parsed.instagramMediaItems ?? []));
+}
+
+function snapshotState(): PersistedState {
+  return {
+    sellers,
+    sellerAccounts,
+    listings,
+    productRequests,
+    sellerOffers,
+    riders,
+    orders,
+    auditLogs,
+    instagramConnections,
+    instagramMediaItems,
+  };
 }
 
 export function loadStore(): void {
@@ -67,40 +105,90 @@ export function loadStore(): void {
     if (!fs.existsSync(dbPath)) return;
     const raw = fs.readFileSync(dbPath, 'utf8');
     const parsed = JSON.parse(raw) as Partial<PersistedState>;
-    sellers.splice(0, sellers.length, ...(parsed.sellers ?? []));
-    sellerAccounts.splice(0, sellerAccounts.length, ...(parsed.sellerAccounts ?? []));
-    listings.splice(0, listings.length, ...(parsed.listings ?? []));
-    productRequests.splice(0, productRequests.length, ...(parsed.productRequests ?? []));
-    sellerOffers.splice(0, sellerOffers.length, ...(parsed.sellerOffers ?? []));
-    riders.splice(0, riders.length, ...(parsed.riders ?? []));
-    orders.splice(0, orders.length, ...(parsed.orders ?? []));
-    auditLogs.splice(0, auditLogs.length, ...(parsed.auditLogs ?? []));
-    instagramConnections.splice(0, instagramConnections.length, ...(parsed.instagramConnections ?? []));
-    instagramMediaItems.splice(0, instagramMediaItems.length, ...(parsed.instagramMediaItems ?? []));
+    hydrateState(parsed);
   } catch {
     // Start clean if file is unreadable
   }
 }
 
+/**
+ * Initializes persistent storage on server boot.
+ * Uses PostgreSQL (DATABASE_URL) when configured for full persistence across
+ * container redeploys, and falls back cleanly to atomic disk persistence (db.json).
+ */
+export async function initStore(): Promise<void> {
+  if (isMemoryOnly()) return;
+  const dbUrl = process.env.DATABASE_URL?.trim();
+  if (!dbUrl) {
+    loadStore();
+    console.log(`[ITAFUTE Store] Using disk persistence at ${dbPath} (${sellers.length} sellers, ${sellerAccounts.length} accounts)`);
+    return;
+  }
+
+  try {
+    const pgMod = (await import('pg')) as { default?: { Pool: new (cfg: unknown) => PgPoolLike }; Pool?: new (cfg: unknown) => PgPoolLike };
+    const PoolCtor = pgMod.Pool ?? pgMod.default?.Pool;
+    if (!PoolCtor) throw new Error('pg Pool constructor not found');
+    const pool = new PoolCtor({
+      connectionString: dbUrl,
+      ssl: dbUrl.includes('localhost') || dbUrl.includes('127.0.0.1') ? false : { rejectUnauthorized: false },
+    });
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS itafute_app_state (
+        id TEXT PRIMARY KEY,
+        state_json JSONB NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    const res = await pool.query(`SELECT state_json FROM itafute_app_state WHERE id = 'primary' LIMIT 1`);
+    pgPool = pool;
+    if (res.rows[0]?.state_json) {
+      hydrateState(res.rows[0].state_json as Partial<PersistedState>);
+      console.log(`[ITAFUTE Store] Loaded PostgreSQL state (${sellers.length} sellers, ${sellerAccounts.length} accounts, ${listings.length} listings)`);
+    } else {
+      loadStore();
+      saveStore();
+      console.log('[ITAFUTE Store] Initialized new PostgreSQL state table');
+    }
+  } catch (err) {
+    console.warn(
+      `[ITAFUTE Store] PostgreSQL unavailable (${err instanceof Error ? err.message : String(err)}), falling back to ${dbPath}`,
+    );
+    loadStore();
+  }
+}
+
 export function saveStore(): void {
   if (isMemoryOnly()) return;
+  const payload = snapshotState();
+  const serialized = JSON.stringify(payload, null, 2);
+
+  // 1. Atomic disk write (db.json.tmp -> db.json)
   try {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-    const payload: PersistedState = {
-      sellers,
-      sellerAccounts,
-      listings,
-      productRequests,
-      sellerOffers,
-      riders,
-      orders,
-      auditLogs,
-      instagramConnections,
-      instagramMediaItems,
-    };
-    fs.writeFileSync(dbPath, JSON.stringify(payload, null, 2), 'utf8');
+    const tmpPath = `${dbPath}.tmp`;
+    fs.writeFileSync(tmpPath, serialized, 'utf8');
+    fs.renameSync(tmpPath, dbPath);
   } catch {
     // Ignore disk write errors
+  }
+
+  // 2. Durable PostgreSQL write when DATABASE_URL is connected
+  if (pgPool) {
+    const pool = pgPool;
+    pgWriteQueue = pgWriteQueue
+      .then(() =>
+        pool.query(
+          `INSERT INTO itafute_app_state (id, state_json, updated_at)
+           VALUES ('primary', $1::jsonb, NOW())
+           ON CONFLICT (id) DO UPDATE SET state_json = EXCLUDED.state_json, updated_at = NOW()`,
+          [serialized],
+        ),
+      )
+      .then(() => undefined)
+      .catch((err) => {
+        console.warn('[ITAFUTE Store] PostgreSQL save error:', err instanceof Error ? err.message : String(err));
+      });
   }
 }
 
