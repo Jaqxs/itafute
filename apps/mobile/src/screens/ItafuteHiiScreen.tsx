@@ -210,41 +210,6 @@ export function ItafuteHiiScreen({ lang, onSelectListing, onStartRequest }: Itaf
               ) : null}
             </View>
           ) : null}
-
-          {/* Exact Dar es Salaam Market Hubs */}
-          {brief.marketHubs.length > 0 ? (
-            <View style={styles.sectionBlock}>
-              <Text style={styles.metaLabel}>
-                {lang === 'sw' ? 'Maeneo sahihi Dar es Salaam' : 'Dar es Salaam market hubs'}
-              </Text>
-              <View style={styles.hubList}>
-                {brief.marketHubs.map((hub, idx) => (
-                  <View key={`${hub.area}-${idx}`} style={[styles.hubRow, idx > 0 && styles.hubBorder]}>
-                    <View style={styles.hubHeader}>
-                      <Text style={styles.hubArea}>{hub.area}</Text>
-                      <Text style={styles.hubDistrict}>{hub.district}</Text>
-                    </View>
-                    <Text style={styles.hubWhy}>{hub.why}</Text>
-                  </View>
-                ))}
-              </View>
-            </View>
-          ) : null}
-
-          {/* Product-Specific Physical Inspection Checks */}
-          {brief.qualityChecks.length > 0 ? (
-            <View style={styles.sectionBlock}>
-              <Text style={styles.metaLabel}>
-                {lang === 'sw' ? 'Kagua kabla ya kulipa' : 'Inspect before paying'}
-              </Text>
-              {brief.qualityChecks.map((check) => (
-                <View key={check} style={styles.checkRow}>
-                  <Ionicons name="checkmark" size={15} color="#111111" />
-                  <Text style={styles.checkText}>{check}</Text>
-                </View>
-              ))}
-            </View>
-          ) : null}
         </View>
       ) : null}
 
@@ -449,6 +414,44 @@ export function ItafuteHiiScreen({ lang, onSelectListing, onStartRequest }: Itaf
           >
             <Text style={styles.secondaryBtnText}>{t.hiiSendRequest}</Text>
           </TouchableOpacity>
+        </View>
+      ) : null}
+
+      {/* Dar es Salaam Market Hubs & Inspection Guide (at bottom, below product matches) */}
+      {brief && (brief.marketHubs.length > 0 || brief.qualityChecks.length > 0) ? (
+        <View style={styles.briefCard}>
+          {brief.marketHubs.length > 0 ? (
+            <View style={styles.sectionBlock}>
+              <Text style={styles.metaLabel}>
+                {lang === 'sw' ? 'Maeneo sahihi Dar es Salaam' : 'Dar es Salaam market hubs'}
+              </Text>
+              <View style={styles.hubList}>
+                {brief.marketHubs.map((hub, idx) => (
+                  <View key={`${hub.area}-${idx}`} style={[styles.hubRow, idx > 0 && styles.hubBorder]}>
+                    <View style={styles.hubHeader}>
+                      <Text style={styles.hubArea}>{hub.area}</Text>
+                      <Text style={styles.hubDistrict}>{hub.district}</Text>
+                    </View>
+                    <Text style={styles.hubWhy}>{hub.why}</Text>
+                  </View>
+                ))}
+              </View>
+            </View>
+          ) : null}
+
+          {brief.qualityChecks.length > 0 ? (
+            <View style={styles.sectionBlock}>
+              <Text style={styles.metaLabel}>
+                {lang === 'sw' ? 'Kagua kabla ya kulipa' : 'Inspect before paying'}
+              </Text>
+              {brief.qualityChecks.map((check) => (
+                <View key={check} style={styles.checkRow}>
+                  <Ionicons name="checkmark" size={15} color="#111111" />
+                  <Text style={styles.checkText}>{check}</Text>
+                </View>
+              ))}
+            </View>
+          ) : null}
         </View>
       ) : null}
     </ScrollView>
