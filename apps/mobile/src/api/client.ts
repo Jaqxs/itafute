@@ -251,7 +251,10 @@ export const itafuteApi = {
     district?: string;
     category?: string;
     maxPrice?: number;
-    sort?: 'price_asc' | 'price_desc';
+    sort?: 'recommended' | 'price_asc' | 'price_desc';
+    recentCategories?: string[];
+    recentQueries?: string[];
+    recentBrands?: string[];
   }): Promise<SearchResponse> {
     const query = new URLSearchParams();
     if (params.q?.trim()) query.set('q', params.q.trim());
@@ -259,6 +262,9 @@ export const itafuteApi = {
     if (params.category) query.set('category', params.category);
     if (params.maxPrice && params.maxPrice > 0) query.set('maxPrice', String(params.maxPrice));
     if (params.sort) query.set('sort', params.sort);
+    if (params.recentCategories?.length) query.set('recentCategories', params.recentCategories.join(','));
+    if (params.recentQueries?.length) query.set('recentQueries', params.recentQueries.join(','));
+    if (params.recentBrands?.length) query.set('recentBrands', params.recentBrands.join(','));
     const qs = query.toString();
     return apiFetch<SearchResponse>(`/api/v1/search${qs ? `?${qs}` : ''}`);
   },
@@ -267,11 +273,13 @@ export const itafuteApi = {
     district?: string;
     recentCategories?: string[];
     recentQueries?: string[];
+    recentBrands?: string[];
   }): Promise<DiscoveryFeedResponse> {
     const query = new URLSearchParams();
     if (params?.district) query.set('district', params.district);
     if (params?.recentCategories?.length) query.set('recentCategories', params.recentCategories.join(','));
     if (params?.recentQueries?.length) query.set('recentQueries', params.recentQueries.join(','));
+    if (params?.recentBrands?.length) query.set('recentBrands', params.recentBrands.join(','));
     const qs = query.toString();
     return apiFetch<DiscoveryFeedResponse>(`/api/v1/discovery/feed${qs ? `?${qs}` : ''}`);
   },

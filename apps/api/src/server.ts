@@ -38,6 +38,7 @@ import {
   type RawInstagramMedia,
 } from './instagramSync.ts';
 import { paymentGateway } from './payments.ts';
+import { rankAndDiversifyFeed } from './rankingEngine.ts';
 import {
   auditLogs,
   initStore,
@@ -200,6 +201,18 @@ export function createApiServer() {
         const district = (url.searchParams.get('district') ?? '').trim();
         const category = (url.searchParams.get('category') ?? '').trim();
         const sort = url.searchParams.get('sort') ?? 'price_asc';
+        const recentCategories = (url.searchParams.get('recentCategories') ?? '')
+          .split(',')
+          .map((c) => c.trim().toLowerCase())
+          .filter(Boolean);
+        const recentQueries = (url.searchParams.get('recentQueries') ?? '')
+          .split(',')
+          .map((x) => x.trim().toLowerCase())
+          .filter(Boolean);
+        const recentBrands = (url.searchParams.get('recentBrands') ?? '')
+          .split(',')
+          .map((b) => b.trim().toLowerCase())
+          .filter(Boolean);
 
         const parsedSearch = q ? parseHiiQuery(q) : null;
         const broadSearch = q ? isBroadCategoryQuery(q) : false;
@@ -287,23 +300,34 @@ export function createApiServer() {
         });
         const liveMatched = liveBundle.matches;
 
-        const matched = [...localMatched, ...liveMatched].filter((m) => {
+        let matched = [...localMatched, ...liveMatched].filter((m) => {
           if (!q) return true;
           const rel = 'relevanceScore' in m.listing ? (m.listing.relevanceScore ?? 0.8) : 0.8;
           return rel >= 0.6;
         });
 
-        matched.sort((a, b) => {
-          if (q) {
-            const tierA = 'matchTier' in a.listing && a.listing.matchTier === 'close' ? 1 : 0;
-            const tierB = 'matchTier' in b.listing && b.listing.matchTier === 'close' ? 1 : 0;
-            if (tierA !== tierB) return tierA - tierB;
-          }
-          if (sort === 'price_desc') return b.listing.basePriceTzs - a.listing.basePriceTzs;
-          const pA = a.listing.basePriceTzs > 0 ? a.listing.basePriceTzs : Number.MAX_SAFE_INTEGER;
-          const pB = b.listing.basePriceTzs > 0 ? b.listing.basePriceTzs : Number.MAX_SAFE_INTEGER;
-          return pA - pB;
-        });
+        if (sort === 'recommended') {
+          matched = rankAndDiversifyFeed(matched, {
+            district: district || undefined,
+            recentCategories,
+            recentQueries,
+            recentBrands,
+            maxPerShop: 2,
+            limit: 48,
+          });
+        } else {
+          matched.sort((a, b) => {
+            if (q) {
+              const tierA = 'matchTier' in a.listing && a.listing.matchTier === 'close' ? 1 : 0;
+              const tierB = 'matchTier' in b.listing && b.listing.matchTier === 'close' ? 1 : 0;
+              if (tierA !== tierB) return tierA - tierB;
+            }
+            if (sort === 'price_desc') return b.listing.basePriceTzs - a.listing.basePriceTzs;
+            const pA = a.listing.basePriceTzs > 0 ? a.listing.basePriceTzs : Number.MAX_SAFE_INTEGER;
+            const pB = b.listing.basePriceTzs > 0 ? b.listing.basePriceTzs : Number.MAX_SAFE_INTEGER;
+            return pA - pB;
+          });
+        }
 
         return json(res, 200, {
           count: matched.length,
@@ -846,6 +870,10 @@ export function createApiServer() {
           .split(',')
           .map((q) => q.trim().toLowerCase())
           .filter(Boolean);
+        const recentBrands = (url.searchParams.get('recentBrands') ?? '')
+          .split(',')
+          .map((b) => b.trim().toLowerCase())
+          .filter(Boolean);
 
         const connectedSellerIds = new Set(
           instagramConnections
@@ -911,29 +939,26 @@ export function createApiServer() {
           })
           .slice(0, 10);
 
-        // 3. Trending Products
-        const trendingProducts = [...activeItems]
-          .filter((i) => !i.listing.isSponsored)
-          .sort((a, b) => {
-            const scoreA =
-              (a.listing.trendingScore ?? 50) +
-              (a.listing.mediaType === 'reel' ? 15 : 0) +
-              (a.seller.verificationStatus === 'verified' ? 10 : 0) +
-              a.seller.ratingAvg * 5;
-            const scoreB =
-              (b.listing.trendingScore ?? 50) +
-              (b.listing.mediaType === 'reel' ? 15 : 0) +
-              (b.seller.verificationStatus === 'verified' ? 10 : 0) +
-              b.seller.ratingAvg * 5;
-            return scoreB - scoreA;
-          })
-          .slice(0, 10);
+        // 3. Trending Products (diversified across shops & categories — never 1 shop repeated)
+        const nonSponsored = activeItems.filter((i) => !i.listing.isSponsored);
+        const trendingProducts = rankAndDiversifyFeed(nonSponsored, {
+          district: district || undefined,
+          maxPerShop: 2,
+          limit: 12,
+        });
 
-        // 4. Category Spotlights (Fashion, Beauty, Electronics, Home)
+        // 4. Category Spotlights (Fashion, Beauty, Electronics, Home — diversified across shops)
         const byCat = (cats: string[]) =>
-          activeItems
-            .filter((i) => !i.listing.isSponsored && cats.includes(i.listing.categoryId.toLowerCase()))
-            .slice(0, 8);
+          rankAndDiversifyFeed(
+            nonSponsored.filter((i) => cats.includes(i.listing.categoryId.toLowerCase())),
+            {
+              district: district || undefined,
+              recentQueries,
+              recentBrands,
+              maxPerShop: 2,
+              limit: 10,
+            },
+          );
 
         const categorySpotlights = {
           fashion: byCat(['fashion', 'bags', 'shoes']),
@@ -942,23 +967,15 @@ export function createApiServer() {
           home: byCat(['home']),
         };
 
-        // 5. Personalised Recommendations
-        const personalizedForYou = [...activeItems]
-          .filter((i) => !i.listing.isSponsored)
-          .map((item) => {
-            let affinity = item.seller.ratingAvg * 4;
-            if (district && item.seller.district.toLowerCase() === district) affinity += 25;
-            if (recentCategories.includes(item.listing.categoryId.toLowerCase())) affinity += 30;
-            const hay = `${item.listing.title} ${item.listing.description} ${item.listing.brand ?? ''}`.toLowerCase();
-            for (const q of recentQueries) {
-              if (q.length > 2 && hay.includes(q)) affinity += 20;
-            }
-            if (item.listing.source === 'instagram') affinity += 8;
-            return { item, affinity };
-          })
-          .sort((a, b) => b.affinity - a.affinity)
-          .slice(0, 8)
-          .map((x) => x.item);
+        // 5. Personalised Recommendations (tailored to user's taste + multi-shop/category variety)
+        const personalizedForYou = rankAndDiversifyFeed(nonSponsored, {
+          district: district || undefined,
+          recentCategories,
+          recentQueries,
+          recentBrands,
+          maxPerShop: 2,
+          limit: 12,
+        });
 
         // 6. Sponsored Products (always explicitly flagged & labelled)
         const sponsoredProducts = activeItems

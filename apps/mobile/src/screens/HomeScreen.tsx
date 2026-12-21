@@ -91,9 +91,24 @@ export function HomeScreen({
   const [district, setDistrict] = useState<string>('');
   const [category, setCategory] = useState<string>('');
   const [bannerIdx, setBannerIdx] = useState(0);
-  const [sort, setSort] = useState<'price_asc' | 'price_desc'>('price_asc');
+  const [sort, setSort] = useState<'recommended' | 'price_asc' | 'price_desc'>('recommended');
   const [results, setResults] = useState<ListingWithSeller[]>([]);
   const [discoveryFeed, setDiscoveryFeed] = useState<DiscoveryFeedResponse | null>(null);
+  const [recentCategories, setRecentCategories] = useState<string[]>([]);
+  const [recentQueries, setRecentQueries] = useState<string[]>([]);
+  const [recentBrands, setRecentBrands] = useState<string[]>([]);
+
+  function handleSelectListingWithTaste(item: ListingWithSeller) {
+    const cat = item.listing.categoryId?.toLowerCase();
+    if (cat && cat !== 'general') {
+      setRecentCategories((prev) => [cat, ...prev.filter((c) => c !== cat)].slice(0, 5));
+    }
+    const brand = item.listing.brand?.trim().toLowerCase();
+    if (brand) {
+      setRecentBrands((prev) => [brand, ...prev.filter((b) => b !== brand)].slice(0, 5));
+    }
+    onSelectListing(item);
+  }
 
   // Build dynamic spotlight slides from live trending/sponsored/search listings
   const dynamicSlides = React.useMemo(() => {
@@ -124,7 +139,6 @@ export function HomeScreen({
     }, 4500);
     return () => clearInterval(id);
   }, [dynamicSlides.length]);
-  const [recentCategories, setRecentCategories] = useState<string[]>([]);
   const [sourcesSearched, setSourcesSearched] = useState<string[]>([]);
   const [exactOnly, setExactOnly] = useState(true);
   const [loading, setLoading] = useState(true);
@@ -140,18 +154,27 @@ export function HomeScreen({
       setOffline(false);
 
       try {
+        const trimmedQ = searchText.trim();
+        if (trimmedQ.length >= 3) {
+          setRecentQueries((prev) => [trimmedQ, ...prev.filter((x) => x !== trimmedQ)].slice(0, 5));
+        }
         const [data, feed] = await Promise.all([
           itafuteApi.searchListings({
             q: searchText,
             district: district || undefined,
             category: category || undefined,
             sort,
+            recentCategories,
+            recentQueries,
+            recentBrands,
           }),
           searchText.trim().length === 0 && !category
             ? itafuteApi
                 .getDiscoveryFeed({
                   district: district || undefined,
                   recentCategories,
+                  recentQueries,
+                  recentBrands,
                 })
                 .catch(() => null)
             : Promise.resolve(null),
@@ -166,7 +189,7 @@ export function HomeScreen({
         setRefreshing(false);
       }
     },
-    [searchText, district, category, sort, recentCategories],
+    [searchText, district, category, sort, recentCategories, recentQueries, recentBrands],
   );
 
   useEffect(() => {
@@ -243,7 +266,7 @@ export function HomeScreen({
               <>
                 <TouchableOpacity
                   style={styles.promoBanner}
-                  onPress={() => onSelectListing(item)}
+                  onPress={() => handleSelectListingWithTaste(item)}
                   activeOpacity={0.9}
                 >
                   <View style={styles.promoLeft}>
@@ -413,7 +436,7 @@ export function HomeScreen({
         <DiscoveryFeedSection
           feed={discoveryFeed}
           lang={lang}
-          onSelectListing={onSelectListing}
+          onSelectListing={handleSelectListingWithTaste}
           onSelectCategory={(cat) => {
             setCategory(cat);
             setRecentCategories((prev) => (prev.includes(cat) ? prev : [cat, ...prev].slice(0, 4)));
@@ -455,11 +478,23 @@ export function HomeScreen({
 
           <TouchableOpacity
             style={styles.sortBtn}
-            onPress={() => setSort(sort === 'price_asc' ? 'price_desc' : 'price_asc')}
+            onPress={() =>
+              setSort((prev) =>
+                prev === 'recommended' ? 'price_asc' : prev === 'price_asc' ? 'price_desc' : 'recommended',
+              )
+            }
             activeOpacity={0.75}
           >
             <Ionicons name="swap-vertical-outline" size={16} color={TOKENS.color.textSecondary} />
-            <Text style={styles.sortText}>{sort === 'price_asc' ? t.sortLowest : t.sortHighest}</Text>
+            <Text style={styles.sortText}>
+              {sort === 'recommended'
+                ? lang === 'sw'
+                  ? 'Kwa ladha yako'
+                  : 'For you'
+                : sort === 'price_asc'
+                  ? t.sortLowest
+                  : t.sortHighest}
+            </Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -506,7 +541,7 @@ export function HomeScreen({
               listing={item.listing}
               seller={item.seller}
               lang={lang}
-              onPress={() => onSelectListing(item)}
+              onPress={() => handleSelectListingWithTaste(item)}
             />
           ))}
         </View>

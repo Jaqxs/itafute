@@ -689,4 +689,99 @@ describe('ITAFUTE API v1 Endpoints', () => {
     assert.equal(loggedIn.seller.id, registered.seller.id);
     assert.ok(loggedIn.token);
   });
+
+  it('diversifies Explore feed across shops & categories and adapts ordering to user taste', async () => {
+    const { rankAndDiversifyFeed } = await import('../src/rankingEngine.ts');
+
+    const makeItem = (
+      id: string,
+      sellerId: string,
+      shopName: string,
+      categoryId: string,
+      title: string,
+      district = 'Kinondoni',
+      brand?: string,
+    ) => ({
+      listing: {
+        id,
+        sellerId,
+        title,
+        description: `${title} available in Dar es Salaam`,
+        categoryId,
+        brand,
+        basePriceTzs: 95000,
+        currency: 'TZS' as const,
+        stockQty: 5,
+        status: 'active' as const,
+        imageUrls: ['https://example.com/item.jpg'],
+        sourceChannel: 'manual' as const,
+        trendingScore: 80,
+      },
+      seller: {
+        id: sellerId,
+        shopName,
+        district,
+        ward: 'Sinza',
+        whatsappNumber: '+255700000001',
+        verificationStatus: 'verified' as const,
+        ratingAvg: 4.8,
+        deliveryReady: true,
+      },
+    });
+
+    const pool = [
+      // 6 items from the same shop & same category (the monotonous feed bug)
+      makeItem('a1', 'shop-a', 'Kariakoo Kicks', 'shoes', 'Nike Air Force 1 White', 'Ilala', 'Nike'),
+      makeItem('a2', 'shop-a', 'Kariakoo Kicks', 'shoes', 'Adidas Superstar Black', 'Ilala', 'Adidas'),
+      makeItem('a3', 'shop-a', 'Kariakoo Kicks', 'shoes', 'Puma Suede Classic', 'Ilala', 'Puma'),
+      makeItem('a4', 'shop-a', 'Kariakoo Kicks', 'shoes', 'New Balance 550 Cream', 'Ilala', 'New Balance'),
+      makeItem('a5', 'shop-a', 'Kariakoo Kicks', 'shoes', 'Vans Old Skool Canvas', 'Ilala', 'Vans'),
+      makeItem('a6', 'shop-a', 'Kariakoo Kicks', 'shoes', 'Converse Chuck 70 High', 'Ilala', 'Converse'),
+      // Variety from other shops & categories
+      makeItem('b1', 'shop-b', 'Zuri Bags TZ', 'bags', 'Structured Tan Leather Tote', 'Kinondoni', 'Zuri'),
+      makeItem('c1', 'shop-c', 'Dar Tech Hub', 'electronics', 'Apple MacBook Air M2 256GB', 'Ilala', 'Apple'),
+      makeItem('d1', 'shop-d', 'Mikocheni Couture', 'fashion', 'Silk Wrap Midi Dress Emerald', 'Kinondoni', 'Mikocheni'),
+      makeItem('e1', 'shop-e', 'Masaki Glow', 'beauty', 'Vitamin C Radiance Serum 30ml', 'Kinondoni', 'Glow'),
+    ];
+
+    const diversified = rankAndDiversifyFeed(pool, { maxPerShop: 2, limit: 6 });
+    assert.equal(diversified.length, 6);
+
+    // No two consecutive items from the same shop
+    for (let i = 1; i < diversified.length; i += 1) {
+      assert.notEqual(
+        diversified[i].seller.id,
+        diversified[i - 1].seller.id,
+        `Expected diverse shops at positions ${i - 1} and ${i}`,
+      );
+    }
+
+    // Shop A is capped to at most 2 items in top 6
+    const shopACount = diversified.filter((x) => x.seller.id === 'shop-a').length;
+    assert.ok(shopACount <= 2, `Expected shop-a <= 2, got ${shopACount}`);
+
+    // At least 4 distinct categories appear in top 6
+    const distinctCats = new Set(diversified.map((x) => x.listing.categoryId));
+    assert.ok(distinctCats.size >= 4, `Expected >= 4 categories, got ${distinctCats.size}`);
+
+    // Taste adaptation: shopper browsing electronics + searching "macbook" gets MacBook #1
+    const tailored = rankAndDiversifyFeed(pool, {
+      recentCategories: ['electronics'],
+      recentQueries: ['macbook'],
+      recentBrands: ['Apple'],
+      maxPerShop: 2,
+      limit: 6,
+    });
+    assert.equal(tailored[0].listing.id, 'c1');
+    // Still diversifies right after the tailored top pick
+    assert.notEqual(tailored[1].seller.id, tailored[0].seller.id);
+
+    // End-to-end /api/v1/search?sort=recommended with taste parameters
+    const searchRes = await fetch(
+      `${baseUrl}/api/v1/search?sort=recommended&recentCategories=fashion,bags&recentQueries=dress`,
+    );
+    assert.equal(searchRes.status, 200);
+    const searchData = await searchRes.json();
+    assert.ok(Array.isArray(searchData.results) && searchData.results.length > 0);
+  });
 });
