@@ -133,38 +133,51 @@ export function HomeScreen({
         />
       }
     >
-      {/* Search Bar with inline Scan trigger */}
-      <View style={styles.searchBar}>
-        <Ionicons name="search-outline" size={18} color={TOKENS.color.textMuted} />
-        <TextInput
-          style={styles.searchInput}
-          value={searchText}
-          onChangeText={setSearchText}
-          placeholder={t.searchPlaceholder}
-          placeholderTextColor={TOKENS.color.textMuted}
-          returnKeyType="search"
-          onSubmitEditing={() => loadListings()}
-        />
-        {searchText.length > 0 ? (
-          <TouchableOpacity onPress={() => setSearchText('')} style={styles.iconBtn}>
-            <Ionicons name="close-outline" size={18} color={TOKENS.color.textMuted} />
-          </TouchableOpacity>
-        ) : null}
-        <View style={styles.searchDivider} />
-        <TouchableOpacity style={styles.iconBtn} onPress={onOpenVisual} activeOpacity={0.75}>
-          <Ionicons name="scan-outline" size={18} color={TOKENS.color.textSecondary} />
+      {/* Airbnb-style Floating Pill Search Bar + Inline Visual Scan */}
+      <View style={styles.searchRow}>
+        <View style={styles.searchBar}>
+          <Ionicons name="search" size={19} color={TOKENS.color.textPrimary} />
+          <View style={styles.searchTextWrap}>
+            <TextInput
+              style={styles.searchInput}
+              value={searchText}
+              onChangeText={setSearchText}
+              placeholder={lang === 'sw' ? 'Tafuta chochote Tanzania...' : 'Start your search'}
+              placeholderTextColor={TOKENS.color.textPrimary}
+              returnKeyType="search"
+              onSubmitEditing={() => loadListings()}
+            />
+            {searchText.length === 0 ? (
+              <Text style={styles.searchHintSub} numberOfLines={1}>
+                {lang === 'sw' ? 'Viatu · Laptop · Mikoba · Maduka yote' : 'Shoes · Laptops · Bags · Any shop'}
+              </Text>
+            ) : null}
+          </View>
+          {searchText.length > 0 ? (
+            <TouchableOpacity onPress={() => setSearchText('')} style={styles.iconBtn}>
+              <Ionicons name="close-circle" size={18} color={TOKENS.color.textMuted} />
+            </TouchableOpacity>
+          ) : null}
+        </View>
+        <TouchableOpacity style={styles.scanCircleBtn} onPress={onOpenVisual} activeOpacity={0.8}>
+          <Ionicons name="scan-outline" size={20} color={TOKENS.color.textPrimary} />
         </TouchableOpacity>
       </View>
 
-      {/* Quiet ITAFUTE HII Assistant Row */}
-      <TouchableOpacity style={styles.hiiStrip} onPress={onOpenHii} activeOpacity={0.8}>
+      {/* Compact ITAFUTE HII AI Assistant Strip */}
+      <TouchableOpacity style={styles.hiiStrip} onPress={onOpenHii} activeOpacity={0.82}>
+        <View style={styles.hiiIconBadge}>
+          <Ionicons name="sparkles" size={15} color={TOKENS.color.accent} />
+        </View>
         <View style={styles.hiiCopy}>
           <Text style={styles.hiiTitle}>{t.hiiTitle}</Text>
           <Text style={styles.hiiSub} numberOfLines={1}>
             {t.hiiSubtitle}
           </Text>
         </View>
-        <Ionicons name="chevron-forward" size={18} color={TOKENS.color.accent} />
+        <View style={styles.hiiArrowCircle}>
+          <Ionicons name="arrow-forward" size={14} color={TOKENS.color.textPrimary} />
+        </View>
       </TouchableOpacity>
 
       {/* Airbnb-style Icon Category Strip + District Pills */}
@@ -372,30 +385,69 @@ export function HomeScreen({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: TOKENS.color.bg,
+    backgroundColor: TOKENS.color.white,
   },
   content: {
-    padding: TOKENS.space[5],
+    paddingHorizontal: TOKENS.space[5],
+    paddingTop: TOKENS.space[3],
     gap: TOKENS.space[4],
-    paddingBottom: TOKENS.space[10],
+    paddingBottom: TOKENS.space[12],
   },
-  searchBar: {
-    height: 44,
+  searchRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: TOKENS.color.surface,
-    borderRadius: TOKENS.radius.input,
+    gap: 10,
+  },
+  searchBar: {
+    flex: 1,
+    minHeight: 54,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: TOKENS.color.white,
+    borderRadius: 999,
     borderWidth: 1,
-    borderColor: TOKENS.color.hairlineStrong,
-    paddingLeft: TOKENS.space[3],
-    paddingRight: TOKENS.space[1],
-    gap: TOKENS.space[2],
+    borderColor: 'rgba(15, 23, 42, 0.09)',
+    paddingLeft: 18,
+    paddingRight: 10,
+    paddingVertical: 8,
+    gap: 12,
+    shadowColor: '#000000',
+    shadowOpacity: 0.08,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 3,
+  },
+  searchTextWrap: {
+    flex: 1,
+    justifyContent: 'center',
   },
   searchInput: {
-    flex: 1,
     fontSize: 14,
-    lineHeight: 20,
+    lineHeight: 18,
+    fontWeight: '600',
     color: TOKENS.color.textPrimary,
+    paddingVertical: 0,
+  },
+  searchHintSub: {
+    fontSize: 12,
+    lineHeight: 15,
+    color: TOKENS.color.textMuted,
+    marginTop: 1,
+  },
+  scanCircleBtn: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    backgroundColor: TOKENS.color.white,
+    borderWidth: 1,
+    borderColor: 'rgba(15, 23, 42, 0.14)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000000',
+    shadowOpacity: 0.05,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
   },
   searchDivider: {
     width: 1,
@@ -403,9 +455,9 @@ const styles = StyleSheet.create({
     backgroundColor: TOKENS.color.hairline,
   },
   iconBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: TOKENS.radius.control,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -413,26 +465,45 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: TOKENS.space[3],
-    backgroundColor: TOKENS.color.surface,
-    borderRadius: TOKENS.radius.card,
+    gap: 12,
+    backgroundColor: '#FAF7FF',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(91, 33, 182, 0.14)',
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+  },
+  hiiIconBadge: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: 'rgba(91, 33, 182, 0.1)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  hiiArrowCircle: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: TOKENS.color.white,
     borderWidth: 1,
     borderColor: TOKENS.color.hairline,
-    padding: TOKENS.space[4],
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   hiiCopy: {
     flex: 1,
-    gap: 2,
+    gap: 1,
   },
   hiiTitle: {
-    fontSize: 14,
-    lineHeight: 20,
-    fontWeight: '600',
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '700',
     color: TOKENS.color.accent,
   },
   hiiSub: {
-    fontSize: 13,
-    lineHeight: 20,
+    fontSize: 12,
+    lineHeight: 16,
     fontWeight: '400',
     color: TOKENS.color.textSecondary,
   },
@@ -498,27 +569,28 @@ const styles = StyleSheet.create({
     color: TOKENS.color.white,
   },
   districtTab: {
-    height: 32,
-    paddingHorizontal: TOKENS.space[3],
-    borderRadius: TOKENS.radius.tag,
-    backgroundColor: TOKENS.color.raised,
+    height: 34,
+    paddingHorizontal: 14,
+    borderRadius: 999,
+    backgroundColor: TOKENS.color.white,
+    borderWidth: 1,
+    borderColor: 'rgba(15, 23, 42, 0.14)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   districtTabActive: {
-    backgroundColor: TOKENS.color.accentSoft,
-    borderWidth: 1,
-    borderColor: TOKENS.color.accent,
+    backgroundColor: TOKENS.color.textPrimary,
+    borderColor: TOKENS.color.textPrimary,
   },
   districtText: {
     fontSize: 12,
     lineHeight: 16,
-    fontWeight: '400',
-    color: TOKENS.color.textSecondary,
+    fontWeight: '500',
+    color: TOKENS.color.textPrimary,
   },
   districtTextActive: {
-    color: TOKENS.color.accent,
-    fontWeight: '500',
+    color: TOKENS.color.white,
+    fontWeight: '600',
   },
   offlineCard: {
     backgroundColor: TOKENS.color.surface,

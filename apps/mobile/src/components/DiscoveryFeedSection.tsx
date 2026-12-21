@@ -106,11 +106,17 @@ export function DiscoveryFeedSection({
                 </View>
 
                 <View style={styles.miniBody}>
+                  <View style={styles.miniTitleRow}>
+                    <Text style={styles.miniTitle} numberOfLines={1}>
+                      {listing.title}
+                    </Text>
+                    <View style={styles.miniRating}>
+                      <Ionicons name="star" size={11} color={TOKENS.color.textPrimary} />
+                      <Text style={styles.miniRatingText}>{seller.ratingAvg.toFixed(1)}</Text>
+                    </View>
+                  </View>
                   <Text style={styles.miniShop} numberOfLines={1}>
                     {seller.shopName} · {seller.district}
-                  </Text>
-                  <Text style={styles.miniTitle} numberOfLines={2}>
-                    {listing.title}
                   </Text>
                   <Text style={styles.miniPrice}>
                     {listing.basePriceTzs > 0 ? formatTzs(listing.basePriceTzs) : 'TZS —'}
@@ -332,8 +338,9 @@ const styles = StyleSheet.create({
     gap: TOKENS.space[2],
   },
   shelfTitle: {
-    fontSize: 15,
-    fontWeight: '600',
+    fontSize: 18,
+    fontWeight: '700',
+    letterSpacing: -0.3,
     color: TOKENS.color.textPrimary,
   },
   shelfSub: {
@@ -423,17 +430,15 @@ const styles = StyleSheet.create({
     lineHeight: 16,
   },
   miniCard: {
-    width: 158,
-    borderRadius: TOKENS.radius.card,
-    borderWidth: 1,
-    borderColor: TOKENS.color.hairline,
-    backgroundColor: TOKENS.color.surface,
-    overflow: 'hidden',
+    width: 178,
+    gap: 8,
   },
   miniImageWrap: {
     width: '100%',
-    height: 112,
-    backgroundColor: TOKENS.color.raised,
+    height: 168,
+    borderRadius: 14,
+    overflow: 'hidden',
+    backgroundColor: '#F3F4F6',
   },
   miniImage: {
     width: '100%',
@@ -471,24 +476,42 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
   miniBody: {
-    padding: 10,
-    gap: 4,
+    paddingHorizontal: 2,
+    gap: 2,
+  },
+  miniTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  miniRating: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  miniRatingText: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: TOKENS.color.textPrimary,
   },
   miniShop: {
-    fontSize: 11,
+    fontSize: 12,
     color: TOKENS.color.textMuted,
   },
   miniTitle: {
-    fontSize: 13,
-    fontWeight: '500',
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '600',
     color: TOKENS.color.textPrimary,
-    lineHeight: 17,
+    lineHeight: 18,
   },
   miniPrice: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: TOKENS.color.accent,
+    fontSize: 14,
+    fontWeight: '700',
+    color: TOKENS.color.textPrimary,
     fontVariant: TOKENS.type.tabular,
+    marginTop: 2,
   },
   modalBackdrop: {
     flex: 1,

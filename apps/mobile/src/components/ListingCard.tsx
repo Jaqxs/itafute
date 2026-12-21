@@ -228,17 +228,16 @@ export function ListingCard({ listing, seller, lang, matchBadge, onPress }: List
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: TOKENS.color.surface,
-    borderRadius: TOKENS.radius.card,
-    borderWidth: 1,
-    borderColor: TOKENS.color.hairline,
-    overflow: 'hidden',
-    ...TOKENS.shadow.subtle,
+    backgroundColor: TOKENS.color.white,
+    gap: 10,
+    marginBottom: 8,
   },
   mediaWrap: {
     width: '100%',
-    height: 228,
-    backgroundColor: TOKENS.color.raised,
+    height: 262,
+    borderRadius: 16,
+    overflow: 'hidden',
+    backgroundColor: '#F3F4F6',
   },
   mediaImage: {
     width: '100%',
@@ -250,8 +249,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   body: {
-    padding: TOKENS.space[4],
-    gap: TOKENS.space[2],
+    paddingHorizontal: 2,
+    paddingTop: 2,
+    paddingBottom: 6,
+    gap: 4,
   },
   matchRow: {
     flexDirection: 'row',
@@ -357,13 +358,10 @@ const styles = StyleSheet.create({
   },
   ledgerRow: {
     flexDirection: 'row',
-    alignItems: 'flex-end',
+    alignItems: 'center',
     justifyContent: 'space-between',
     gap: TOKENS.space[3],
-    marginTop: TOKENS.space[2],
-    paddingTop: TOKENS.space[3],
-    borderTopWidth: 1,
-    borderTopColor: TOKENS.color.hairline,
+    marginTop: 4,
   },
   priceGroup: {
     gap: 2,
