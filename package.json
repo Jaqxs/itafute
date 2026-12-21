@@ -1,0 +1,27 @@
+{
+  "name": "itafute-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ITAFUTE – Intelligent Shopping & Product Discovery Platform (Dar es Salaam, Tanzania)",
+  "workspaces": [
+    "packages/shared",
+    "apps/api",
+    "apps/web",
+    "apps/mobile",
+    "apps/seller-mobile"
+  ],
+  "scripts": {
+    "dev:api": "npm --workspace=apps/api run dev",
+    "test:api": "npm --workspace=apps/api run test",
+    "dev:web": "npm --workspace=apps/web run dev",
+    "dev:mobile": "npm --workspace=apps/mobile run start",
+    "dev:seller": "npm --workspace=apps/seller-mobile run start",
+    "test:mobile": "npm --workspace=apps/mobile run test",
+    "typecheck:mobile": "npm --workspace=apps/mobile run typecheck",
+    "typecheck:seller": "npm --workspace=apps/seller-mobile run typecheck"
+  },
+  "overrides": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
+}

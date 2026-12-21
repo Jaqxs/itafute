@@ -1,0 +1,13 @@
+{
+  "name": "@itafute/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node src/server.ts",
+    "test": "node --test test/api.test.ts"
+  },
+  "dependencies": {
+    "@itafute/shared": "*"
+  }
+}

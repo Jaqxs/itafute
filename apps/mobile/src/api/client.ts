@@ -1,0 +1,481 @@
+import { NativeModules, Platform } from 'react-native';
+import type {
+  DiscoveryFeedResponse,
+  HiiParsedQuery,
+  Order,
+  PaymentMethod,
+  ProductListing,
+  ProductRequest,
+  SellerOffer,
+  SellerProfile,
+  VisualMatchResult,
+} from '@itafute/shared';
+import { extractApiBaseFromScriptUrl } from '../utils/format';
+
+export interface ListingWithSeller {
+  listing: ProductListing & {
+    sourceUrl?: string;
+    sourcePlatform?: string;
+    sourceLabel?: string;
+    condition?: string;
+    photosCount?: number;
+    specsSummary?: string[];
+    authenticityScore?: number;
+    trustSignals?: string[];
+    priceDeltaPct?: number;
+    dealLabel?: 'great_deal' | 'fair_price' | 'above_market' | 'verify_price';
+    matchTier?: 'exact' | 'close';
+    aiMatchScore?: number;
+    aiMatchReason?: string;
+  };
+  seller: SellerProfile;
+}
+
+export interface SocialSearchLink {
+  platform: 'instagram' | 'facebook' | 'tiktok';
+  label: string;
+  subtitle?: string;
+  url: string;
+  handle?: string;
+}
+
+export interface PriceSummary {
+  lowestTzs: number;
+  highestTzs: number;
+  vendorCount: number;
+  averageAuthenticity?: number;
+}
+
+export interface SearchResponse {
+  count: number;
+  results: ListingWithSeller[];
+  sourcesSearched?: string[];
+  socialLinks?: SocialSearchLink[];
+}
+
+export interface MarketHubAdvice {
+  area: string;
+  district: string;
+  why: string;
+}
+
+export interface RequestDraftSuggestion {
+  descriptionText: string;
+  suggestedBudgetTzs: number;
+  suggestedDistrict: string;
+}
+
+export interface HiiStructuredBrief {
+  language: 'en' | 'sw';
+  intent: 'buy_now' | 'compare_prices' | 'browse' | 'availability_check';
+  itemName: string;
+  productSummary?: string;
+  category: string;
+  color: string;
+  material: string;
+  brand: string;
+  district: string;
+  ward: string;
+  maxPriceTzs: number;
+  priceMinTzs: number;
+  priceMaxTzs: number;
+  budgetVerdict: 'within_market' | 'below_market' | 'above_market' | 'no_budget';
+  budgetNote: string;
+  marketHubs: MarketHubAdvice[];
+  qualityChecks: string[];
+  keywords: string[];
+  matchedListingIds: string[];
+  requestDraft: RequestDraftSuggestion;
+}
+
+export interface VisionStructuredBrief {
+  itemName: string;
+  category: string;
+  color: string;
+  material: string;
+  brand: string;
+  visualDetails: string;
+  priceMinTzs: number;
+  priceMaxTzs: number;
+  marketHubs: MarketHubAdvice[];
+  qualityChecks: string[];
+  keywords: string[];
+  matchedListingIds: string[];
+  requestDraft: RequestDraftSuggestion;
+}
+
+export interface HiiQueryResponse {
+  parsed: HiiParsedQuery;
+  brief?: HiiStructuredBrief;
+  assistantMessage?: string;
+  aiPowered?: boolean;
+  matches: ListingWithSeller[];
+  priceSummary?: PriceSummary;
+  sourcesSearched?: string[];
+  socialLinks?: SocialSearchLink[];
+  suggestProductRequest: boolean;
+}
+
+export interface ImageSearchResponse {
+  results: VisualMatchResult[];
+  brief?: VisionStructuredBrief;
+  aiPowered?: boolean;
+  aiSummary?: string;
+  detectedCategory?: string;
+  sourcesSearched?: string[];
+  socialLinks?: SocialSearchLink[];
+}
+
+export interface CompareResponse {
+  canonicalGroupId: string;
+  offers: ListingWithSeller[];
+}
+
+export interface RequestsResponse {
+  requests: Omit<ProductRequest, 'customerId'>[];
+}
+
+export interface RequestOffersResponse {
+  requestId: string;
+  offers: SellerOffer[];
+}
+
+export interface PaymentStatusResponse {
+  phase: number;
+  configured: boolean;
+  provider?: string;
+  methods?: PaymentMethod[];
+  message: string;
+}
+
+export interface OrdersResponse {
+  orders: Order[];
+}
+
+export interface SellerAnalyticsResponse {
+  sellerId: string;
+  activeListings: number;
+  draftListings: number;
+  totalStockUnits: number;
+  openBuyerRequests: number;
+  offersSubmitted: number;
+  offersAccepted: number;
+  totalOrders: number;
+  grossRevenueTzs: number;
+}
+
+let customApiBaseUrl: string | null = null;
+
+export function setCustomApiBaseUrl(url: string | null): void {
+  const cleaned = url?.trim().replace(/\/$/, '') ?? '';
+  customApiBaseUrl = cleaned || null;
+}
+
+export function getApiBaseUrl(): string {
+  if (customApiBaseUrl) {
+    return customApiBaseUrl;
+  }
+
+  // Prefer Expo Go / Metro's live LAN host IP so Wi-Fi DHCP IP changes never go stale
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const Constants = require('expo-constants')?.default;
+    const hostUri: string | undefined =
+      Constants?.expoConfig?.hostUri ??
+      Constants?.manifest2?.extra?.expoGo?.debuggerHost ??
+      Constants?.experienceUrl;
+    const detectedFromExpo = extractApiBaseFromScriptUrl(hostUri, 4000);
+    if (detectedFromExpo) {
+      return detectedFromExpo;
+    }
+  } catch {
+    // Fallback below
+  }
+
+  // Fallback to React Native SourceCode.scriptURL
+  const scriptURL = (NativeModules as { SourceCode?: { scriptURL?: string } })?.SourceCode?.scriptURL;
+  const detected = extractApiBaseFromScriptUrl(scriptURL, 4000);
+  if (detected) {
+    return detected;
+  }
+
+  if (process.env.EXPO_PUBLIC_API_URL) {
+    return process.env.EXPO_PUBLIC_API_URL.replace(/\/$/, '');
+  }
+
+  if (Platform.OS === 'android') {
+    return 'http://10.0.2.2:4000';
+  }
+  return 'http://localhost:4000';
+}
+
+async function apiFetch<T>(path: string, init?: RequestInit, timeoutMs = 25000): Promise<T> {
+  const url = `${getApiBaseUrl()}${path}`;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const res = await fetch(url, {
+      ...init,
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(init?.headers ?? {}),
+      },
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(errText || `HTTP ${res.status}`);
+    }
+    return (await res.json()) as T;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+export const itafuteApi = {
+  checkHealth(): Promise<{ status: string; service: string; phase: number }> {
+    return apiFetch('/api/v1/health');
+  },
+
+  searchListings(params: {
+    q?: string;
+    district?: string;
+    category?: string;
+    maxPrice?: number;
+    sort?: 'price_asc' | 'price_desc';
+  }): Promise<SearchResponse> {
+    const query = new URLSearchParams();
+    if (params.q?.trim()) query.set('q', params.q.trim());
+    if (params.district) query.set('district', params.district);
+    if (params.category) query.set('category', params.category);
+    if (params.maxPrice && params.maxPrice > 0) query.set('maxPrice', String(params.maxPrice));
+    if (params.sort) query.set('sort', params.sort);
+    const qs = query.toString();
+    return apiFetch<SearchResponse>(`/api/v1/search${qs ? `?${qs}` : ''}`);
+  },
+
+  getDiscoveryFeed(params?: {
+    district?: string;
+    recentCategories?: string[];
+    recentQueries?: string[];
+  }): Promise<DiscoveryFeedResponse> {
+    const query = new URLSearchParams();
+    if (params?.district) query.set('district', params.district);
+    if (params?.recentCategories?.length) query.set('recentCategories', params.recentCategories.join(','));
+    if (params?.recentQueries?.length) query.set('recentQueries', params.recentQueries.join(','));
+    const qs = query.toString();
+    return apiFetch<DiscoveryFeedResponse>(`/api/v1/discovery/feed${qs ? `?${qs}` : ''}`);
+  },
+
+  queryHii(query: string): Promise<HiiQueryResponse> {
+    return apiFetch<HiiQueryResponse>('/api/v1/hii/query', {
+      method: 'POST',
+      body: JSON.stringify({ query }),
+    });
+  },
+
+  searchByImage(payload: {
+    categoryHint?: string;
+    imageUri?: string;
+    imageBase64?: string;
+  }): Promise<ImageSearchResponse> {
+    return apiFetch<ImageSearchResponse>('/api/v1/search/image', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  comparePrices(canonicalGroupId: string): Promise<CompareResponse> {
+    return apiFetch<CompareResponse>(`/api/v1/compare/${encodeURIComponent(canonicalGroupId)}`);
+  },
+
+  listRequests(): Promise<RequestsResponse> {
+    return apiFetch<RequestsResponse>('/api/v1/requests');
+  },
+
+  createRequest(payload: {
+    descriptionText: string;
+    budgetMaxTzs?: number;
+    district: string;
+    deliveryRequired: boolean;
+    referenceImageUrl?: string;
+  }): Promise<{ request: ProductRequest }> {
+    return apiFetch<{ request: ProductRequest }>('/api/v1/requests', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  listRequestOffers(requestId: string): Promise<RequestOffersResponse> {
+    return apiFetch<RequestOffersResponse>(`/api/v1/requests/${encodeURIComponent(requestId)}/offers`);
+  },
+
+  acceptRequestOffer(
+    requestId: string,
+    offerId: string,
+  ): Promise<{ offer: SellerOffer; request?: ProductRequest }> {
+    return apiFetch<{ offer: SellerOffer; request?: ProductRequest }>(
+      `/api/v1/requests/${encodeURIComponent(requestId)}/offers/${encodeURIComponent(offerId)}/accept`,
+      { method: 'PATCH' },
+    );
+  },
+
+  getPaymentStatus(): Promise<PaymentStatusResponse> {
+    return apiFetch<PaymentStatusResponse>('/api/v1/payments/status');
+  },
+
+  listOrders(): Promise<OrdersResponse> {
+    return apiFetch<OrdersResponse>('/api/v1/orders');
+  },
+
+  createOrder(payload: {
+    listingId: string;
+    quantity: number;
+    customerPhone: string;
+    deliveryAddress: string;
+    deliveryDistrict: string;
+    paymentMethod: PaymentMethod;
+  }): Promise<{ order: Order; payment: { providerRef: string; status: string } }> {
+    return apiFetch<{ order: Order; payment: { providerRef: string; status: string } }>('/api/v1/orders', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  confirmOrderPayment(orderId: string): Promise<{ order: Order }> {
+    return apiFetch<{ order: Order }>(`/api/v1/orders/${encodeURIComponent(orderId)}/pay`, {
+      method: 'POST',
+    });
+  },
+
+  advanceOrderDelivery(orderId: string): Promise<{ order: Order }> {
+    return apiFetch<{ order: Order }>(`/api/v1/orders/${encodeURIComponent(orderId)}/advance`, {
+      method: 'PATCH',
+    });
+  },
+
+  // Phase 3: Mobile Seller App APIs
+  listSellers(): Promise<{ sellers: SellerProfile[] }> {
+    return apiFetch<{ sellers: SellerProfile[] }>('/api/v1/sellers');
+  },
+
+  registerSeller(payload: {
+    shopName: string;
+    district: string;
+    ward?: string;
+    whatsappNumber: string;
+    instagramHandle?: string;
+    returnPolicy?: string;
+  }): Promise<{ seller: SellerProfile }> {
+    return apiFetch<{ seller: SellerProfile }>('/api/v1/sellers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  listSellerListings(sellerId: string): Promise<{ listings: ProductListing[] }> {
+    return apiFetch<{ listings: ProductListing[] }>(
+      `/api/v1/listings?sellerId=${encodeURIComponent(sellerId)}`,
+    );
+  },
+
+  createListing(payload: {
+    sellerId: string;
+    title: string;
+    brand?: string;
+    categoryId: string;
+    basePriceTzs: number;
+    stockQty: number;
+    deliveryFeeTzs: number;
+    description: string;
+    imageUrls?: string[];
+  }): Promise<{ listing: ProductListing }> {
+    return apiFetch<{ listing: ProductListing }>('/api/v1/listings', {
+      method: 'POST',
+      body: JSON.stringify({ ...payload, status: 'active', source: 'manual' }),
+    });
+  },
+
+  updateListing(
+    listingId: string,
+    patch: Partial<Pick<ProductListing, 'title' | 'basePriceTzs' | 'stockQty' | 'status'>>,
+  ): Promise<{ listing: ProductListing }> {
+    return apiFetch<{ listing: ProductListing }>(`/api/v1/listings/${encodeURIComponent(listingId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  },
+
+  deleteListing(listingId: string): Promise<{ deleted: string }> {
+    return apiFetch<{ deleted: string }>(`/api/v1/listings/${encodeURIComponent(listingId)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  submitRequestOffer(
+    requestId: string,
+    payload: {
+      sellerId: string;
+      offeredPriceTzs: number;
+      deliveryFeeTzs: number;
+      etaMinutes: number;
+    },
+  ): Promise<{ offer: SellerOffer }> {
+    return apiFetch<{ offer: SellerOffer }>(
+      `/api/v1/requests/${encodeURIComponent(requestId)}/offers`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  listInstagramDrafts(sellerId: string): Promise<{ drafts: ProductListing[] }> {
+    return apiFetch<{ drafts: ProductListing[] }>(
+      `/api/v1/seller/instagram/drafts?sellerId=${encodeURIComponent(sellerId)}`,
+    );
+  },
+
+  importInstagramCaption(payload: {
+    sellerId: string;
+    caption: string;
+    imageUrl?: string;
+  }): Promise<{ draft: ProductListing; aiPowered: boolean }> {
+    return apiFetch<{ draft: ProductListing; aiPowered: boolean }>('/api/v1/seller/instagram/import', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  approveInstagramDraft(payload: {
+    listingId: string;
+    priceTzs: number;
+    stockQty: number;
+  }): Promise<{ listing: ProductListing }> {
+    return apiFetch<{ listing: ProductListing }>('/api/v1/seller/instagram/approve', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  syncWebsiteCatalog(payload: {
+    sellerId: string;
+    storeUrl: string;
+    limit?: number;
+  }): Promise<{ platformDetected: string; importedCount: number; message: string }> {
+    return apiFetch<{ platformDetected: string; importedCount: number; message: string }>(
+      '/api/v1/seller/website/sync',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  getSellerAnalytics(sellerId: string): Promise<SellerAnalyticsResponse> {
+    return apiFetch<SellerAnalyticsResponse>(
+      `/api/v1/seller/${encodeURIComponent(sellerId)}/analytics`,
+    );
+  },
+};

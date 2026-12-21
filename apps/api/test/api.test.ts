@@ -1,0 +1,640 @@
+process.env.ITAFUTE_DISABLE_LIVE_AI = '1';
+process.env.ITAFUTE_DISABLE_LIVE_SEARCH = '1';
+process.env.ITAFUTE_IN_MEMORY = '1';
+
+import { after, before, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import type http from 'node:http';
+import { parseHiiQuery } from '../src/hiiParser.ts';
+import { computeRelevanceAndTier, hasSpecConflict, normalizeProductQuery, parsePriceToTzs } from '../src/liveSearch.ts';
+import { signMetaWebhookPayload } from '../src/instagramSync.ts';
+import { createApiServer } from '../src/server.ts';
+import { listings, productRequests, resetStore, riders, sellerOffers, sellers } from '../src/store.ts';
+
+let server: http.Server;
+let baseUrl: string;
+
+function seedTestFixtures() {
+  resetStore();
+  sellers.push(
+    {
+      id: 'sel-1',
+      shopName: 'Zuri Bags TZ',
+      slug: 'zuri-bags-tz',
+      district: 'Kinondoni',
+      ward: 'Sinza',
+      instagramHandle: '@zuribagstz',
+      whatsappNumber: '+255712000101',
+      verificationStatus: 'verified',
+      ratingAvg: 4.8,
+    },
+    {
+      id: 'sel-2',
+      shopName: 'Kariakoo Luxe',
+      slug: 'kariakoo-luxe',
+      district: 'Ilala',
+      ward: 'Kariakoo',
+      instagramHandle: '@kariakooluxe',
+      whatsappNumber: '+255713000202',
+      verificationStatus: 'verified',
+      ratingAvg: 4.6,
+    },
+    {
+      id: 'sel-3',
+      shopName: 'Msasani Glow Boutique',
+      slug: 'msasani-glow',
+      district: 'Kinondoni',
+      ward: 'Msasani',
+      whatsappNumber: '+255714000303',
+      verificationStatus: 'pending',
+      ratingAvg: 4.5,
+    },
+  );
+
+  listings.push(
+    {
+      id: 'lst-1',
+      sellerId: 'sel-1',
+      categoryId: 'bags',
+      vertical: 'product',
+      title: 'Classic Brown Leather Handbag',
+      description: 'Genuine brown leather handbag',
+      basePriceTzs: 82000,
+      canonicalGroupId: 'canon-brown-leather-bag',
+      status: 'active',
+      source: 'instagram',
+      colors: ['brown'],
+      sizes: ['Medium'],
+      stockQty: 6,
+      imageUrls: [],
+      deliveryFeeTzs: 5000,
+    },
+    {
+      id: 'lst-2',
+      sellerId: 'sel-2',
+      categoryId: 'bags',
+      vertical: 'product',
+      title: 'Classic Brown Leather Handbag',
+      description: 'Same genuine brown leather handbag',
+      basePriceTzs: 89000,
+      canonicalGroupId: 'canon-brown-leather-bag',
+      status: 'active',
+      source: 'manual',
+      colors: ['brown'],
+      sizes: ['Medium'],
+      stockQty: 12,
+      imageUrls: [],
+      deliveryFeeTzs: 4000,
+    },
+    {
+      id: 'lst-3',
+      sellerId: 'sel-1',
+      categoryId: 'bags',
+      vertical: 'product',
+      title: 'Woven Straw Beach Tote',
+      description: 'Draft from Instagram',
+      basePriceTzs: 0,
+      status: 'draft',
+      source: 'instagram',
+      colors: ['tan'],
+      sizes: ['Large'],
+      stockQty: 0,
+      imageUrls: [],
+    },
+    {
+      id: 'lst-4',
+      sellerId: 'sel-1',
+      categoryId: 'shoes',
+      vertical: 'product',
+      title: 'White Everyday Runner Sneakers',
+      description: 'Breathable sneakers',
+      basePriceTzs: 74000,
+      status: 'active',
+      source: 'manual',
+      colors: ['white'],
+      sizes: ['42'],
+      stockQty: 5,
+      imageUrls: [],
+      deliveryFeeTzs: 5000,
+    },
+    {
+      id: 'lst-5',
+      sellerId: 'sel-2',
+      categoryId: 'shoes',
+      vertical: 'product',
+      title: 'White Everyday Runner Sneakers',
+      description: 'Kariakoo runners',
+      basePriceTzs: 69000,
+      status: 'active',
+      source: 'instagram',
+      colors: ['white'],
+      sizes: ['42'],
+      stockQty: 4,
+      imageUrls: [],
+      deliveryFeeTzs: 6000,
+    },
+  );
+
+  productRequests.push({
+    id: 'req-408',
+    customerId: 'cust-1',
+    categoryId: 'bags',
+    descriptionText: 'Brown leather handbag below TZS 100,000',
+    budgetMaxTzs: 100000,
+    deliveryRequired: true,
+    district: 'Kinondoni',
+    status: 'open',
+    createdAt: new Date().toISOString(),
+  });
+
+  sellerOffers.push({
+    id: 'off-1',
+    requestId: 'req-408',
+    sellerId: 'sel-2',
+    sellerName: 'Kariakoo Luxe',
+    offeredPriceTzs: 86000,
+    deliveryFeeTzs: 4000,
+    etaMinutes: 75,
+    stockConfirmed: true,
+    photoUrls: [],
+    status: 'pending',
+  });
+
+  riders.push({
+    id: 'rid-1',
+    fullName: 'Juma Hassan',
+    phone: '+255754110201',
+    plateNumber: 'MC 482 DZM',
+    district: 'Kinondoni',
+    ratingAvg: 4.9,
+    isOnline: true,
+    verificationStatus: 'verified',
+  });
+}
+
+before(async () => {
+  seedTestFixtures();
+  server = createApiServer();
+  await new Promise<void>((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      if (addr && typeof addr === 'object') {
+        baseUrl = `http://127.0.0.1:${addr.port}`;
+      }
+      resolve();
+    });
+  });
+});
+
+after(async () => {
+  await new Promise<void>((resolve, reject) => {
+    server.close((err) => (err ? reject(err) : resolve()));
+  });
+});
+
+describe('ITAFUTE HII Bilingual Parser', () => {
+  it('parses English query with budget, color, material, and category', () => {
+    const parsed = parseHiiQuery('Brown leather handbag below TZS 100,000');
+    assert.equal(parsed.category, 'bags');
+    assert.equal(parsed.color, 'brown');
+    assert.equal(parsed.material, 'leather');
+    assert.equal(parsed.maxPriceTzs, 100000);
+  });
+
+  it('parses Swahili query with budget, color, material, and category', () => {
+    const parsed = parseHiiQuery('Natafuta pochi ya ngozi ya kahawia chini ya TZS 100,000');
+    assert.equal(parsed.category, 'bags');
+    assert.equal(parsed.color, 'brown');
+    assert.equal(parsed.material, 'leather');
+    assert.equal(parsed.maxPriceTzs, 100000);
+  });
+
+  it('normalizes spoken specs and strictly rejects CPU, storage, model, and brand mismatches', () => {
+    assert.equal(normalizeProductQuery('alaptop elitebook icore 7'), 'laptop elitebook i7');
+    assert.equal(hasSpecConflict('alaptop elitebook icore 7', 'HP EliteBook 840 Core i5 8GB', ''), true);
+    assert.equal(hasSpecConflict('alaptop elitebook icore 7', 'HP EliteBook 840 Core i7 16GB', ''), false);
+    assert.equal(
+      computeRelevanceAndTier('alaptop elitebook icore 7', 'HP EliteBook 840 Core i5 8GB', '').matchTier,
+      'drop',
+    );
+    assert.equal(
+      computeRelevanceAndTier('alaptop elitebook icore 7', 'HP EliteBook 840 Core i7 16GB Laptop', '').matchTier,
+      'exact',
+    );
+    assert.equal(hasSpecConflict('iPhone 13 128GB', 'Apple iPhone 13 256GB', ''), true);
+    assert.equal(hasSpecConflict('iPhone 13 128GB', 'Apple iPhone 14 128GB', ''), true);
+    assert.equal(hasSpecConflict('brown leather handbag', 'Black leather handbag', ''), true);
+    // Cross-family product mismatch MUST be dropped (never shown in Similar)
+    assert.equal(
+      computeRelevanceAndTier('brown leather handbag', 'Brown leather shoes for men', '').matchTier,
+      'drop',
+    );
+    // Genuine near-match goes to Similar (close)
+    assert.equal(
+      computeRelevanceAndTier('HP EliteBook 840 G5 Core i7', 'HP EliteBook 840 G6 Core i7 16GB', '').matchTier,
+      'close',
+    );
+    // Intel Core Ultra 7 + typo normalization ("ulta core 7" -> "ultra7", rejects Ultra 5 / Core i5)
+    assert.equal(
+      normalizeProductQuery('hp elitebook g11 ulta core 7 ssd 512gb ram 16gb'),
+      'hp elitebook g11 ultra7 ssd 512gb ram 16gb',
+    );
+    assert.equal(
+      computeRelevanceAndTier(
+        'hp elitebook g11 ulta core 7 ssd 512gb ram 16gb',
+        'HP EliteBook 840 G11 Core Ultra 7 16GB 512GB SSD',
+        '',
+      ).matchTier,
+      'exact',
+    );
+    assert.equal(
+      computeRelevanceAndTier(
+        'hp elitebook g11 ulta core 7 ssd 512gb ram 16gb',
+        'HP EliteBook 840 G11 Ultra 5 16GB 512GB SSD',
+        '',
+      ).matchTier,
+      'drop',
+    );
+    // Multi-currency conversion for global web stores
+    const usd = parsePriceToTzs('$400.00');
+    assert.equal(usd.priceTzs, 1040000);
+    assert.ok(usd.originalPriceLabel?.includes('$400'));
+    assert.equal(parsePriceToTzs('TSh 850,000').priceTzs, 850000);
+  });
+});
+
+describe('ITAFUTE API v1 Endpoints', () => {
+  it('returns price comparison sorted lowest price first', async () => {
+    const res = await fetch(`${baseUrl}/api/v1/compare/canon-brown-leather-bag`);
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(data.offers.length, 2);
+    assert.equal(data.offers[0].listing.basePriceTzs, 82000);
+    assert.equal(data.offers[1].listing.basePriceTzs, 89000);
+  });
+
+  it('separates verified_identical from visually_similar in image search', async () => {
+    const res = await fetch(`${baseUrl}/api/v1/search/image`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ categoryHint: 'bags' }),
+    });
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(data.results[0].matchType, 'verified_identical');
+    assert.equal(data.results[1].matchType, 'visually_similar');
+  });
+
+  it('masks customerId on seller request feed and accepts seller offers', async () => {
+    const reqRes = await fetch(`${baseUrl}/api/v1/requests`);
+    const reqData = await reqRes.json();
+    assert.equal(reqData.requests[0].customerId, undefined);
+
+    const offerRes = await fetch(`${baseUrl}/api/v1/requests/req-408/offers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sellerId: 'sel-1', offeredPriceTzs: 85000, deliveryFeeTzs: 5000 }),
+    });
+    assert.equal(offerRes.status, 201);
+    const offerData = await offerRes.json();
+    assert.equal(offerData.offer.sellerName, 'Zuri Bags TZ');
+  });
+
+  it('allows seller to confirm price/stock and publish Instagram draft', async () => {
+    const approveRes = await fetch(`${baseUrl}/api/v1/seller/instagram/approve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ listingId: 'lst-3', priceTzs: 65000, stockQty: 8 }),
+    });
+    assert.equal(approveRes.status, 200);
+    const data = await approveRes.json();
+    assert.equal(data.listing.status, 'active');
+    assert.equal(data.listing.basePriceTzs, 65000);
+  });
+
+  it('verifies seller in admin and writes immutable audit log', async () => {
+    const verifyRes = await fetch(`${baseUrl}/api/v1/admin/sellers/sel-3/verify`, { method: 'PATCH' });
+    assert.equal(verifyRes.status, 200);
+    const verifyData = await verifyRes.json();
+    assert.equal(verifyData.seller.verificationStatus, 'verified');
+
+    const auditRes = await fetch(`${baseUrl}/api/v1/admin/audit-logs`);
+    const auditData = await auditRes.json();
+    assert.equal(auditData.auditLogs.length >= 1, true);
+    assert.equal(auditData.auditLogs[0].action, 'VERIFY_SELLER');
+  });
+
+  it('filters search results by category and lists/accepts seller offers for a request', async () => {
+    const searchRes = await fetch(`${baseUrl}/api/v1/search?category=shoes&sort=price_asc`);
+    assert.equal(searchRes.status, 200);
+    const searchData = await searchRes.json();
+    assert.equal(searchData.count, 2);
+    assert.equal(searchData.results[0].listing.basePriceTzs, 69000);
+
+    const offersRes = await fetch(`${baseUrl}/api/v1/requests/req-408/offers`);
+    assert.equal(offersRes.status, 200);
+    const offersData = await offersRes.json();
+    assert.equal(offersData.offers.length >= 1, true);
+
+    const offerId = offersData.offers[0].id;
+    const acceptRes = await fetch(`${baseUrl}/api/v1/requests/req-408/offers/${offerId}/accept`, {
+      method: 'PATCH',
+    });
+    assert.equal(acceptRes.status, 200);
+    const acceptData = await acceptRes.json();
+    assert.equal(acceptData.offer.status, 'accepted');
+    assert.equal(acceptData.request.status, 'accepted');
+  });
+
+  it('completes Phase 2 checkout, Mobile Money confirmation, and ITAFUTE Boda dispatch', async () => {
+    const payStatusRes = await fetch(`${baseUrl}/api/v1/payments/status`);
+    assert.equal(payStatusRes.status, 200);
+    const payStatus = await payStatusRes.json();
+    assert.equal(payStatus.configured, true);
+
+    const createRes = await fetch(`${baseUrl}/api/v1/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        listingId: 'lst-1',
+        quantity: 1,
+        customerPhone: '+255712345678',
+        deliveryAddress: 'Shekilango Road, Sinza',
+        deliveryDistrict: 'Kinondoni',
+        paymentMethod: 'mpesa',
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const created = await createRes.json();
+    assert.equal(created.order.totalTzs, 87000);
+    assert.equal(created.order.status, 'pending_payment');
+    assert.equal(created.order.providerRef.startsWith('TZ-MPE-'), true);
+
+    const payRes = await fetch(`${baseUrl}/api/v1/orders/${created.order.id}/pay`, {
+      method: 'POST',
+    });
+    assert.equal(payRes.status, 200);
+    const paid = await payRes.json();
+    assert.equal(paid.order.paymentStatus, 'paid');
+    assert.equal(paid.order.status, 'rider_assigned');
+    assert.equal(paid.order.rider.district, 'Kinondoni');
+
+    const pickRes = await fetch(`${baseUrl}/api/v1/orders/${created.order.id}/advance`, {
+      method: 'PATCH',
+    });
+    const picked = await pickRes.json();
+    assert.equal(picked.order.status, 'picked_up');
+
+    const deliverRes = await fetch(`${baseUrl}/api/v1/orders/${created.order.id}/advance`, {
+      method: 'PATCH',
+    });
+    const delivered = await deliverRes.json();
+    assert.equal(delivered.order.status, 'delivered');
+    assert.equal(delivered.order.etaMinutes, 0);
+  });
+
+  it('supports Phase 3 Seller Portal catalog, Instagram AI draft import, analytics, and Admin governance', async () => {
+    const sellersRes = await fetch(`${baseUrl}/api/v1/sellers`);
+    assert.equal(sellersRes.status, 200);
+    const sellersData = await sellersRes.json();
+    assert.ok(sellersData.sellers.length >= 3);
+
+    // Import an Instagram caption into the seller draft queue
+    const importRes = await fetch(`${baseUrl}/api/v1/seller/instagram/import`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sellerId: 'sel-1',
+        caption: 'HP EliteBook 840 G11 Core Ultra 7 16GB 512GB SSD brand new, bei TSh 2,350,000 Kariakoo',
+      }),
+    });
+    assert.equal(importRes.status, 201);
+    const imported = await importRes.json();
+    assert.equal(imported.draft.status, 'draft');
+    assert.equal(imported.draft.basePriceTzs, 2350000);
+
+    // Update listing stock/price via PATCH and verify seller analytics
+    const patchRes = await fetch(`${baseUrl}/api/v1/listings/${imported.draft.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'active', stockQty: 4 }),
+    });
+    assert.equal(patchRes.status, 200);
+    const patched = await patchRes.json();
+    assert.equal(patched.listing.status, 'active');
+    assert.equal(patched.listing.stockQty, 4);
+
+    const analyticsRes = await fetch(`${baseUrl}/api/v1/seller/sel-1/analytics`);
+    assert.equal(analyticsRes.status, 200);
+    const analytics = await analyticsRes.json();
+    assert.ok(analytics.activeListings >= 2);
+
+    // Admin overview, rider onboarding + verification, and seller status update
+    const riderRes = await fetch(`${baseUrl}/api/v1/admin/riders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fullName: 'Bakari Omari',
+        phone: '+255715990011',
+        plateNumber: 'MC 901 DZM',
+        district: 'Ilala',
+      }),
+    });
+    assert.equal(riderRes.status, 201);
+    const riderData = await riderRes.json();
+    const verifyRiderRes = await fetch(`${baseUrl}/api/v1/admin/riders/${riderData.rider.id}/verify`, {
+      method: 'PATCH',
+    });
+    assert.equal(verifyRiderRes.status, 200);
+    const verifiedRider = await verifyRiderRes.json();
+    assert.equal(verifiedRider.rider.verificationStatus, 'verified');
+
+    const overviewRes = await fetch(`${baseUrl}/api/v1/admin/overview`);
+    assert.equal(overviewRes.status, 200);
+    const overview = await overviewRes.json();
+    assert.ok(overview.kpis.onlineRiders >= 2);
+    assert.ok(overview.auditLogs.length > 0);
+  });
+
+  it('connects Instagram once, extracts multi-product Reels + copyright fallback, detects duplicates, verifies webhooks, and powers Discovery Feed', async () => {
+    // 1. One-time Instagram Professional connection + automatic sync
+    const connectRes = await fetch(`${baseUrl}/api/v1/seller/instagram/connect`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sellerId: 'sel-1',
+        igUsername: '@kariakoo_boutique_tz',
+        accountType: 'BUSINESS',
+        autoSyncNow: true,
+      }),
+    });
+    assert.equal(connectRes.status, 200);
+    const connected = await connectRes.json();
+    assert.equal(connected.connection.syncStatus, 'connected');
+    assert.equal(connected.connection.igUsername, 'kariakoo_boutique_tz');
+    assert.ok(connected.connection.scopes.includes('instagram_business_basic'));
+
+    // Multi-product Reel (3 items) + copyrighted-audio Reel (1 item) + Home photo (1 item) = 5 drafts
+    assert.equal(connected.syncResult.createdDrafts.length, 5);
+    assert.equal(connected.syncResult.copyrightRestrictedReels, 1);
+
+    const multiReelDrafts = connected.syncResult.createdDrafts.filter(
+      (d: { instagramMediaId?: string }) => d.instagramMediaId === 'ig-reel-multi-sel-1',
+    );
+    assert.equal(multiReelDrafts.length, 3);
+    assert.ok(multiReelDrafts.every((d: { mediaType?: string; videoUrl?: string }) => d.mediaType === 'reel' && Boolean(d.videoUrl)));
+
+    const copyrightDraft = connected.syncResult.createdDrafts.find(
+      (d: { mediaCopyrightRestricted?: boolean }) => d.mediaCopyrightRestricted === true,
+    );
+    assert.ok(copyrightDraft);
+    assert.equal(copyrightDraft.videoUrl, undefined);
+    assert.ok(copyrightDraft.videoPermalink);
+
+    // 2. Repeated sync skips already-imported media cleanly (duplicate protection)
+    const resyncRes = await fetch(`${baseUrl}/api/v1/seller/instagram/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sellerId: 'sel-1' }),
+    });
+    assert.equal(resyncRes.status, 200);
+    const resynced = await resyncRes.json();
+    assert.equal(resynced.createdDrafts.length, 0);
+    assert.equal(resynced.skippedDuplicates, 3);
+
+    // 3. Publish drafts (including video-discovered items + 1 sponsored item)
+    for (let i = 0; i < connected.syncResult.createdDrafts.length; i += 1) {
+      const draft = connected.syncResult.createdDrafts[i];
+      const approveRes = await fetch(`${baseUrl}/api/v1/seller/instagram/approve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          listingId: draft.id,
+          priceTzs: draft.basePriceTzs || 65000,
+          stockQty: 5,
+          isSponsored: i === 4,
+        }),
+      });
+      assert.equal(approveRes.status, 200);
+    }
+
+    // 4. Video-discovered products are searchable alongside ordinary listings
+    const searchVideoRes = await fetch(`${baseUrl}/api/v1/search?q=Silk%20Wrap%20Midi%20Dress`);
+    assert.equal(searchVideoRes.status, 200);
+    const searchVideo = await searchVideoRes.json();
+    assert.ok(searchVideo.results.some((r: { listing: { mediaType?: string } }) => r.listing.mediaType === 'reel'));
+
+    // 5. Automatic Shopping Discovery Feed returns Videos/Reels, New, Trending, Categories, Personalised & Sponsored
+    const feedRes = await fetch(
+      `${baseUrl}/api/v1/discovery/feed?district=Ilala&recentCategories=fashion,beauty`,
+    );
+    assert.equal(feedRes.status, 200);
+    const feed = await feedRes.json();
+    assert.ok(feed.videosAndReels.length >= 2);
+    const multiReelGroup = feed.videosAndReels.find(
+      (v: { mediaId: string }) => v.mediaId === 'ig-reel-multi-sel-1',
+    );
+    assert.ok(multiReelGroup);
+    assert.equal(multiReelGroup.products.length, 3);
+    assert.ok(feed.newFromConnectedShops.length > 0);
+    assert.ok(feed.trendingProducts.length > 0);
+    assert.ok(feed.categorySpotlights.fashion.length > 0);
+    assert.ok(feed.categorySpotlights.beauty.length > 0);
+    assert.ok(feed.personalizedForYou.length > 0);
+    assert.ok(feed.sponsoredProducts.length >= 1);
+    assert.equal(feed.sponsoredProducts[0].listing.isSponsored, true);
+    assert.equal(feed.sponsoredProducts[0].listing.sponsorLabel, 'Sponsored');
+
+    // 6. Meta Webhook rejects invalid signature and accepts verified X-Hub-Signature-256
+    const badSigRes = await fetch(`${baseUrl}/api/v1/webhooks/instagram`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-hub-signature-256': 'sha256=invalid' },
+      body: JSON.stringify({ entry: [] }),
+    });
+    assert.equal(badSigRes.status, 401);
+
+    const webhookBody = JSON.stringify({
+      entry: [
+        {
+          id: connected.connection.igUserId,
+          media: [
+            {
+              id: 'ig-webhook-post-999',
+              media_type: 'IMAGE',
+              media_product_type: 'FEED',
+              caption: 'Wireless Bluetooth Speaker Waterproof - TZS 95,000 Dar es Salaam',
+              media_url: 'https://images.unsplash.com/photo-1608043152269-423dbba4e7e1?w=800',
+              permalink: 'https://www.instagram.com/kariakoo_boutique_tz/p/webhook999/',
+              timestamp: new Date().toISOString(),
+            },
+          ],
+        },
+      ],
+    });
+    const goodSigRes = await fetch(`${baseUrl}/api/v1/webhooks/instagram`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-hub-signature-256': signMetaWebhookPayload(webhookBody),
+      },
+      body: webhookBody,
+    });
+    assert.equal(goodSigRes.status, 200);
+    const webhookData = await goodSigRes.json();
+    assert.equal(webhookData.received, true);
+    assert.equal(webhookData.syncedAccounts, 1);
+    assert.equal(webhookData.newDrafts, 1);
+  });
+
+  it('intelligently matches broad general queries (shoes, laptop, bag, viatu) while rejecting accessories and preserving strict spec precision', async () => {
+    const { computeRelevanceAndTier, isBroadCategoryQuery } = await import('../src/liveSearch.ts');
+
+    // Broad detection
+    assert.equal(isBroadCategoryQuery('shoes'), true);
+    assert.equal(isBroadCategoryQuery('laptop'), true);
+    assert.equal(isBroadCategoryQuery('bag'), true);
+    assert.equal(isBroadCategoryQuery('viatu'), true);
+    assert.equal(isBroadCategoryQuery('HP EliteBook 840 G5 Core i7 16GB'), false);
+
+    // Broad "shoes" matches sneakers & heels without literal word "shoes", rejects laces & handbags
+    assert.equal(computeRelevanceAndTier('shoes', 'Nike Air Force 1 White Low', 'Fresh Dar stock').matchTier, 'exact');
+    assert.equal(computeRelevanceAndTier('shoes', 'Block Heel Strappy Sandals Gold', 'Sizes 37-41').matchTier, 'exact');
+    assert.equal(computeRelevanceAndTier('shoes', 'Replacement Flat Cotton Shoelaces', 'Pair').matchTier, 'drop');
+    assert.equal(computeRelevanceAndTier('shoes', 'Tan Leather Crossbody Handbag', 'Women bag').matchTier, 'drop');
+
+    // Broad "laptop" matches EliteBook & MacBook, rejects charger & iPhone
+    assert.equal(computeRelevanceAndTier('laptop', 'HP EliteBook 840 G11 Core Ultra 7', '16GB 512GB').matchTier, 'exact');
+    assert.equal(computeRelevanceAndTier('laptop', 'Apple MacBook Air M2 256GB', 'Sealed').matchTier, 'exact');
+    assert.equal(computeRelevanceAndTier('laptop', 'HP 65W USB-C Laptop Charger Adapter', 'Original').matchTier, 'drop');
+    assert.equal(computeRelevanceAndTier('laptop', 'iPhone 14 Pro Max 256GB', 'Clean used').matchTier, 'drop');
+
+    // Broad "bag" matches tote/crossbody/backpack even without literal word "bag"
+    assert.equal(computeRelevanceAndTier('bag', 'Structured Tan Leather Tote', 'Office size').matchTier, 'exact');
+    assert.equal(computeRelevanceAndTier('bag', 'Classic Canvas Backpack', 'Water resistant').matchTier, 'exact');
+
+    // End-to-end /api/v1/search?q=shoes and ?q=laptop find local listings intelligently
+    const shoesSearch = await (await fetch(`${baseUrl}/api/v1/search?q=shoes`)).json();
+    assert.ok(shoesSearch.results.length >= 1);
+    assert.ok(
+      shoesSearch.results.some((r: { listing: { categoryId: string } }) => r.listing.categoryId === 'shoes'),
+    );
+
+    const laptopSearch = await (await fetch(`${baseUrl}/api/v1/search?q=laptop`)).json();
+    assert.ok(
+      laptopSearch.results.some((r: { listing: { title: string } }) => /elitebook/i.test(r.listing.title)),
+    );
+
+    // Nationwide .co.tz product page JSON-LD & OpenGraph metadata extraction
+    const { extractProductMetaFromHtml } = await import('../src/liveSearch.ts');
+    const sampleHtml = `
+      <html><head>
+        <meta property="og:image" content="https://shop.co.tz/img/shoe.jpg" />
+        <script type="application/ld+json">
+          {"@type":"Product","name":"Nike Air Max","offers":{"price":"145000","priceCurrency":"TZS"}}
+        </script>
+      </head></html>`;
+    const meta = extractProductMetaFromHtml(sampleHtml);
+    assert.equal(meta.priceTzs, 145000);
+    assert.equal(meta.imageUrl, 'https://shop.co.tz/img/shoe.jpg');
+  });
+});

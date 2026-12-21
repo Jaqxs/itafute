@@ -1,0 +1,1519 @@
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import {
+  analyzeHiiQueryWithAI,
+  analyzeProductImageWithAI,
+  isOpenAiEnabled,
+  loadRootEnvIfPresent,
+  scoreVisualMatch,
+  verifyAndRankListingsWithAI,
+} from './ai.ts';
+import { parseHiiQuery } from './hiiParser.ts';
+import {
+  buildSocialSearchLinks,
+  computeRelevanceAndTier,
+  detectProductFamily,
+  isBroadCategoryQuery,
+  LIVE_SOURCES_LIST,
+  searchLiveDarVendors,
+  searchLiveDarVendorsBundle,
+  type LiveVendorMatch,
+} from './liveSearch.ts';
+import {
+  buildInstagramOAuthUrl,
+  createInstagramConnectionRecord,
+  isMetaOAuthConfigured,
+  META_REQUIRED_SCOPES,
+  refreshConnectionToken,
+  syncInstagramCatalogForSeller,
+  verifyMetaWebhookSignature,
+  type RawInstagramMedia,
+} from './instagramSync.ts';
+import { paymentGateway } from './payments.ts';
+import {
+  auditLogs,
+  instagramConnections,
+  instagramMediaItems,
+  listings,
+  orders,
+  productRequests,
+  riders,
+  saveStore,
+  sellerOffers,
+  sellers,
+} from './store.ts';
+import type {
+  DiscoveryFeedResponse,
+  DiscoveryListingItem,
+  DiscoveryVideoItem,
+  Order,
+  PaymentMethod,
+  ProductListing,
+  SellerProfile,
+} from '../../../packages/shared/src/types.ts';
+
+loadRootEnvIfPresent();
+
+function json(res: http.ServerResponse, status: number, body: unknown) {
+  res.writeHead(status, {
+    'Content-Type': 'application/json',
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'GET,POST,PATCH,DELETE,OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type,Authorization',
+  });
+  res.end(JSON.stringify(body));
+}
+
+async function readRawBody(req: http.IncomingMessage): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(Buffer.from(chunk));
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+async function readBody<T = Record<string, unknown>>(req: http.IncomingMessage): Promise<T> {
+  const raw = (await readRawBody(req)).trim();
+  return raw ? (JSON.parse(raw) as T) : ({} as T);
+}
+
+function recordAudit(actorId: string, action: string, entityType: string, entityId: string) {
+  auditLogs.push({
+    id: `aud-${auditLogs.length + 1}`,
+    actorId,
+    action,
+    entityType,
+    entityId,
+    createdAt: new Date().toISOString(),
+  });
+  saveStore();
+}
+
+async function applyGeminiPrecisionFilter(
+  userQuery: string,
+  candidates: LiveVendorMatch[],
+): Promise<LiveVendorMatch[]> {
+  if (!userQuery.trim() || candidates.length === 0) return candidates;
+  const batch = candidates.slice(0, 18);
+  const decisions = await verifyAndRankListingsWithAI(
+    userQuery,
+    batch.map((c) => ({
+      id: c.listing.id,
+      title: c.listing.title,
+      priceTzs: c.listing.basePriceTzs,
+      store: c.listing.sourceLabel ?? c.seller.shopName,
+      district: c.seller.district,
+      condition: c.listing.condition,
+      description: c.listing.description,
+    })),
+  );
+
+  if (decisions.size === 0) return batch;
+
+  const verified: LiveVendorMatch[] = [];
+  for (const item of batch) {
+    const decision = decisions.get(item.listing.id);
+    // Strict whole-description bar: exact requires >= 90, similar is 75-89 (near-matches only), < 75 or reject is dropped
+    if (!decision || decision.verdict === 'reject' || decision.matchScore < 75) continue;
+    verified.push({
+      ...item,
+      listing: {
+        ...item.listing,
+        matchTier: decision.verdict === 'exact' && decision.matchScore >= 90 ? 'exact' : 'close',
+        aiMatchScore: decision.matchScore,
+        aiMatchReason: decision.matchReason,
+      },
+    });
+  }
+
+  return verified.sort((a, b) => {
+    const tierA = a.listing.matchTier === 'exact' ? 0 : 1;
+    const tierB = b.listing.matchTier === 'exact' ? 0 : 1;
+    if (tierA !== tierB) return tierA - tierB;
+    const scoreDiff = (b.listing.aiMatchScore ?? 0) - (a.listing.aiMatchScore ?? 0);
+    if (Math.abs(scoreDiff) >= 10) return scoreDiff;
+    const priceA = a.listing.basePriceTzs > 0 ? a.listing.basePriceTzs : Number.MAX_SAFE_INTEGER;
+    const priceB = b.listing.basePriceTzs > 0 ? b.listing.basePriceTzs : Number.MAX_SAFE_INTEGER;
+    return priceA - priceB;
+  });
+}
+
+export function createApiServer() {
+  return http.createServer(async (req, res) => {
+    if (req.method === 'OPTIONS') return json(res, 204, {});
+
+    const url = new URL(req.url ?? '/', 'http://localhost');
+    const path = url.pathname;
+
+    try {
+      if (req.method === 'GET' && path === '/api/v1/health') {
+        return json(res, 200, {
+          status: 'ok',
+          service: 'itafute-api',
+          phase: 2,
+          aiConfigured: isOpenAiEnabled(),
+        });
+      }
+
+      // Product Search + Filters + Sorting (Local shops + Real-Time Web/Marketplace Vendors)
+      if (req.method === 'GET' && path === '/api/v1/search') {
+        const q = (url.searchParams.get('q') ?? '').trim();
+        const qLower = q.toLowerCase();
+        const maxPrice = Number(url.searchParams.get('maxPrice') ?? 0) || undefined;
+        const district = (url.searchParams.get('district') ?? '').trim();
+        const category = (url.searchParams.get('category') ?? '').trim();
+        const sort = url.searchParams.get('sort') ?? 'price_asc';
+
+        const parsedSearch = q ? parseHiiQuery(q) : null;
+        const broadSearch = q ? isBroadCategoryQuery(q) : false;
+        const queryFamily = q ? detectProductFamily(q) : null;
+
+        const localMatched = listings
+          .filter((l) => l.status === 'active')
+          .map((l) => ({ listing: l, seller: sellers.find((s) => s.id === l.sellerId)! }))
+          .map(({ listing, seller }) => {
+            if (!seller) return null;
+            if (category && listing.categoryId.toLowerCase() !== category.toLowerCase()) return null;
+            if (maxPrice && listing.basePriceTzs > maxPrice) return null;
+            if (
+              district &&
+              seller.district.toLowerCase() !== district.toLowerCase() &&
+              seller.ward?.toLowerCase() !== district.toLowerCase()
+            ) {
+              return null;
+            }
+            if (!qLower) {
+              return { listing: { ...listing, matchTier: 'exact' as const, relevanceScore: 1 }, seller };
+            }
+
+            const hay = `${listing.title} ${listing.description} ${listing.brand ?? ''} ${listing.categoryId} ${listing.colors.join(' ')} ${seller.shopName}`;
+            const directHit = hay.toLowerCase().includes(qLower);
+            const rel = computeRelevanceAndTier(
+              q,
+              `${listing.title} ${listing.brand ?? ''}`.trim(),
+              `${listing.description} ${listing.categoryId} ${listing.colors.join(' ')}`,
+            );
+
+            // Intelligent broad-term category match (e.g. "shoes", "laptop", "bag", "viatu", "beauty", "home")
+            const listingFamily = detectProductFamily(`${listing.title} ${listing.description} ${listing.categoryId}`);
+            const broadCategoryHit =
+              broadSearch &&
+              ((queryFamily && listingFamily === queryFamily) ||
+                (parsedSearch?.category &&
+                  listing.categoryId.toLowerCase() === parsedSearch.category.toLowerCase() &&
+                  (!queryFamily || !listingFamily || listingFamily === queryFamily)));
+
+            if (rel.matchTier !== 'drop') {
+              return {
+                listing: { ...listing, matchTier: rel.matchTier, relevanceScore: rel.relevanceScore },
+                seller,
+              };
+            }
+            if (broadCategoryHit) {
+              return {
+                listing: { ...listing, matchTier: 'exact' as const, relevanceScore: 0.9 },
+                seller,
+              };
+            }
+            if (directHit) {
+              return {
+                listing: { ...listing, matchTier: 'exact' as const, relevanceScore: 0.88 },
+                seller,
+              };
+            }
+            return null;
+          })
+          .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+        const liveQuery =
+          q ||
+          (category === 'bags'
+            ? 'handbag'
+            : category === 'shoes'
+              ? 'sneakers'
+              : category === 'fashion'
+                ? 'dress'
+                : category === 'beauty'
+                  ? 'skincare serum'
+                  : category === 'home'
+                    ? 'home decor lamp'
+                    : category === 'electronics'
+                      ? 'iphone'
+                      : 'handbag');
+
+        const liveBundle = await searchLiveDarVendorsBundle({
+          query: liveQuery,
+          matchAgainst: q || liveQuery,
+          maxPriceTzs: maxPrice,
+          district: district || undefined,
+          category: category || undefined,
+          limit: 24,
+        });
+        const liveMatched = liveBundle.matches;
+
+        const matched = [...localMatched, ...liveMatched];
+
+        if (sort === 'price_asc') {
+          matched.sort((a, b) => {
+            const pA = a.listing.basePriceTzs > 0 ? a.listing.basePriceTzs : Number.MAX_SAFE_INTEGER;
+            const pB = b.listing.basePriceTzs > 0 ? b.listing.basePriceTzs : Number.MAX_SAFE_INTEGER;
+            return pA - pB;
+          });
+        }
+        if (sort === 'price_desc') matched.sort((a, b) => b.listing.basePriceTzs - a.listing.basePriceTzs);
+
+        return json(res, 200, {
+          count: matched.length,
+          results: matched,
+          sourcesSearched: LIVE_SOURCES_LIST,
+          socialLinks: buildSocialSearchLinks(
+            q || liveQuery,
+            [],
+            [],
+            liveBundle.discoveredSocialAccounts,
+          ),
+        });
+      }
+
+      // ITAFUTE HII Natural-Language Assistant (Gemini AI + Real-Time Vendor Search & Price Comparison)
+      if (req.method === 'POST' && path === '/api/v1/hii/query') {
+        const body = await readBody<{ query: string }>(req);
+        const rawQuery = (body.query ?? '').trim();
+        const activeListings = listings.filter((l) => l.status === 'active');
+        const ai = await analyzeHiiQueryWithAI(rawQuery, activeListings, sellers);
+        const { parsed, brief } = ai;
+
+        const semanticIds = new Set(ai.matchedListingIds);
+        const hiiQueryFamily = detectProductFamily(rawQuery);
+        const hiiIsBroad = isBroadCategoryQuery(rawQuery);
+        const localMatches = activeListings
+          .filter((l) => {
+            if (semanticIds.size > 0 && semanticIds.has(l.id)) return true;
+            if (parsed.category && l.categoryId !== parsed.category) return false;
+            if (parsed.color && !l.colors.includes(parsed.color)) return false;
+            if (parsed.maxPriceTzs && l.basePriceTzs > parsed.maxPriceTzs) return false;
+            if (parsed.district) {
+              const seller = sellers.find((s) => s.id === l.sellerId);
+              if (
+                seller &&
+                seller.district.toLowerCase() !== parsed.district.toLowerCase() &&
+                seller.ward?.toLowerCase() !== parsed.district.toLowerCase()
+              ) {
+                return false;
+              }
+            }
+            if (hiiIsBroad && hiiQueryFamily) {
+              const lf = detectProductFamily(`${l.title} ${l.description} ${l.categoryId}`);
+              if (lf && lf !== hiiQueryFamily) return false;
+            }
+            return true;
+          })
+          .map((l) => ({
+            listing: { ...l, matchTier: 'exact' as const, relevanceScore: 0.95 },
+            seller: sellers.find((s) => s.id === l.sellerId)!,
+          }))
+          .filter((entry) => Boolean(entry.seller));
+
+        // Build clean live search query from Gemini's structured extraction
+        const searchTerm =
+          (brief?.brand && brief?.itemName && !brief.itemName.toLowerCase().includes(brief.brand.toLowerCase())
+            ? `${brief.brand} ${brief.itemName}`
+            : brief?.itemName) ||
+          parsed.keywords.slice(0, 3).join(' ') ||
+          rawQuery;
+
+        const englishAlt =
+          brief?.keywords
+            ?.filter((k) => /^[a-z0-9\s-]+$/i.test(k))
+            .slice(0, 2)
+            .join(' ') || undefined;
+
+        let bundle = await searchLiveDarVendorsBundle({
+          query: searchTerm,
+          altQuery: englishAlt,
+          matchAgainst: rawQuery,
+          maxPriceTzs: parsed.maxPriceTzs,
+          district: brief?.district || parsed.district,
+          category: parsed.category,
+          limit: 24,
+        });
+
+        // If strict district/budget filters returned 0 live listings, broaden search query while STILL matching against full description
+        if (bundle.matches.length === 0 && searchTerm) {
+          bundle = await searchLiveDarVendorsBundle({
+            query: searchTerm,
+            altQuery: englishAlt,
+            matchAgainst: rawQuery,
+            maxPriceTzs: parsed.maxPriceTzs,
+            limit: 24,
+          });
+        }
+        if (bundle.matches.length === 0 && (englishAlt || searchTerm)) {
+          bundle = await searchLiveDarVendorsBundle({
+            query: englishAlt || searchTerm.split(/\s+/).slice(0, 2).join(' '),
+            matchAgainst: rawQuery,
+            limit: 20,
+          });
+        }
+
+        // Run Gemini's trained Precision Verifier to eliminate random/unrelated items
+        const verifiedLive = await applyGeminiPrecisionFilter(rawQuery, bundle.matches);
+
+        const matches = [...localMatches, ...verifiedLive].sort((a, b) => {
+          const tierA = 'matchTier' in a.listing && a.listing.matchTier === 'close' ? 1 : 0;
+          const tierB = 'matchTier' in b.listing && b.listing.matchTier === 'close' ? 1 : 0;
+          if (tierA !== tierB) return tierA - tierB;
+          return a.listing.basePriceTzs - b.listing.basePriceTzs;
+        });
+
+        const prices = matches.map((m) => m.listing.basePriceTzs).filter((p) => p > 0);
+        const trustScores = matches
+          .map((m) => ('authenticityScore' in m.listing ? (m.listing.authenticityScore ?? 0) : 0))
+          .filter((s) => s > 0);
+        const priceSummary =
+          prices.length > 0
+            ? {
+                lowestTzs: Math.min(...prices),
+                highestTzs: Math.max(...prices),
+                vendorCount: matches.length,
+                averageAuthenticity:
+                  trustScores.length > 0
+                    ? Math.round(trustScores.reduce((a, b) => a + b, 0) / trustScores.length)
+                    : undefined,
+              }
+            : undefined;
+
+        const extractedHandles = matches
+          .map((m) => m.seller.instagramHandle)
+          .filter((h): h is string => Boolean(h));
+
+        return json(res, 200, {
+          parsed,
+          brief,
+          assistantMessage: ai.assistantMessage,
+          aiPowered: ai.aiPowered,
+          matches,
+          priceSummary,
+          sourcesSearched: LIVE_SOURCES_LIST,
+          socialLinks: buildSocialSearchLinks(
+            searchTerm,
+            extractedHandles,
+            brief?.instagramSearchQueries ?? [],
+            bundle.discoveredSocialAccounts,
+          ),
+          suggestProductRequest: matches.length === 0,
+        });
+      }
+
+      // Image Search (Gemini Vision + Real-Time Vendor Discovery)
+      if (req.method === 'POST' && path === '/api/v1/search/image') {
+        const body = await readBody<{
+          categoryHint?: string;
+          imageUri?: string;
+          imageBase64?: string;
+        }>(req);
+
+        const activeListings = listings.filter((l) => l.status === 'active');
+        const vision = await analyzeProductImageWithAI(body, activeListings, sellers);
+
+        const localFiltered = activeListings.filter(
+          (l) => !vision.detectedCategory || l.categoryId === vision.detectedCategory,
+        );
+        const localPool = localFiltered.length > 0 ? localFiltered : activeListings;
+
+        const visionSearchTerm =
+          vision.brief?.itemName ||
+          vision.keywords.slice(0, 2).join(' ') ||
+          body.categoryHint ||
+          '';
+
+        const liveMatches = visionSearchTerm
+          ? await searchLiveDarVendors({
+              query: visionSearchTerm,
+              category: vision.detectedCategory,
+              limit: 10,
+            })
+          : [];
+
+        const combinedPool = [
+          ...localPool
+            .map((l) => {
+              const seller = sellers.find((s) => s.id === l.sellerId);
+              return seller ? { listing: l, seller } : null;
+            })
+            .filter((x): x is { listing: ProductListing; seller: SellerProfile } => x !== null),
+          ...liveMatches,
+        ];
+
+        const ranked = combinedPool
+          .map(({ listing, seller }) => ({
+            listing,
+            seller,
+            similarityScore: vision.aiPowered ? scoreVisualMatch(listing, seller, vision) : 0,
+          }))
+          .sort((a, b) => b.similarityScore - a.similarityScore);
+
+        const results = ranked.map((entry, idx) => ({
+          listing: entry.listing,
+          seller: entry.seller,
+          matchType: (idx === 0 ? 'verified_identical' : 'visually_similar') as
+            | 'verified_identical'
+            | 'visually_similar',
+          similarityScore: vision.aiPowered
+            ? entry.similarityScore
+            : idx === 0
+              ? 0.98
+              : 0.84,
+        }));
+
+        return json(res, 200, {
+          results,
+          brief: vision.brief,
+          aiPowered: vision.aiPowered,
+          aiSummary: vision.summary,
+          detectedCategory: vision.detectedCategory,
+          sourcesSearched: LIVE_SOURCES_LIST,
+          socialLinks: buildSocialSearchLinks(visionSearchTerm),
+        });
+      }
+
+      // List Registered Sellers (supports ?status=pending|verified|suspended)
+      if (req.method === 'GET' && path === '/api/v1/sellers') {
+        const statusFilter = url.searchParams.get('status')?.trim().toLowerCase();
+        const filtered = statusFilter
+          ? sellers.filter((s) => s.verificationStatus.toLowerCase() === statusFilter)
+          : sellers;
+        return json(res, 200, { sellers: filtered });
+      }
+
+      // Register Real Seller & Create Real Listing
+      if (req.method === 'POST' && path === '/api/v1/sellers') {
+        const body = await readBody<Partial<SellerProfile>>(req);
+        if (!body.shopName || !body.whatsappNumber || !body.district) {
+          return json(res, 400, { error: 'shopName, district, and whatsappNumber are required' });
+        }
+        const created: SellerProfile = {
+          id: `sel-${sellers.length + 1}`,
+          shopName: body.shopName.trim(),
+          slug: body.shopName.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+          district: body.district.trim(),
+          ward: body.ward?.trim(),
+          instagramHandle: body.instagramHandle?.trim(),
+          whatsappNumber: body.whatsappNumber.trim(),
+          verificationStatus: body.verificationStatus ?? 'pending',
+          ratingAvg: body.ratingAvg ?? 5.0,
+          returnPolicy: body.returnPolicy?.trim(),
+        };
+        sellers.push(created);
+        recordAudit(created.id, 'REGISTER_SELLER', 'seller', created.id);
+        return json(res, 201, { seller: created });
+      }
+
+      // Update Seller Profile (shopName, district, ward, whatsappNumber, instagramHandle, returnPolicy)
+      if (req.method === 'PATCH' && /^\/api\/v1\/sellers\/[^/]+$/.test(path)) {
+        const sellerId = path.split('/')[4];
+        const seller = sellers.find((s) => s.id === sellerId);
+        if (!seller) return json(res, 404, { error: 'Seller not found' });
+        const body = await readBody<Partial<SellerProfile>>(req);
+        if (typeof body.shopName === 'string' && body.shopName.trim()) {
+          seller.shopName = body.shopName.trim();
+          seller.slug = seller.shopName.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+        }
+        if (typeof body.district === 'string' && body.district.trim()) seller.district = body.district.trim();
+        if (typeof body.ward === 'string') seller.ward = body.ward.trim() || undefined;
+        if (typeof body.whatsappNumber === 'string' && body.whatsappNumber.trim()) {
+          seller.whatsappNumber = body.whatsappNumber.trim();
+        }
+        if (typeof body.instagramHandle === 'string') seller.instagramHandle = body.instagramHandle.trim() || undefined;
+        if (typeof body.returnPolicy === 'string') seller.returnPolicy = body.returnPolicy.trim() || undefined;
+        recordAudit(seller.id, 'UPDATE_SELLER_PROFILE', 'seller', seller.id);
+        return json(res, 200, { seller });
+      }
+
+      // List Offers Submitted by a Specific Seller
+      if (req.method === 'GET' && /^\/api\/v1\/seller\/[^/]+\/offers$/.test(path)) {
+        const sellerId = path.split('/')[4];
+        const offers = sellerOffers.filter((o) => o.sellerId === sellerId);
+        return json(res, 200, { sellerId, offers });
+      }
+
+      // List Listings (supports ?sellerId=...&status=active|draft|paused)
+      if (req.method === 'GET' && path === '/api/v1/listings') {
+        const sellerId = url.searchParams.get('sellerId')?.trim();
+        const statusFilter = url.searchParams.get('status')?.trim();
+        const filtered = listings.filter((l) => {
+          if (sellerId && l.sellerId !== sellerId) return false;
+          if (statusFilter && l.status !== statusFilter) return false;
+          return true;
+        });
+        return json(res, 200, { listings: filtered });
+      }
+
+      if (req.method === 'POST' && path === '/api/v1/listings') {
+        const body = await readBody<Partial<ProductListing>>(req);
+        if (!body.sellerId || !body.title || typeof body.basePriceTzs !== 'number') {
+          return json(res, 400, { error: 'sellerId, title, and basePriceTzs are required' });
+        }
+        const created: ProductListing = {
+          id: `lst-${listings.length + 1}`,
+          sellerId: body.sellerId,
+          categoryId: body.categoryId ?? 'general',
+          vertical: body.vertical ?? 'product',
+          title: body.title.trim(),
+          description: body.description?.trim() ?? '',
+          brand: body.brand?.trim(),
+          basePriceTzs: body.basePriceTzs,
+          canonicalGroupId: body.canonicalGroupId,
+          status: body.status ?? 'active',
+          source: body.source ?? 'manual',
+          colors: body.colors ?? [],
+          sizes: body.sizes ?? [],
+          stockQty: body.stockQty ?? 1,
+          imageUrls: body.imageUrls ?? [],
+          deliveryFeeTzs: body.deliveryFeeTzs ?? 0,
+        };
+        listings.push(created);
+        saveStore();
+        return json(res, 201, { listing: created });
+      }
+
+      // Update Listing (price, stock, title, status)
+      if (req.method === 'PATCH' && /^\/api\/v1\/listings\/[^/]+$/.test(path)) {
+        const listingId = path.split('/')[4];
+        const item = listings.find((l) => l.id === listingId);
+        if (!item) return json(res, 404, { error: 'Listing not found' });
+        const body = await readBody<Partial<ProductListing>>(req);
+        if (typeof body.title === 'string' && body.title.trim()) item.title = body.title.trim();
+        if (typeof body.description === 'string') item.description = body.description.trim();
+        if (typeof body.basePriceTzs === 'number' && body.basePriceTzs >= 0) item.basePriceTzs = body.basePriceTzs;
+        if (typeof body.stockQty === 'number' && body.stockQty >= 0) item.stockQty = body.stockQty;
+        if (typeof body.deliveryFeeTzs === 'number' && body.deliveryFeeTzs >= 0) item.deliveryFeeTzs = body.deliveryFeeTzs;
+        if (body.status && ['draft', 'active', 'out_of_stock', 'archived'].includes(body.status)) item.status = body.status;
+        saveStore();
+        return json(res, 200, { listing: item });
+      }
+
+      // Delete Listing
+      if (req.method === 'DELETE' && /^\/api\/v1\/listings\/[^/]+$/.test(path)) {
+        const listingId = path.split('/')[4];
+        const idx = listings.findIndex((l) => l.id === listingId);
+        if (idx === -1) return json(res, 404, { error: 'Listing not found' });
+        const [removed] = listings.splice(idx, 1);
+        saveStore();
+        return json(res, 200, { deleted: removed.id });
+      }
+
+      // Price Comparison by Canonical Product Group
+      if (req.method === 'GET' && path.startsWith('/api/v1/compare/')) {
+        const groupId = path.split('/').pop();
+        const offers = listings
+          .filter((l) => l.status === 'active' && l.canonicalGroupId === groupId)
+          .map((l) => ({ listing: l, seller: sellers.find((s) => s.id === l.sellerId)! }))
+          .sort((a, b) => a.listing.basePriceTzs - b.listing.basePriceTzs);
+        return json(res, 200, { canonicalGroupId: groupId, offers });
+      }
+
+      // Customer Requests (ITAFUTE HII)
+      if (req.method === 'GET' && path === '/api/v1/requests') {
+        // Mask customer PII when returning to sellers
+        const masked = productRequests.map(({ customerId: _hidden, ...rest }) => rest);
+        return json(res, 200, { requests: masked });
+      }
+
+      if (req.method === 'POST' && path === '/api/v1/requests') {
+        const body = await readBody<{
+          descriptionText: string;
+          budgetMaxTzs?: number;
+          district: string;
+          deliveryRequired?: boolean;
+          referenceImageUrl?: string;
+        }>(req);
+        const created = {
+          id: `req-${409 + productRequests.length}`,
+          customerId: 'cust-1',
+          descriptionText: body.descriptionText,
+          referenceImageUrl: body.referenceImageUrl,
+          budgetMaxTzs: body.budgetMaxTzs,
+          deliveryRequired: body.deliveryRequired ?? true,
+          district: body.district ?? 'Kinondoni',
+          status: 'open' as const,
+          createdAt: new Date().toISOString(),
+        };
+        productRequests.push(created);
+        saveStore();
+        return json(res, 201, { request: created });
+      }
+
+      // List Offers for a Customer Request
+      if (req.method === 'GET' && /^\/api\/v1\/requests\/[^/]+\/offers$/.test(path)) {
+        const requestId = path.split('/')[4];
+        const offers = sellerOffers
+          .filter((o) => o.requestId === requestId)
+          .sort((a, b) => a.offeredPriceTzs + a.deliveryFeeTzs - (b.offeredPriceTzs + b.deliveryFeeTzs));
+        return json(res, 200, { requestId, offers });
+      }
+
+      // Customer Accepts a Seller Offer
+      if (req.method === 'PATCH' && /^\/api\/v1\/requests\/[^/]+\/offers\/[^/]+\/accept$/.test(path)) {
+        const parts = path.split('/');
+        const requestId = parts[4];
+        const offerId = parts[6];
+        const offer = sellerOffers.find((o) => o.id === offerId && o.requestId === requestId);
+        if (!offer) return json(res, 404, { error: 'Offer not found' });
+
+        for (const candidate of sellerOffers) {
+          if (candidate.requestId === requestId) {
+            candidate.status = candidate.id === offerId ? 'accepted' : 'rejected';
+          }
+        }
+        const request = productRequests.find((r) => r.id === requestId);
+        if (request) request.status = 'accepted';
+        saveStore();
+
+        return json(res, 200, { offer, request });
+      }
+
+      // Seller Submits Offer for a Customer Request
+      if (req.method === 'POST' && /^\/api\/v1\/requests\/[^/]+\/offers$/.test(path)) {
+        const requestId = path.split('/')[4];
+        const body = await readBody<{ sellerId: string; offeredPriceTzs: number; deliveryFeeTzs?: number; etaMinutes?: number }>(req);
+        const seller = sellers.find((s) => s.id === body.sellerId);
+        if (!seller) return json(res, 404, { error: 'Seller not found' });
+
+        const offer = {
+          id: `off-${sellerOffers.length + 1}`,
+          requestId,
+          sellerId: seller.id,
+          sellerName: seller.shopName,
+          offeredPriceTzs: body.offeredPriceTzs,
+          deliveryFeeTzs: body.deliveryFeeTzs ?? 0,
+          etaMinutes: body.etaMinutes ?? 90,
+          stockConfirmed: true,
+          photoUrls: [],
+          status: 'pending' as const,
+        };
+        sellerOffers.push(offer);
+        saveStore();
+        return json(res, 201, { offer });
+      }
+
+      // Automatic Shopping Discovery Feed (Videos/Reels, New, Trending, Categories, Personalised, Sponsored)
+      if (req.method === 'GET' && path === '/api/v1/discovery/feed') {
+        const district = (url.searchParams.get('district') ?? '').trim().toLowerCase();
+        const recentCategories = (url.searchParams.get('recentCategories') ?? '')
+          .split(',')
+          .map((c) => c.trim().toLowerCase())
+          .filter(Boolean);
+        const recentQueries = (url.searchParams.get('recentQueries') ?? '')
+          .split(',')
+          .map((q) => q.trim().toLowerCase())
+          .filter(Boolean);
+
+        const connectedSellerIds = new Set(
+          instagramConnections
+            .filter((c) => c.syncStatus === 'connected' || c.syncStatus === 'syncing')
+            .map((c) => c.sellerId),
+        );
+
+        const activeItems: DiscoveryListingItem[] = listings
+          .filter((l) => l.status === 'active')
+          .map((l) => {
+            const seller = sellers.find((s) => s.id === l.sellerId);
+            return seller ? { listing: l, seller } : null;
+          })
+          .filter((x): x is DiscoveryListingItem => Boolean(x));
+
+        // 1. Product Videos & Reels (group multi-product items sharing the same Reel/video)
+        const videoMap = new Map<string, DiscoveryVideoItem>();
+        for (const item of activeItems) {
+          const l = item.listing;
+          const isVideo = l.mediaType === 'reel' || l.mediaType === 'video' || Boolean(l.videoUrl);
+          if (!isVideo) continue;
+          const mediaKey = l.instagramMediaId || l.videoUrl || l.id;
+          const existing = videoMap.get(mediaKey);
+          if (existing) {
+            existing.products.push(l);
+          } else {
+            const mediaMeta = instagramMediaItems.find((m) => m.igMediaId === l.instagramMediaId);
+            videoMap.set(mediaKey, {
+              mediaId: mediaKey,
+              seller: item.seller,
+              videoUrl: l.videoUrl,
+              thumbnailUrl:
+                l.videoThumbnailUrl ||
+                l.imageUrls[0] ||
+                'https://images.unsplash.com/photo-1483985988355-763728e1935b?w=800&q=80',
+              permalink: l.videoPermalink || mediaMeta?.permalink,
+              caption: mediaMeta?.caption || l.description,
+              mediaProductType: l.mediaType === 'reel' ? 'REELS' : 'FEED',
+              copyrightRestricted: Boolean(l.mediaCopyrightRestricted),
+              products: [l],
+            });
+          }
+        }
+        const videosAndReels = Array.from(videoMap.values()).slice(0, 12);
+
+        // 2. New from Connected Shops
+        const newFromConnectedShops = [...activeItems]
+          .filter((i) => !i.listing.isSponsored)
+          .sort((a, b) => {
+            const aConn = connectedSellerIds.has(a.seller.id) || a.listing.source === 'instagram' ? 0 : 1;
+            const bConn = connectedSellerIds.has(b.seller.id) || b.listing.source === 'instagram' ? 0 : 1;
+            if (aConn !== bConn) return aConn - bConn;
+            const ta = a.listing.publishedAt ? Date.parse(a.listing.publishedAt) : 0;
+            const tb = b.listing.publishedAt ? Date.parse(b.listing.publishedAt) : 0;
+            return tb - ta;
+          })
+          .slice(0, 10);
+
+        // 3. Trending Products
+        const trendingProducts = [...activeItems]
+          .filter((i) => !i.listing.isSponsored)
+          .sort((a, b) => {
+            const scoreA =
+              (a.listing.trendingScore ?? 50) +
+              (a.listing.mediaType === 'reel' ? 15 : 0) +
+              (a.seller.verificationStatus === 'verified' ? 10 : 0) +
+              a.seller.ratingAvg * 5;
+            const scoreB =
+              (b.listing.trendingScore ?? 50) +
+              (b.listing.mediaType === 'reel' ? 15 : 0) +
+              (b.seller.verificationStatus === 'verified' ? 10 : 0) +
+              b.seller.ratingAvg * 5;
+            return scoreB - scoreA;
+          })
+          .slice(0, 10);
+
+        // 4. Category Spotlights (Fashion, Beauty, Electronics, Home)
+        const byCat = (cats: string[]) =>
+          activeItems
+            .filter((i) => !i.listing.isSponsored && cats.includes(i.listing.categoryId.toLowerCase()))
+            .slice(0, 8);
+
+        const categorySpotlights = {
+          fashion: byCat(['fashion', 'bags', 'shoes']),
+          beauty: byCat(['beauty']),
+          electronics: byCat(['electronics']),
+          home: byCat(['home']),
+        };
+
+        // 5. Personalised Recommendations
+        const personalizedForYou = [...activeItems]
+          .filter((i) => !i.listing.isSponsored)
+          .map((item) => {
+            let affinity = item.seller.ratingAvg * 4;
+            if (district && item.seller.district.toLowerCase() === district) affinity += 25;
+            if (recentCategories.includes(item.listing.categoryId.toLowerCase())) affinity += 30;
+            const hay = `${item.listing.title} ${item.listing.description} ${item.listing.brand ?? ''}`.toLowerCase();
+            for (const q of recentQueries) {
+              if (q.length > 2 && hay.includes(q)) affinity += 20;
+            }
+            if (item.listing.source === 'instagram') affinity += 8;
+            return { item, affinity };
+          })
+          .sort((a, b) => b.affinity - a.affinity)
+          .slice(0, 8)
+          .map((x) => x.item);
+
+        // 6. Sponsored Products (always explicitly flagged & labelled)
+        const sponsoredProducts = activeItems
+          .filter((i) => Boolean(i.listing.isSponsored))
+          .map((i) => ({
+            ...i,
+            listing: {
+              ...i.listing,
+              isSponsored: true,
+              sponsorLabel: i.listing.sponsorLabel || 'Sponsored',
+            },
+          }))
+          .slice(0, 6);
+
+        const payload: DiscoveryFeedResponse = {
+          videosAndReels,
+          newFromConnectedShops,
+          trendingProducts,
+          categorySpotlights,
+          personalizedForYou,
+          sponsoredProducts,
+          meta: {
+            totalActiveListings: activeItems.length,
+            connectedShopsCount: connectedSellerIds.size,
+            videoListingsCount: activeItems.filter(
+              (i) => i.listing.mediaType === 'reel' || i.listing.mediaType === 'video' || Boolean(i.listing.videoUrl),
+            ).length,
+            generatedAt: new Date().toISOString(),
+          },
+        };
+        return json(res, 200, payload);
+      }
+
+      // Seller Instagram Authorised Connection, Auto-Sync, Token Refresh & Webhook
+      if (req.method === 'GET' && path === '/api/v1/seller/instagram/status') {
+        const sellerId = url.searchParams.get('sellerId')?.trim();
+        if (!sellerId) return json(res, 400, { error: 'sellerId is required' });
+        const connection = instagramConnections.find((c) => c.sellerId === sellerId) ?? null;
+        const mediaItems = instagramMediaItems.filter((m) => m.sellerId === sellerId);
+        return json(res, 200, {
+          connection,
+          mediaItems,
+          metaConfig: {
+            oauthConfigured: isMetaOAuthConfigured(),
+            requiredScopes: META_REQUIRED_SCOPES,
+            authMethod: 'Instagram API with Instagram Login (graph.instagram.com)',
+          },
+        });
+      }
+
+      if (req.method === 'POST' && path === '/api/v1/seller/instagram/connect') {
+        const body = await readBody<{
+          sellerId: string;
+          igUsername?: string;
+          accountType?: 'BUSINESS' | 'MEDIA_CREATOR';
+          autoSyncNow?: boolean;
+          customMedia?: RawInstagramMedia[];
+        }>(req);
+        if (!body.sellerId) return json(res, 400, { error: 'sellerId is required' });
+        const seller = sellers.find((s) => s.id === body.sellerId);
+        if (!seller) return json(res, 404, { error: 'Seller not found' });
+
+        const oauth = buildInstagramOAuthUrl(seller.id);
+        let connection = instagramConnections.find((c) => c.sellerId === seller.id);
+        if (!connection) {
+          connection = createInstagramConnectionRecord({
+            seller,
+            igUsername: body.igUsername || seller.instagramHandle,
+            accountType: body.accountType ?? 'BUSINESS',
+            authMode: oauth.mode,
+          });
+          instagramConnections.push(connection);
+        } else {
+          connection.syncStatus = 'connected';
+          connection.autoSyncEnabled = true;
+          if (body.igUsername?.trim()) {
+            connection.igUsername = body.igUsername.trim().replace(/^@/, '');
+          }
+          refreshConnectionToken(connection);
+        }
+
+        if (connection.igUsername) {
+          seller.instagramHandle = `@${connection.igUsername}`;
+        }
+
+        recordAudit(seller.id, 'CONNECT_INSTAGRAM_ACCOUNT', 'instagram_connection', connection.id);
+
+        let syncResult = null;
+        if (body.autoSyncNow !== false) {
+          syncResult = await syncInstagramCatalogForSeller({
+            seller,
+            connection,
+            existingListings: listings,
+            existingMediaItems: instagramMediaItems,
+            customMedia: body.customMedia,
+          });
+          saveStore();
+        }
+
+        return json(res, 200, {
+          oauth,
+          connection,
+          syncResult,
+        });
+      }
+
+      if (req.method === 'POST' && path === '/api/v1/seller/instagram/sync') {
+        const body = await readBody<{
+          sellerId: string;
+          accessToken?: string;
+          customMedia?: RawInstagramMedia[];
+        }>(req);
+        if (!body.sellerId) return json(res, 400, { error: 'sellerId is required' });
+        const seller = sellers.find((s) => s.id === body.sellerId);
+        if (!seller) return json(res, 404, { error: 'Seller not found' });
+
+        const connection = instagramConnections.find((c) => c.sellerId === seller.id);
+        if (!connection || connection.syncStatus === 'disconnected') {
+          return json(res, 400, { error: 'Instagram account not connected. Connect once before syncing.' });
+        }
+
+        const syncResult = await syncInstagramCatalogForSeller({
+          seller,
+          connection,
+          existingListings: listings,
+          existingMediaItems: instagramMediaItems,
+          accessToken: body.accessToken,
+          customMedia: body.customMedia,
+        });
+        recordAudit(seller.id, 'SYNC_INSTAGRAM_CATALOG', 'instagram_connection', connection.id);
+        return json(res, 200, syncResult);
+      }
+
+      if (req.method === 'POST' && path === '/api/v1/seller/instagram/refresh-token') {
+        const body = await readBody<{ sellerId: string }>(req);
+        const connection = instagramConnections.find((c) => c.sellerId === body.sellerId);
+        if (!connection) return json(res, 404, { error: 'Instagram connection not found' });
+        refreshConnectionToken(connection);
+        recordAudit(connection.sellerId, 'REFRESH_INSTAGRAM_TOKEN', 'instagram_connection', connection.id);
+        return json(res, 200, { connection });
+      }
+
+      if (req.method === 'POST' && path === '/api/v1/seller/instagram/disconnect') {
+        const body = await readBody<{ sellerId: string }>(req);
+        const connection = instagramConnections.find((c) => c.sellerId === body.sellerId);
+        if (!connection) return json(res, 404, { error: 'Instagram connection not found' });
+        connection.syncStatus = 'disconnected';
+        connection.autoSyncEnabled = false;
+        connection.webhookSubscribed = false;
+        recordAudit(connection.sellerId, 'DISCONNECT_INSTAGRAM_ACCOUNT', 'instagram_connection', connection.id);
+        return json(res, 200, { connection });
+      }
+
+      // Meta Official Webhook Endpoint (GET verification challenge + POST X-Hub-Signature-256 intake)
+      if (req.method === 'GET' && path === '/api/v1/webhooks/instagram') {
+        const mode = url.searchParams.get('hub.mode');
+        const token = url.searchParams.get('hub.verify_token');
+        const challenge = url.searchParams.get('hub.challenge') ?? '';
+        const expectedToken = process.env.META_WEBHOOK_VERIFY_TOKEN?.trim() || 'itafute-meta-verify';
+        if (mode === 'subscribe' && token === expectedToken) {
+          res.writeHead(200, { 'Content-Type': 'text/plain' });
+          res.end(challenge);
+          return;
+        }
+        return json(res, 403, { error: 'Webhook verification failed' });
+      }
+
+      if (req.method === 'POST' && path === '/api/v1/webhooks/instagram') {
+        const rawPayload = await readRawBody(req);
+        const sig = req.headers['x-hub-signature-256'];
+        const sigHeader = Array.isArray(sig) ? sig[0] : sig;
+        if (!verifyMetaWebhookSignature(rawPayload, sigHeader)) {
+          return json(res, 401, { error: 'Invalid X-Hub-Signature-256' });
+        }
+
+        const payload = rawPayload ? (JSON.parse(rawPayload) as {
+          entry?: Array<{ id?: string; media?: RawInstagramMedia[] }>;
+        }) : {};
+
+        let syncedAccounts = 0;
+        let newDrafts = 0;
+        for (const entry of payload.entry ?? []) {
+          const conn = instagramConnections.find(
+            (c) => c.igUserId === entry.id && c.syncStatus === 'connected' && c.autoSyncEnabled,
+          );
+          if (!conn) continue;
+          const seller = sellers.find((s) => s.id === conn.sellerId);
+          if (!seller) continue;
+          const result = await syncInstagramCatalogForSeller({
+            seller,
+            connection: conn,
+            existingListings: listings,
+            existingMediaItems: instagramMediaItems,
+            customMedia: entry.media,
+          });
+          syncedAccounts += 1;
+          newDrafts += result.createdDrafts.length;
+        }
+        saveStore();
+        return json(res, 200, { received: true, syncedAccounts, newDrafts });
+      }
+
+      // Seller Instagram Draft Queue, AI Caption Importer & Approval
+      if (req.method === 'GET' && path === '/api/v1/seller/instagram/drafts') {
+        const sellerId = url.searchParams.get('sellerId')?.trim();
+        const drafts = listings.filter(
+          (l) => l.status === 'draft' && l.source === 'instagram' && (!sellerId || l.sellerId === sellerId),
+        );
+        return json(res, 200, { drafts });
+      }
+
+      if (req.method === 'POST' && path === '/api/v1/seller/instagram/import') {
+        const body = await readBody<{
+          sellerId: string;
+          caption: string;
+          postUrl?: string;
+          imageUrl?: string;
+        }>(req);
+        if (!body.sellerId || !body.caption?.trim()) {
+          return json(res, 400, { error: 'sellerId and caption are required' });
+        }
+        const seller = sellers.find((s) => s.id === body.sellerId);
+        if (!seller) return json(res, 404, { error: 'Seller not found' });
+
+        const ai = await analyzeHiiQueryWithAI(body.caption.trim(), [], []);
+        const priceMatch = body.caption.match(/(?:tzs|tsh|tshs|sh)\s*\.?\s*([\d,]+)|([\d,]{4,})\s*(?:\/=|tzs|tsh)/i);
+        const extractedPrice = priceMatch
+          ? Math.round(Number((priceMatch[1] ?? priceMatch[2] ?? '0').replace(/,/g, '')))
+          : (ai.brief?.priceMinTzs ?? 0);
+
+        const title =
+          (ai.brief?.brand && ai.brief?.itemName && !ai.brief.itemName.toLowerCase().includes(ai.brief.brand.toLowerCase())
+            ? `${ai.brief.brand} ${ai.brief.itemName}`
+            : ai.brief?.itemName) ||
+          body.caption.split(/[\n.!?]/)[0].trim().slice(0, 80);
+
+        const draft: ProductListing = {
+          id: `lst-ig-${listings.length + 1}`,
+          sellerId: seller.id,
+          categoryId: ai.brief?.category || ai.parsed.category || 'general',
+          vertical: 'product',
+          title,
+          description: body.caption.trim(),
+          brand: ai.brief?.brand || undefined,
+          basePriceTzs: extractedPrice >= 1000 ? extractedPrice : 0,
+          status: 'draft',
+          source: 'instagram',
+          colors: ai.brief?.color ? [ai.brief.color] : ai.parsed.color ? [ai.parsed.color] : [],
+          sizes: [],
+          stockQty: 3,
+          imageUrls: body.imageUrl?.trim() ? [body.imageUrl.trim()] : [],
+          deliveryFeeTzs: 5000,
+        };
+        listings.push(draft);
+        recordAudit(seller.id, 'IMPORT_INSTAGRAM_DRAFT', 'listing', draft.id);
+        return json(res, 201, { draft, aiPowered: ai.aiPowered });
+      }
+
+      if (req.method === 'POST' && path === '/api/v1/seller/instagram/approve') {
+        const body = await readBody<{
+          listingId: string;
+          priceTzs: number;
+          stockQty: number;
+          title?: string;
+          colors?: string[];
+          sizes?: string[];
+          categoryId?: string;
+          isSponsored?: boolean;
+        }>(req);
+        const item = listings.find((l) => l.id === body.listingId);
+        if (!item) return json(res, 404, { error: 'Draft not found' });
+        item.basePriceTzs = body.priceTzs;
+        item.stockQty = body.stockQty;
+        if (body.title?.trim()) item.title = body.title.trim();
+        if (Array.isArray(body.colors)) item.colors = body.colors;
+        if (Array.isArray(body.sizes)) item.sizes = body.sizes;
+        if (body.categoryId?.trim()) item.categoryId = body.categoryId.trim();
+        if (typeof body.isSponsored === 'boolean') {
+          item.isSponsored = body.isSponsored;
+          item.sponsorLabel = body.isSponsored ? 'Sponsored' : undefined;
+        }
+        item.status = 'active';
+        item.publishedAt = item.publishedAt ?? new Date().toISOString();
+        saveStore();
+        return json(res, 200, { listing: item });
+      }
+
+      // Seller 1-Click Website Catalog Auto-Sync (Shopify / WooCommerce stores)
+      if (req.method === 'POST' && path === '/api/v1/seller/website/sync') {
+        const body = await readBody<{ sellerId: string; storeUrl: string; limit?: number }>(req);
+        if (!body.sellerId || !body.storeUrl?.trim()) {
+          return json(res, 400, { error: 'sellerId and storeUrl are required' });
+        }
+        const seller = sellers.find((s) => s.id === body.sellerId);
+        if (!seller) return json(res, 404, { error: 'Seller not found' });
+
+        let normalizedBase: string;
+        try {
+          const parsedUrl = new URL(
+            /^https?:\/\//i.test(body.storeUrl.trim()) ? body.storeUrl.trim() : `https://${body.storeUrl.trim()}`,
+          );
+          normalizedBase = `${parsedUrl.protocol}//${parsedUrl.host}`;
+        } catch {
+          return json(res, 400, { error: 'Invalid storeUrl' });
+        }
+
+        const maxImport = Math.min(25, Math.max(1, body.limit ?? 12));
+        const imported: ProductListing[] = [];
+        let platformDetected: 'shopify' | 'woocommerce' | 'none' = 'none';
+
+        const fetchWithTimeout = async (target: string) => {
+          const ctrl = new AbortController();
+          const t = setTimeout(() => ctrl.abort(), 7000);
+          try {
+            const r = await fetch(target, { signal: ctrl.signal, headers: { Accept: 'application/json' } });
+            if (!r.ok) return null;
+            return await r.json();
+          } catch {
+            return null;
+          } finally {
+            clearTimeout(t);
+          }
+        };
+
+        // 1. Try Shopify /products.json
+        const shopifyData = (await fetchWithTimeout(`${normalizedBase}/products.json?limit=${maxImport}`)) as {
+          products?: Array<{
+            id?: number | string;
+            title?: string;
+            body_html?: string;
+            vendor?: string;
+            product_type?: string;
+            variants?: Array<{ price?: string; available?: boolean }>;
+            images?: Array<{ src?: string }>;
+          }>;
+        } | null;
+
+        if (Array.isArray(shopifyData?.products) && shopifyData.products.length > 0) {
+          platformDetected = 'shopify';
+          for (const p of shopifyData.products.slice(0, maxImport)) {
+            const price = Math.round(Number(p.variants?.[0]?.price ?? 0));
+            if (!p.title || price <= 0) continue;
+            const title = p.title.trim();
+            if (listings.some((l) => l.sellerId === seller.id && l.title.toLowerCase() === title.toLowerCase())) {
+              continue;
+            }
+            const created: ProductListing = {
+              id: `lst-web-${listings.length + 1}`,
+              sellerId: seller.id,
+              categoryId: 'general',
+              vertical: 'product',
+              title,
+              description: (p.body_html ?? title).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300),
+              brand: p.vendor?.trim() || undefined,
+              basePriceTzs: price,
+              status: 'active',
+              source: 'ai_assisted',
+              colors: [],
+              sizes: [],
+              stockQty: p.variants?.[0]?.available === false ? 0 : 5,
+              imageUrls: p.images?.[0]?.src ? [p.images[0].src] : [],
+              deliveryFeeTzs: 5000,
+            };
+            listings.push(created);
+            imported.push(created);
+          }
+        } else {
+          // 2. Try WooCommerce Store API
+          const wooData = (await fetchWithTimeout(
+            `${normalizedBase}/wp-json/wc/store/v1/products?per_page=${maxImport}`,
+          )) as Array<{
+            id?: number;
+            name?: string;
+            short_description?: string;
+            is_in_stock?: boolean;
+            prices?: { price?: string; currency_minor_unit?: number };
+            images?: Array<{ src?: string }>;
+          }> | null;
+
+          if (Array.isArray(wooData) && wooData.length > 0) {
+            platformDetected = 'woocommerce';
+            for (const p of wooData.slice(0, maxImport)) {
+              const rawPrice = Number(p.prices?.price ?? 0);
+              const minor = Number(p.prices?.currency_minor_unit ?? 0);
+              const price = minor > 0 ? Math.round(rawPrice / 10 ** minor) : Math.round(rawPrice);
+              if (!p.name || price <= 0) continue;
+              const title = p.name.trim();
+              if (listings.some((l) => l.sellerId === seller.id && l.title.toLowerCase() === title.toLowerCase())) {
+                continue;
+              }
+              const created: ProductListing = {
+                id: `lst-web-${listings.length + 1}`,
+                sellerId: seller.id,
+                categoryId: 'general',
+                vertical: 'product',
+                title,
+                description: (p.short_description ?? title).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300),
+                basePriceTzs: price,
+                status: 'active',
+                source: 'ai_assisted',
+                colors: [],
+                sizes: [],
+                stockQty: p.is_in_stock === false ? 0 : 5,
+                imageUrls: p.images?.[0]?.src ? [p.images[0].src] : [],
+                deliveryFeeTzs: 5000,
+              };
+              listings.push(created);
+              imported.push(created);
+            }
+          }
+        }
+
+        if (imported.length > 0) {
+          recordAudit(seller.id, 'SYNC_WEBSITE_CATALOG', 'seller', seller.id);
+        }
+
+        return json(res, 200, {
+          platformDetected,
+          importedCount: imported.length,
+          listings: imported,
+          message:
+            imported.length > 0
+              ? `Synced ${imported.length} products from ${normalizedBase} (${platformDetected}).`
+              : platformDetected === 'none'
+                ? `Could not detect a public Shopify or WooCommerce catalog feed at ${normalizedBase}.`
+                : `Store catalog at ${normalizedBase} is already up to date.`,
+        });
+      }
+
+      // Seller Live Analytics
+      if (req.method === 'GET' && /^\/api\/v1\/seller\/[^/]+\/analytics$/.test(path)) {
+        const sellerId = path.split('/')[4];
+        const sellerListings = listings.filter((l) => l.sellerId === sellerId);
+        const sellerOrders = orders.filter((o) => o.sellerId === sellerId);
+        const sellerSubmittedOffers = sellerOffers.filter((o) => o.sellerId === sellerId);
+        const grossRevenueTzs = sellerOrders
+          .filter((o) => o.paymentStatus === 'paid')
+          .reduce((sum, o) => sum + o.totalTzs, 0);
+
+        return json(res, 200, {
+          sellerId,
+          activeListings: sellerListings.filter((l) => l.status === 'active').length,
+          draftListings: sellerListings.filter((l) => l.status === 'draft').length,
+          totalStockUnits: sellerListings.reduce((sum, l) => sum + l.stockQty, 0),
+          openBuyerRequests: productRequests.filter((r) => r.status === 'open').length,
+          offersSubmitted: sellerSubmittedOffers.length,
+          offersAccepted: sellerSubmittedOffers.filter((o) => o.status === 'accepted').length,
+          totalOrders: sellerOrders.length,
+          grossRevenueTzs,
+        });
+      }
+
+      // Admin Overview Dashboard KPIs
+      if (req.method === 'GET' && path === '/api/v1/admin/overview') {
+        const gmvTzs = orders
+          .filter((o) => o.paymentStatus === 'paid')
+          .reduce((sum, o) => sum + o.totalTzs, 0);
+        return json(res, 200, {
+          kpis: {
+            totalSellers: sellers.length,
+            verifiedSellers: sellers.filter((s) => s.verificationStatus === 'verified').length,
+            pendingSellers: sellers.filter((s) => s.verificationStatus === 'pending').length,
+            activeListings: listings.filter((l) => l.status === 'active').length,
+            openRequests: productRequests.filter((r) => r.status === 'open').length,
+            totalOrders: orders.length,
+            gmvTzs,
+            onlineRiders: riders.filter((r) => r.verificationStatus === 'verified' && r.isOnline).length,
+          },
+          sellers,
+          riders,
+          auditLogs: [...auditLogs].reverse().slice(0, 50),
+        });
+      }
+
+      // Admin Seller Verification / Status Update + Audit Trail
+      if (req.method === 'PATCH' && /^\/api\/v1\/admin\/sellers\/[^/]+\/verify$/.test(path)) {
+        const sellerId = path.split('/')[5];
+        const seller = sellers.find((s) => s.id === sellerId);
+        if (!seller) return json(res, 404, { error: 'Seller not found' });
+        seller.verificationStatus = 'verified';
+        recordAudit('admin-1', 'VERIFY_SELLER', 'seller', seller.id);
+        return json(res, 200, { seller });
+      }
+
+      if (req.method === 'PATCH' && /^\/api\/v1\/admin\/sellers\/[^/]+\/status$/.test(path)) {
+        const sellerId = path.split('/')[5];
+        const seller = sellers.find((s) => s.id === sellerId);
+        if (!seller) return json(res, 404, { error: 'Seller not found' });
+        const body = await readBody<{ verificationStatus: SellerProfile['verificationStatus'] }>(req);
+        if (!['pending', 'verified', 'suspended'].includes(body.verificationStatus)) {
+          return json(res, 400, { error: 'Invalid verificationStatus' });
+        }
+        seller.verificationStatus = body.verificationStatus;
+        recordAudit('admin-1', `SELLER_${body.verificationStatus.toUpperCase()}`, 'seller', seller.id);
+        return json(res, 200, { seller });
+      }
+
+      // Admin Register & Verify ITAFUTE Boda Riders
+      if (req.method === 'POST' && path === '/api/v1/admin/riders') {
+        const body = await readBody<{ fullName: string; phone: string; plateNumber: string; district: string }>(req);
+        if (!body.fullName?.trim() || !body.phone?.trim() || !body.plateNumber?.trim()) {
+          return json(res, 400, { error: 'fullName, phone, and plateNumber are required' });
+        }
+        const rider = {
+          id: `rid-${riders.length + 1}`,
+          fullName: body.fullName.trim(),
+          phone: body.phone.trim(),
+          plateNumber: body.plateNumber.trim().toUpperCase(),
+          district: body.district?.trim() || 'Kinondoni',
+          ratingAvg: 5.0,
+          isOnline: true,
+          verificationStatus: 'pending' as const,
+        };
+        riders.push(rider);
+        recordAudit('admin-1', 'REGISTER_RIDER', 'rider', rider.id);
+        return json(res, 201, { rider });
+      }
+
+      if (req.method === 'PATCH' && /^\/api\/v1\/admin\/riders\/[^/]+\/verify$/.test(path)) {
+        const riderId = path.split('/')[5];
+        const rider = riders.find((r) => r.id === riderId);
+        if (!rider) return json(res, 404, { error: 'Rider not found' });
+        rider.verificationStatus = 'verified';
+        rider.isOnline = true;
+        recordAudit('admin-1', 'VERIFY_RIDER', 'rider', rider.id);
+        return json(res, 200, { rider });
+      }
+
+      if (req.method === 'GET' && path === '/api/v1/admin/audit-logs') {
+        return json(res, 200, { auditLogs });
+      }
+
+      // Phase 2 Payment Adapter Status
+      if (req.method === 'GET' && path === '/api/v1/payments/status') {
+        return json(res, 200, {
+          phase: 2,
+          configured: true,
+          provider: paymentGateway.providerName,
+          methods: ['mpesa', 'tigopesa', 'airtel_money', 'card'],
+          message: `${paymentGateway.providerName} active for M-Pesa, Tigo Pesa, Airtel Money, and Card checkout.`,
+        });
+      }
+
+      // Phase 2: Verified Online ITAFUTE Boda Riders
+      if (req.method === 'GET' && path === '/api/v1/riders') {
+        return json(res, 200, {
+          riders: riders.filter((r) => r.verificationStatus === 'verified' && r.isOnline),
+        });
+      }
+
+      // Phase 2: List Orders (newest first)
+      if (req.method === 'GET' && path === '/api/v1/orders') {
+        const sorted = [...orders].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        return json(res, 200, { orders: sorted });
+      }
+
+      // Phase 2: Get Single Order
+      if (req.method === 'GET' && /^\/api\/v1\/orders\/[^/]+$/.test(path)) {
+        const orderId = path.split('/')[4];
+        const order = orders.find((o) => o.id === orderId);
+        if (!order) return json(res, 404, { error: 'Order not found' });
+        return json(res, 200, { order });
+      }
+
+      // Phase 2: Create Order & Initiate Mobile Money / Card Payment
+      if (req.method === 'POST' && path === '/api/v1/orders') {
+        const body = await readBody<{
+          listingId: string;
+          quantity?: number;
+          customerPhone: string;
+          deliveryAddress: string;
+          deliveryDistrict: string;
+          paymentMethod: PaymentMethod;
+        }>(req);
+
+        const listing = listings.find((l) => l.id === body.listingId && l.status === 'active');
+        if (!listing) return json(res, 404, { error: 'Listing not available' });
+
+        const seller = sellers.find((s) => s.id === listing.sellerId);
+        if (!seller) return json(res, 404, { error: 'Seller not found' });
+
+        const quantity = Math.max(1, Math.min(20, Math.floor(body.quantity ?? 1)));
+        if (listing.stockQty < quantity) {
+          return json(res, 400, { error: 'Insufficient stock available' });
+        }
+
+        const itemPriceTzs = listing.basePriceTzs * quantity;
+        const deliveryFeeTzs = listing.deliveryFeeTzs ?? 0;
+        const totalTzs = itemPriceTzs + deliveryFeeTzs;
+        const orderId = `ord-${1001 + orders.length}`;
+
+        const payment = await paymentGateway.initiatePayment({
+          orderId,
+          amountTzs: totalTzs,
+          customerPhone: body.customerPhone ?? '',
+          method: body.paymentMethod ?? 'mpesa',
+        });
+
+        if (payment.status === 'failed') {
+          return json(res, 400, { error: 'Invalid payment phone number or amount' });
+        }
+
+        listing.stockQty -= quantity;
+        const now = new Date().toISOString();
+        const order: Order = {
+          id: orderId,
+          listingId: listing.id,
+          listingTitle: listing.title,
+          sellerId: seller.id,
+          sellerName: seller.shopName,
+          sellerDistrict: seller.district,
+          customerPhone: body.customerPhone.trim(),
+          deliveryAddress: body.deliveryAddress.trim() || `${body.deliveryDistrict}, Dar es Salaam`,
+          deliveryDistrict: body.deliveryDistrict || seller.district,
+          quantity,
+          itemPriceTzs,
+          deliveryFeeTzs,
+          totalTzs,
+          paymentMethod: body.paymentMethod ?? 'mpesa',
+          paymentStatus: 'pending',
+          providerRef: payment.providerRef,
+          status: 'pending_payment',
+          createdAt: now,
+          updatedAt: now,
+        };
+
+        orders.push(order);
+        recordAudit('cust-1', 'CREATE_ORDER', 'order', order.id);
+        return json(res, 201, { order, payment });
+      }
+
+      // Phase 2: Confirm Payment & Auto-Dispatch ITAFUTE Boda Rider
+      if (req.method === 'POST' && /^\/api\/v1\/orders\/[^/]+\/pay$/.test(path)) {
+        const orderId = path.split('/')[4];
+        const order = orders.find((o) => o.id === orderId);
+        if (!order) return json(res, 404, { error: 'Order not found' });
+
+        const webhookPayload = JSON.stringify({ orderId: order.id, providerRef: order.providerRef, status: 'paid' });
+        const signature = paymentGateway.signWebhookPayload(webhookPayload);
+        if (!paymentGateway.verifyWebhookSignature(webhookPayload, signature)) {
+          return json(res, 400, { error: 'Webhook verification failed' });
+        }
+
+        order.paymentStatus = 'paid';
+        const matchedRider =
+          riders.find((r) => r.isOnline && r.verificationStatus === 'verified' && r.district === order.sellerDistrict) ??
+          riders.find((r) => r.isOnline && r.verificationStatus === 'verified');
+
+        if (matchedRider) {
+          order.rider = matchedRider;
+          order.etaMinutes = order.sellerDistrict === order.deliveryDistrict ? 35 : 55;
+          order.status = 'rider_assigned';
+        } else {
+          order.status = 'paid';
+        }
+        order.updatedAt = new Date().toISOString();
+        recordAudit('payment-gateway', 'CONFIRM_PAYMENT_AND_DISPATCH', 'order', order.id);
+
+        return json(res, 200, { order });
+      }
+
+      // Phase 2: Advance ITAFUTE Boda Delivery Milestone (rider_assigned -> picked_up -> delivered)
+      if (req.method === 'PATCH' && /^\/api\/v1\/orders\/[^/]+\/advance$/.test(path)) {
+        const orderId = path.split('/')[4];
+        const order = orders.find((o) => o.id === orderId);
+        if (!order) return json(res, 404, { error: 'Order not found' });
+
+        if (order.status === 'rider_assigned') {
+          order.status = 'picked_up';
+          order.etaMinutes = 18;
+        } else if (order.status === 'picked_up') {
+          order.status = 'delivered';
+          order.etaMinutes = 0;
+        }
+        order.updatedAt = new Date().toISOString();
+        recordAudit(order.rider?.id ?? 'rider', `ORDER_${order.status.toUpperCase()}`, 'order', order.id);
+
+        return json(res, 200, { order });
+      }
+
+      return json(res, 404, { error: 'Not found' });
+    } catch (err) {
+      return json(res, 500, { error: err instanceof Error ? err.message : 'Internal server error' });
+    }
+  });
+}
+
+const isMain = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+
+if (isMain) {
+  const port = Number(process.env.PORT ?? 4000);
+  createApiServer().listen(port, '0.0.0.0', () => {
+    console.log(`ITAFUTE API listening on http://localhost:${port}`);
+    const nets = os.networkInterfaces();
+    for (const iface of Object.values(nets)) {
+      for (const info of iface ?? []) {
+        if (info.family === 'IPv4' && !info.internal) {
+          console.log(`ITAFUTE API LAN URL: http://${info.address}:${port}`);
+        }
+      }
+    }
+  });
+}

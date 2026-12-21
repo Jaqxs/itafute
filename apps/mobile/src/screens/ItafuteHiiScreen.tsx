@@ -1,0 +1,763 @@
+import React, { useState } from 'react';
+import {
+  ActivityIndicator,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { I18N_STRINGS, type HiiParsedQuery, type LanguageCode } from '@itafute/shared';
+import {
+  getApiBaseUrl,
+  itafuteApi,
+  type HiiStructuredBrief,
+  type ListingWithSeller,
+  type PriceSummary,
+} from '../api/client';
+import { ListingCard } from '../components/ListingCard';
+import { TOKENS } from '../theme/tokens';
+import { formatTzs } from '../utils/format';
+
+interface ItafuteHiiScreenProps {
+  lang: LanguageCode;
+  onSelectListing: (item: ListingWithSeller) => void;
+  onStartRequest: (prefill: { descriptionText: string; budgetMaxTzs?: number; district?: string }) => void;
+}
+
+function getVerdictMeta(
+  verdict: HiiStructuredBrief['budgetVerdict'],
+  lang: LanguageCode,
+): { label: string; color: string } {
+  switch (verdict) {
+    case 'within_market':
+      return {
+        label: lang === 'sw' ? 'Bajeti inaendana na soko' : 'Within Dar es Salaam market',
+        color: TOKENS.color.positive,
+      };
+    case 'below_market':
+      return {
+        label: lang === 'sw' ? 'Chini ya bei ya kawaida' : 'Below typical market range',
+        color: TOKENS.color.negative,
+      };
+    case 'above_market':
+      return {
+        label: lang === 'sw' ? 'Bajeti nzuri kwa daraja la juu' : 'Above standard market range',
+        color: TOKENS.color.accent,
+      };
+    default:
+      return {
+        label: lang === 'sw' ? 'Kadirio la soko' : 'Market reference',
+        color: TOKENS.color.textMuted,
+      };
+  }
+}
+
+export function ItafuteHiiScreen({ lang, onSelectListing, onStartRequest }: ItafuteHiiScreenProps) {
+  const t = I18N_STRINGS[lang];
+  const [query, setQuery] = useState('');
+  const [parsed, setParsed] = useState<HiiParsedQuery | null>(null);
+  const [brief, setBrief] = useState<HiiStructuredBrief | null>(null);
+  const [matches, setMatches] = useState<ListingWithSeller[]>([]);
+  const [matchFilter, setMatchFilter] = useState<'exact' | 'similar'>('exact');
+  const [sortMode, setSortMode] = useState<'lowest' | 'trust' | 'value'>('value');
+  const [priceSummary, setPriceSummary] = useState<PriceSummary | null>(null);
+  const [sourcesSearched, setSourcesSearched] = useState<string[]>([]);
+  const [suggestRequest, setSuggestRequest] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+
+  async function runQuery() {
+    const q = query.trim();
+    if (!q) return;
+
+    setLoading(true);
+    setErrorMsg('');
+    try {
+      const data = await itafuteApi.queryHii(q);
+      setParsed(data.parsed);
+      setBrief(data.brief ?? null);
+      setMatches(data.matches);
+      const hasExact = data.matches.some((m) => m.listing.matchTier === 'exact');
+      setMatchFilter(hasExact ? 'exact' : 'similar');
+      setPriceSummary(data.priceSummary ?? null);
+      setSourcesSearched(data.sourcesSearched ?? []);
+      setSuggestRequest(data.suggestProductRequest);
+    } catch {
+      setErrorMsg(`${t.offlineBanner} (${getApiBaseUrl()})`);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const parsedChips: { label: string; value: string }[] = [];
+  if (parsed?.category) parsedChips.push({ label: 'Category', value: parsed.category });
+  if (parsed?.color) parsedChips.push({ label: 'Color', value: parsed.color });
+  if (parsed?.material) parsedChips.push({ label: 'Material', value: parsed.material });
+  if (parsed?.maxPriceTzs) parsedChips.push({ label: 'Budget', value: formatTzs(parsed.maxPriceTzs) });
+  if (parsed?.district) parsedChips.push({ label: 'District', value: parsed.district });
+
+  const verdict = brief ? getVerdictMeta(brief.budgetVerdict, lang) : null;
+
+  const exactMatches = matches.filter((m) => m.listing.matchTier === 'exact');
+  const similarMatches = matches.filter((m) => m.listing.matchTier !== 'exact');
+  const visiblePool = matchFilter === 'exact' ? exactMatches : similarMatches;
+
+  const sortedMatches = [...visiblePool].sort((a, b) => {
+    if (sortMode === 'lowest') return a.listing.basePriceTzs - b.listing.basePriceTzs;
+    if (sortMode === 'trust') {
+      return (b.listing.authenticityScore ?? 0) - (a.listing.authenticityScore ?? 0);
+    }
+    // Best value: balances authenticity score and price competitiveness
+    const scoreA = (a.listing.authenticityScore ?? 60) - (a.listing.priceDeltaPct ?? 0) * 0.5;
+    const scoreB = (b.listing.authenticityScore ?? 60) - (b.listing.priceDeltaPct ?? 0) * 0.5;
+    return scoreB - scoreA;
+  });
+
+  return (
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={styles.content}
+      showsVerticalScrollIndicator={false}
+    >
+      {/* Page Title */}
+      <View style={styles.titleBlock}>
+        <Text style={styles.pageTitle}>{t.hiiTitle}</Text>
+        <Text style={styles.pageSub}>{t.hiiSubtitle}</Text>
+      </View>
+
+      {/* Live Prompt Card */}
+      <View style={styles.composerCard}>
+        <TextInput
+          style={styles.input}
+          value={query}
+          onChangeText={setQuery}
+          placeholder={t.hiiPlaceholder}
+          placeholderTextColor={TOKENS.color.textMuted}
+          multiline
+        />
+
+        <TouchableOpacity
+          style={[styles.primaryBtn, (!query.trim() || loading) && styles.btnDisabled]}
+          onPress={runQuery}
+          disabled={!query.trim() || loading}
+          activeOpacity={0.8}
+        >
+          {loading ? (
+            <ActivityIndicator size="small" color={TOKENS.color.white} />
+          ) : (
+            <Text style={styles.primaryBtnText}>{t.hiiButton}</Text>
+          )}
+        </TouchableOpacity>
+      </View>
+
+      {errorMsg ? <Text style={styles.errorText}>{errorMsg}</Text> : null}
+
+      {/* Structured ITAFUTE AI Brief */}
+      {brief && verdict ? (
+        <View style={styles.briefCard}>
+          {/* Item & Budget Verdict */}
+          <View style={styles.verdictRow}>
+            <View style={[styles.statusDot, { backgroundColor: verdict.color }]} />
+            <Text style={styles.verdictLabel}>{verdict.label}</Text>
+          </View>
+
+          <Text style={styles.itemHeading}>{brief.itemName}</Text>
+          {brief.productSummary ? (
+            <Text style={styles.productSummary}>{brief.productSummary}</Text>
+          ) : null}
+          <Text style={styles.budgetNote}>{brief.budgetNote}</Text>
+
+          {/* Dar es Salaam Price Range Ledger */}
+          {brief.priceMinTzs > 0 && brief.priceMaxTzs > 0 ? (
+            <View style={styles.priceLedger}>
+              <View style={styles.priceCol}>
+                <Text style={styles.metaLabel}>
+                  {lang === 'sw' ? 'Bei ya chini' : 'Market low'}
+                </Text>
+                <Text style={styles.priceFigure}>{formatTzs(brief.priceMinTzs)}</Text>
+              </View>
+              <View style={styles.priceCol}>
+                <Text style={styles.metaLabel}>
+                  {lang === 'sw' ? 'Bei ya juu' : 'Market high'}
+                </Text>
+                <Text style={styles.priceFigure}>{formatTzs(brief.priceMaxTzs)}</Text>
+              </View>
+              {brief.maxPriceTzs > 0 ? (
+                <View style={[styles.priceCol, { alignItems: 'flex-end' }]}>
+                  <Text style={styles.metaLabel}>
+                    {lang === 'sw' ? 'Bajeti yako' : 'Your cap'}
+                  </Text>
+                  <Text style={styles.priceAccent}>{formatTzs(brief.maxPriceTzs)}</Text>
+                </View>
+              ) : null}
+            </View>
+          ) : null}
+
+          {/* Exact Dar es Salaam Market Hubs */}
+          {brief.marketHubs.length > 0 ? (
+            <View style={styles.sectionBlock}>
+              <Text style={styles.metaLabel}>
+                {lang === 'sw' ? 'Maeneo sahihi Dar es Salaam' : 'Dar es Salaam market hubs'}
+              </Text>
+              <View style={styles.hubList}>
+                {brief.marketHubs.map((hub, idx) => (
+                  <View key={`${hub.area}-${idx}`} style={[styles.hubRow, idx > 0 && styles.hubBorder]}>
+                    <View style={styles.hubHeader}>
+                      <Text style={styles.hubArea}>{hub.area}</Text>
+                      <Text style={styles.hubDistrict}>{hub.district}</Text>
+                    </View>
+                    <Text style={styles.hubWhy}>{hub.why}</Text>
+                  </View>
+                ))}
+              </View>
+            </View>
+          ) : null}
+
+          {/* Product-Specific Physical Inspection Checks */}
+          {brief.qualityChecks.length > 0 ? (
+            <View style={styles.sectionBlock}>
+              <Text style={styles.metaLabel}>
+                {lang === 'sw' ? 'Kagua kabla ya kulipa' : 'Inspect before paying'}
+              </Text>
+              {brief.qualityChecks.map((check) => (
+                <Text key={check} style={styles.checkText}>
+                  · {check}
+                </Text>
+              ))}
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+
+      {/* Extracted Filters */}
+      {parsed && parsedChips.length > 0 ? (
+        <View style={styles.parsedGroup}>
+          <Text style={styles.metaLabel}>{t.hiiParsedTitle}</Text>
+          <View style={styles.parsedRow}>
+            {parsedChips.map((chip) => (
+              <View key={chip.label} style={styles.parsedTag}>
+                <Text style={styles.parsedTagKey}>{chip.label}</Text>
+                <Text style={styles.parsedTagVal}>{chip.value}</Text>
+              </View>
+            ))}
+          </View>
+        </View>
+      ) : null}
+
+      {/* Interactive Live Vendor Price & Authenticity Comparison Matrix */}
+      {priceSummary ? (
+        <View style={styles.briefCard}>
+          <View style={styles.compareHeader}>
+            <Text style={styles.metaLabel}>
+              {lang === 'sw'
+                ? `Linganisha wauzaji (${priceSummary.vendorCount})`
+                : `Compare vendors (${priceSummary.vendorCount} live)`}
+            </Text>
+            {priceSummary.averageAuthenticity ? (
+              <Text style={styles.metaMono}>
+                {lang === 'sw' ? 'Uhakika wastani' : 'Avg trust'} {priceSummary.averageAuthenticity}/100
+              </Text>
+            ) : null}
+          </View>
+
+          {sourcesSearched.length > 0 ? (
+            <Text style={styles.hubDistrict}>
+              {lang === 'sw' ? 'Vyanzo: ' : 'Searched: '}
+              {sourcesSearched.join(' · ')}
+            </Text>
+          ) : null}
+
+          <View style={styles.priceLedger}>
+            <View style={styles.priceCol}>
+              <Text style={styles.metaLabel}>{lang === 'sw' ? 'Bei ya chini' : 'Lowest found'}</Text>
+              <Text style={styles.priceAccent}>{formatTzs(priceSummary.lowestTzs)}</Text>
+            </View>
+            <View style={[styles.priceCol, { alignItems: 'flex-end' }]}>
+              <Text style={styles.metaLabel}>{lang === 'sw' ? 'Bei ya juu' : 'Highest found'}</Text>
+              <Text style={styles.priceFigure}>{formatTzs(priceSummary.highestTzs)}</Text>
+            </View>
+          </View>
+
+          {/* Always-Visible Strict Split: Exact Matches vs Similar Alternatives */}
+          <View style={styles.sortTrack}>
+            <TouchableOpacity
+              style={[styles.sortCell, matchFilter === 'exact' && styles.sortCellActive]}
+              onPress={() => setMatchFilter('exact')}
+              activeOpacity={0.75}
+            >
+              <Text style={[styles.sortCellText, matchFilter === 'exact' && styles.sortCellTextActive]}>
+                {lang === 'sw'
+                  ? `Hasa (${exactMatches.length})`
+                  : `Exact matches (${exactMatches.length})`}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.sortCell, matchFilter === 'similar' && styles.sortCellActive]}
+              onPress={() => setMatchFilter('similar')}
+              activeOpacity={0.75}
+            >
+              <Text style={[styles.sortCellText, matchFilter === 'similar' && styles.sortCellTextActive]}>
+                {lang === 'sw'
+                  ? `Zinazofanana (${similarMatches.length})`
+                  : `Similar (${similarMatches.length})`}
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {sortedMatches.length === 0 ? (
+            <View style={styles.hubRow}>
+              <Text style={styles.hubWhy}>
+                {matchFilter === 'exact'
+                  ? lang === 'sw'
+                    ? `Hakuna bidhaa inayolingana 100% na maelezo yote. Gusa Zinazofanana (${similarMatches.length}) kuona chaguo za karibu.`
+                    : `No 100% exact match for every detail in your description. Tap Similar (${similarMatches.length}) to view close alternatives.`
+                  : lang === 'sw'
+                    ? 'Hakuna bidhaa nyingine zinazokaribiana.'
+                    : 'No additional similar items found.'}
+              </Text>
+            </View>
+          ) : null}
+
+          {/* 3-Way Interactive Sort: Best value | Lowest price | Highest trust */}
+          <View style={styles.sortTrack}>
+            {(
+              [
+                { id: 'value', en: 'Best value', sw: 'Thamani bora' },
+                { id: 'lowest', en: 'Lowest price', sw: 'Bei ndogo' },
+                { id: 'trust', en: 'Highest trust', sw: 'Uhakika juu' },
+              ] as const
+            ).map((opt) => {
+              const active = sortMode === opt.id;
+              return (
+                <TouchableOpacity
+                  key={opt.id}
+                  style={[styles.sortCell, active && styles.sortCellActive]}
+                  onPress={() => setSortMode(opt.id)}
+                  activeOpacity={0.75}
+                >
+                  <Text style={[styles.sortCellText, active && styles.sortCellTextActive]}>
+                    {lang === 'sw' ? opt.sw : opt.en}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          {/* Compact Side-by-Side Comparison Ledger (Top 5) */}
+          <View style={styles.hubList}>
+            {sortedMatches.slice(0, 5).map((item, idx) => {
+              const trust = item.listing.authenticityScore ?? 60;
+              return (
+                <TouchableOpacity
+                  key={`cmp-${item.listing.id}`}
+                  style={[styles.compareRow, idx > 0 && styles.hubBorder]}
+                  onPress={() => onSelectListing(item)}
+                  activeOpacity={0.75}
+                >
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text style={styles.hubArea} numberOfLines={1}>
+                      {item.seller.shopName}
+                    </Text>
+                    <Text style={styles.hubDistrict} numberOfLines={1}>
+                      {item.seller.ward ? `${item.seller.ward}, ` : ''}
+                      {item.seller.district}
+                      {item.listing.condition ? ` · ${item.listing.condition}` : ''}
+                    </Text>
+                  </View>
+
+                  <View style={{ alignItems: 'flex-end', gap: 2 }}>
+                    <Text style={styles.priceFigure}>{formatTzs(item.listing.basePriceTzs)}</Text>
+                    <View style={styles.trustInline}>
+                      <View
+                        style={[
+                          styles.statusDot,
+                          {
+                            backgroundColor:
+                              trust >= 75
+                                ? TOKENS.color.positive
+                                : trust >= 60
+                                  ? TOKENS.color.accent
+                                  : TOKENS.color.negative,
+                          },
+                        ]}
+                      />
+                      <Text style={styles.metaMono}>{trust}/100</Text>
+                    </View>
+                  </View>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </View>
+      ) : null}
+
+      {/* Live Shop Matches */}
+      {sortedMatches.length > 0 ? (
+        <View style={styles.resultsList}>
+          {sortedMatches.map((item) => (
+            <ListingCard
+              key={item.listing.id}
+              listing={item.listing}
+              seller={item.seller}
+              lang={lang}
+              onPress={() => onSelectListing(item)}
+            />
+          ))}
+        </View>
+      ) : null}
+
+      {/* Seller-Ready Request Broadcast CTA */}
+      {parsed && (suggestRequest || matches.length === 0) ? (
+        <View style={styles.requestCard}>
+          <Text style={styles.requestCopy}>
+            {brief?.requestDraft?.descriptionText ?? t.hiiNoMatchCta}
+          </Text>
+          <TouchableOpacity
+            style={styles.secondaryBtn}
+            onPress={() =>
+              onStartRequest({
+                descriptionText: brief?.requestDraft?.descriptionText || query.trim(),
+                budgetMaxTzs:
+                  brief?.requestDraft?.suggestedBudgetTzs || parsed.maxPriceTzs || undefined,
+                district:
+                  brief?.requestDraft?.suggestedDistrict ||
+                  (parsed.district
+                    ? parsed.district.charAt(0).toUpperCase() + parsed.district.slice(1)
+                    : undefined),
+              })
+            }
+            activeOpacity={0.8}
+          >
+            <Text style={styles.secondaryBtnText}>{t.hiiSendRequest}</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: TOKENS.color.bg,
+  },
+  content: {
+    padding: TOKENS.space[5],
+    gap: TOKENS.space[5],
+    paddingBottom: TOKENS.space[10],
+  },
+  titleBlock: {
+    gap: TOKENS.space[1],
+  },
+  pageTitle: {
+    fontSize: 24,
+    lineHeight: 28,
+    fontWeight: '500',
+    color: TOKENS.color.textPrimary,
+  },
+  pageSub: {
+    fontSize: 14,
+    lineHeight: 20,
+    color: TOKENS.color.textSecondary,
+  },
+  composerCard: {
+    backgroundColor: TOKENS.color.surface,
+    borderRadius: TOKENS.radius.card,
+    padding: TOKENS.space[4],
+    borderWidth: 1,
+    borderColor: TOKENS.color.hairline,
+    gap: TOKENS.space[3],
+  },
+  input: {
+    backgroundColor: TOKENS.color.bg,
+    borderRadius: TOKENS.radius.control,
+    borderWidth: 1,
+    borderColor: TOKENS.color.hairlineStrong,
+    padding: TOKENS.space[3],
+    fontSize: 14,
+    lineHeight: 20,
+    color: TOKENS.color.textPrimary,
+    minHeight: 72,
+    textAlignVertical: 'top',
+  },
+  primaryBtn: {
+    height: 44,
+    borderRadius: TOKENS.radius.control,
+    backgroundColor: TOKENS.color.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  btnDisabled: {
+    opacity: 0.45,
+  },
+  primaryBtnText: {
+    color: TOKENS.color.white,
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: '500',
+  },
+  errorText: {
+    fontSize: 13,
+    lineHeight: 20,
+    color: TOKENS.color.negative,
+  },
+  briefCard: {
+    backgroundColor: TOKENS.color.surface,
+    borderRadius: TOKENS.radius.card,
+    borderWidth: 1,
+    borderColor: TOKENS.color.hairline,
+    padding: TOKENS.space[4],
+    gap: TOKENS.space[3],
+  },
+  verdictRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: TOKENS.space[2],
+  },
+  statusDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  verdictLabel: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '500',
+    color: TOKENS.color.textSecondary,
+  },
+  itemHeading: {
+    fontSize: 18,
+    lineHeight: 24,
+    fontWeight: '500',
+    color: TOKENS.color.textPrimary,
+  },
+  productSummary: {
+    fontSize: 14,
+    lineHeight: 20,
+    color: TOKENS.color.textPrimary,
+  },
+  budgetNote: {
+    fontSize: 13,
+    lineHeight: 20,
+    color: TOKENS.color.textSecondary,
+  },
+  compareHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  metaMono: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontFamily: TOKENS.type.mono,
+    fontVariant: TOKENS.type.tabular,
+    color: TOKENS.color.textMuted,
+  },
+  sortTrack: {
+    flexDirection: 'row',
+    backgroundColor: TOKENS.color.raised,
+    borderRadius: TOKENS.radius.control,
+    borderWidth: 1,
+    borderColor: TOKENS.color.hairline,
+    padding: 2,
+    gap: 2,
+  },
+  sortCell: {
+    flex: 1,
+    height: 32,
+    borderRadius: TOKENS.radius.tag,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sortCellActive: {
+    backgroundColor: TOKENS.color.surface,
+    ...TOKENS.shadow.subtle,
+  },
+  sortCellText: {
+    fontSize: 12,
+    lineHeight: 16,
+    color: TOKENS.color.textMuted,
+  },
+  sortCellTextActive: {
+    color: TOKENS.color.textPrimary,
+    fontWeight: '500',
+  },
+  compareRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: TOKENS.space[3],
+    gap: TOKENS.space[3],
+  },
+  trustInline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: TOKENS.space[1],
+  },
+  socialRowItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: TOKENS.space[3],
+    padding: TOKENS.space[3],
+  },
+  priceLedger: {
+    flexDirection: 'row',
+    paddingVertical: TOKENS.space[3],
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
+    borderColor: TOKENS.color.hairline,
+    gap: TOKENS.space[2],
+  },
+  priceCol: {
+    flex: 1,
+    gap: 2,
+  },
+  metaLabel: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '500',
+    color: TOKENS.color.textMuted,
+  },
+  priceFigure: {
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: '500',
+    fontVariant: TOKENS.type.tabular,
+    color: TOKENS.color.textPrimary,
+  },
+  priceAccent: {
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: '600',
+    fontVariant: TOKENS.type.tabular,
+    color: TOKENS.color.accent,
+  },
+  sectionBlock: {
+    gap: TOKENS.space[2],
+  },
+  hubList: {
+    backgroundColor: TOKENS.color.bg,
+    borderRadius: TOKENS.radius.control,
+    borderWidth: 1,
+    borderColor: TOKENS.color.hairline,
+    overflow: 'hidden',
+  },
+  hubRow: {
+    padding: TOKENS.space[3],
+    gap: 2,
+  },
+  hubBorder: {
+    borderTopWidth: 1,
+    borderTopColor: TOKENS.color.hairline,
+  },
+  hubHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  hubArea: {
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: '500',
+    color: TOKENS.color.textPrimary,
+  },
+  hubDistrict: {
+    fontSize: 12,
+    lineHeight: 16,
+    color: TOKENS.color.textMuted,
+  },
+  hubWhy: {
+    fontSize: 13,
+    lineHeight: 18,
+    color: TOKENS.color.textSecondary,
+  },
+  checkText: {
+    fontSize: 13,
+    lineHeight: 20,
+    color: TOKENS.color.textSecondary,
+  },
+  parsedGroup: {
+    gap: TOKENS.space[2],
+  },
+  parsedRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: TOKENS.space[2],
+  },
+  parsedTag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: TOKENS.space[1],
+    backgroundColor: TOKENS.color.raised,
+    borderRadius: TOKENS.radius.tag,
+    paddingHorizontal: TOKENS.space[2],
+    paddingVertical: TOKENS.space[1],
+  },
+  parsedTagKey: {
+    fontSize: 12,
+    lineHeight: 16,
+    color: TOKENS.color.textMuted,
+  },
+  parsedTagVal: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '500',
+    fontVariant: TOKENS.type.tabular,
+    color: TOKENS.color.textPrimary,
+    textTransform: 'capitalize',
+  },
+  resultsList: {
+    gap: TOKENS.space[4],
+  },
+  socialRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: TOKENS.space[2],
+  },
+  socialBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: TOKENS.space[2],
+    height: 36,
+    paddingHorizontal: TOKENS.space[3],
+    borderRadius: TOKENS.radius.control,
+    backgroundColor: TOKENS.color.surface,
+    borderWidth: 1,
+    borderColor: TOKENS.color.hairlineStrong,
+  },
+  socialBtnText: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '500',
+    color: TOKENS.color.textPrimary,
+  },
+  requestCard: {
+    backgroundColor: TOKENS.color.surface,
+    borderRadius: TOKENS.radius.card,
+    padding: TOKENS.space[4],
+    borderWidth: 1,
+    borderColor: TOKENS.color.hairline,
+    gap: TOKENS.space[3],
+  },
+  requestCopy: {
+    fontSize: 14,
+    lineHeight: 20,
+    color: TOKENS.color.textSecondary,
+  },
+  secondaryBtn: {
+    height: 44,
+    borderRadius: TOKENS.radius.control,
+    backgroundColor: TOKENS.color.textPrimary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  secondaryBtnText: {
+    color: TOKENS.color.white,
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: '500',
+  },
+});

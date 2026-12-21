@@ -1,0 +1,419 @@
+import React, { useState } from 'react';
+import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import {
+  I18N_STRINGS,
+  type LanguageCode,
+  type SellerProfile,
+} from '@itafute/shared';
+import type { ListingWithSeller } from '../api/client';
+import { TOKENS } from '../theme/tokens';
+import { formatTzs, getCategoryAccent } from '../utils/format';
+
+interface ListingCardProps {
+  listing: ListingWithSeller['listing'];
+  seller: SellerProfile;
+  lang: LanguageCode;
+  matchBadge?: {
+    type: 'verified_identical' | 'visually_similar';
+    score: number;
+  };
+  onPress: () => void;
+}
+
+export function ListingCard({ listing, seller, lang, matchBadge, onPress }: ListingCardProps) {
+  const t = I18N_STRINGS[lang];
+  const accent = getCategoryAccent(listing.categoryId);
+  const isVerified = seller.verificationStatus === 'verified';
+  const [imgFailed, setImgFailed] = useState(false);
+  const primaryImage = listing.imageUrls[0];
+
+  const isVideoItem =
+    listing.mediaType === 'reel' || listing.mediaType === 'video' || Boolean(listing.videoUrl);
+  const isInstagramItem =
+    listing.source === 'instagram' || listing.sourcePlatform === 'instagram';
+
+  return (
+    <TouchableOpacity style={styles.card} onPress={onPress} activeOpacity={0.8}>
+      {/* Uncluttered Product Photography */}
+      <View style={styles.mediaWrap}>
+        {primaryImage && !imgFailed ? (
+          <Image
+            source={{ uri: primaryImage }}
+            style={styles.mediaImage}
+            resizeMode="cover"
+            onError={() => setImgFailed(true)}
+          />
+        ) : (
+          <View style={styles.fallbackMedia}>
+            <Ionicons
+              name={accent.icon as keyof typeof Ionicons.glyphMap}
+              size={24}
+              color={TOKENS.color.textMuted}
+            />
+          </View>
+        )}
+        {(isVideoItem || listing.isSponsored || isInstagramItem) ? (
+          <View style={styles.mediaBadges}>
+            {listing.isSponsored ? (
+              <View style={styles.sponsoredPill}>
+                <Text style={styles.sponsoredPillText}>{listing.sponsorLabel || t.sponsoredBadge}</Text>
+              </View>
+            ) : isInstagramItem ? (
+              <View style={styles.igPill}>
+                <Ionicons name="logo-instagram" size={10} color="#FFFFFF" />
+                <Text style={styles.sponsoredPillText}>Instagram</Text>
+              </View>
+            ) : null}
+            {isVideoItem ? (
+              <View style={styles.videoPill}>
+                <Ionicons name="play" size={10} color="#FFFFFF" />
+                <Text style={styles.videoPillText}>
+                  {listing.mediaType === 'reel' ? t.reelBadge : t.videoBadge}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+        ) : null}
+      </View>
+
+      {/* Quiet Editorial Details & Price Tag Ledger */}
+      <View style={styles.body}>
+        {matchBadge ? (
+          <View style={styles.matchRow}>
+            <View
+              style={[
+                styles.statusDot,
+                {
+                  backgroundColor:
+                    matchBadge.type === 'verified_identical'
+                      ? TOKENS.color.positive
+                      : TOKENS.color.accent,
+                },
+              ]}
+            />
+            <Text style={styles.matchLabel}>
+              {matchBadge.type === 'verified_identical' ? t.verifiedIdentical : t.visuallySimilar}
+            </Text>
+            <Text style={styles.matchScore}>
+              {Math.round(matchBadge.score * 100)}% {t.matchScore}
+            </Text>
+          </View>
+        ) : null}
+
+        <View style={styles.shopMetaRow}>
+          <View style={styles.shopIdentity}>
+            {isVerified ? (
+              <View style={[styles.statusDot, { backgroundColor: TOKENS.color.positive }]} />
+            ) : null}
+            <Text style={styles.shopName} numberOfLines={1}>
+              {seller.shopName}
+            </Text>
+            <Text style={styles.divider}>·</Text>
+            <Text style={styles.location} numberOfLines={1}>
+              {seller.ward ? `${seller.ward}, ` : ''}
+              {seller.district}
+            </Text>
+          </View>
+          <Text style={styles.ratingText}>{seller.ratingAvg.toFixed(1)}</Text>
+        </View>
+
+        <Text style={styles.title} numberOfLines={2}>
+          {listing.title}
+        </Text>
+
+        {listing.aiMatchReason ? (
+          <Text style={styles.aiReason} numberOfLines={2}>
+            {listing.aiMatchReason}
+          </Text>
+        ) : null}
+
+        {/* Authenticity Score & Product Specs Strip */}
+        {(listing.authenticityScore || listing.condition || (listing.photosCount ?? 0) > 0) ? (
+          <View style={styles.trustStrip}>
+            {listing.authenticityScore ? (
+              <View style={styles.trustMetric}>
+                <View
+                  style={[
+                    styles.statusDot,
+                    {
+                      backgroundColor:
+                        listing.authenticityScore >= 75
+                          ? TOKENS.color.positive
+                          : listing.authenticityScore >= 60
+                            ? TOKENS.color.accent
+                            : TOKENS.color.negative,
+                    },
+                  ]}
+                />
+                <Text style={styles.trustScoreText}>
+                  {lang === 'sw' ? 'Uhakika' : 'Trust'} {listing.authenticityScore}/100
+                </Text>
+              </View>
+            ) : null}
+
+            {listing.condition ? (
+              <Text style={styles.specMeta}>· {listing.condition}</Text>
+            ) : null}
+
+            {listing.photosCount && listing.photosCount > 1 ? (
+              <Text style={styles.specMeta}>· {listing.photosCount} photos</Text>
+            ) : null}
+
+            {typeof listing.priceDeltaPct === 'number' && listing.priceDeltaPct !== 0 ? (
+              <Text
+                style={[
+                  styles.deltaText,
+                  listing.priceDeltaPct < 0 && { color: TOKENS.color.positive },
+                  listing.dealLabel === 'verify_price' && { color: TOKENS.color.negative },
+                ]}
+              >
+                {listing.priceDeltaPct > 0 ? `+${listing.priceDeltaPct}%` : `${listing.priceDeltaPct}%`} vs avg
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
+
+        {/* Signature Dar es Salaam Price Tag Hairline Ledger */}
+        <View style={styles.ledgerRow}>
+          <View style={styles.priceGroup}>
+            <Text style={styles.price}>
+              {listing.basePriceTzs > 0
+                ? formatTzs(listing.basePriceTzs)
+                : lang === 'sw'
+                  ? 'Angalia bei kwenye tovuti'
+                  : 'Check price on website'}
+            </Text>
+            <Text style={styles.subPrice}>
+              {listing.basePriceTzs > 0
+                ? `+ ${formatTzs(listing.deliveryFeeTzs ?? 0)} ${t.deliveryLabel.toLowerCase()} · ${listing.stockQty} ${t.inStock}`
+                : listing.sourceLabel ?? seller.shopName}
+            </Text>
+          </View>
+
+          <View style={styles.actionLink}>
+            <Text style={styles.actionText}>
+              {listing.canonicalGroupId ? t.comparePrices : t.contactSeller}
+            </Text>
+            <Ionicons name="chevron-forward" size={16} color={TOKENS.color.accent} />
+          </View>
+        </View>
+      </View>
+    </TouchableOpacity>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: {
+    backgroundColor: TOKENS.color.surface,
+    borderRadius: TOKENS.radius.card,
+    borderWidth: 1,
+    borderColor: TOKENS.color.hairline,
+    overflow: 'hidden',
+    ...TOKENS.shadow.subtle,
+  },
+  mediaWrap: {
+    width: '100%',
+    height: 200,
+    backgroundColor: TOKENS.color.raised,
+  },
+  mediaImage: {
+    width: '100%',
+    height: '100%',
+  },
+  fallbackMedia: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  body: {
+    padding: TOKENS.space[4],
+    gap: TOKENS.space[2],
+  },
+  matchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: TOKENS.space[2],
+  },
+  statusDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  matchLabel: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '500',
+    color: TOKENS.color.textPrimary,
+  },
+  matchScore: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontFamily: TOKENS.type.mono,
+    fontVariant: TOKENS.type.tabular,
+    color: TOKENS.color.textMuted,
+  },
+  shopMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: TOKENS.space[2],
+  },
+  shopIdentity: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: TOKENS.space[2],
+    flex: 1,
+  },
+  shopName: {
+    fontSize: 13,
+    lineHeight: 20,
+    fontWeight: '500',
+    color: TOKENS.color.textSecondary,
+    flexShrink: 1,
+  },
+  divider: {
+    fontSize: 13,
+    color: TOKENS.color.textMuted,
+  },
+  location: {
+    fontSize: 13,
+    lineHeight: 20,
+    fontWeight: '400',
+    color: TOKENS.color.textMuted,
+    flexShrink: 1,
+  },
+  ratingText: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontFamily: TOKENS.type.mono,
+    fontVariant: TOKENS.type.tabular,
+    color: TOKENS.color.textMuted,
+  },
+  title: {
+    fontSize: 16,
+    lineHeight: 22,
+    fontWeight: '500',
+    color: TOKENS.color.textPrimary,
+  },
+  aiReason: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '400',
+    color: TOKENS.color.accent,
+  },
+  trustStrip: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: TOKENS.space[2],
+  },
+  trustMetric: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: TOKENS.space[1],
+  },
+  trustScoreText: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '500',
+    fontVariant: TOKENS.type.tabular,
+    color: TOKENS.color.textPrimary,
+  },
+  specMeta: {
+    fontSize: 12,
+    lineHeight: 16,
+    color: TOKENS.color.textMuted,
+  },
+  deltaText: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontFamily: TOKENS.type.mono,
+    fontVariant: TOKENS.type.tabular,
+    color: TOKENS.color.textSecondary,
+  },
+  ledgerRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+    gap: TOKENS.space[3],
+    marginTop: TOKENS.space[2],
+    paddingTop: TOKENS.space[3],
+    borderTopWidth: 1,
+    borderTopColor: TOKENS.color.hairline,
+  },
+  priceGroup: {
+    gap: 2,
+  },
+  price: {
+    fontSize: 16,
+    lineHeight: 20,
+    fontWeight: '600',
+    fontVariant: TOKENS.type.tabular,
+    color: TOKENS.color.textPrimary,
+  },
+  subPrice: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '400',
+    fontVariant: TOKENS.type.tabular,
+    color: TOKENS.color.textMuted,
+  },
+  actionLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: TOKENS.space[1],
+  },
+  actionText: {
+    fontSize: 13,
+    lineHeight: 20,
+    fontWeight: '500',
+    color: TOKENS.color.accent,
+  },
+  mediaBadges: {
+    position: 'absolute',
+    top: 8,
+    left: 8,
+    right: 8,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 6,
+  },
+  sponsoredPill: {
+    backgroundColor: 'rgba(15, 23, 42, 0.82)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  igPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(15, 23, 42, 0.78)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  sponsoredPillText: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: '#F8FAFC',
+    letterSpacing: 0.3,
+  },
+  videoPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(91, 33, 182, 0.9)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    marginLeft: 'auto',
+  },
+  videoPillText: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: '#FFFFFF',
+  },
+});

@@ -1,0 +1,1775 @@
+import type { ProductListing, SellerProfile } from '../../../packages/shared/src/types.ts';
+
+export type SourcePlatform =
+  | 'itafute'
+  | 'jiji'
+  | 'mykariakoo'
+  | 'empire'
+  | 'masumin'
+  | 'beichee'
+  | 'zudua'
+  | 'techsoko'
+  | 'impala'
+  | 'kariakoomarket'
+  | 'phoneplace'
+  | 'gadgetronix'
+  | 'ubuy'
+  | 'kikuu'
+  | 'kupatana'
+  | 'instagram'
+  | 'facebook'
+  | 'web';
+
+export interface LiveVendorMatch {
+  listing: ProductListing & {
+    sourceUrl?: string;
+    sourcePlatform?: SourcePlatform;
+    sourceLabel?: string;
+    condition?: string;
+    photosCount?: number;
+    specsSummary?: string[];
+    authenticityScore?: number;
+    trustSignals?: string[];
+    priceDeltaPct?: number;
+    dealLabel?: 'great_deal' | 'fair_price' | 'above_market' | 'verify_price';
+    relevanceScore?: number;
+    matchTier?: 'exact' | 'close';
+    aiMatchScore?: number;
+    aiMatchReason?: string;
+  };
+  seller: SellerProfile;
+}
+
+export interface SocialSearchLink {
+  platform: 'instagram' | 'facebook' | 'tiktok';
+  label: string;
+  subtitle: string;
+  url: string;
+  handle?: string;
+}
+
+export const LIVE_SOURCES_LIST = [
+  'All .co.tz Stores',
+  'TZ Marketplaces',
+  'Google Shopping',
+  'Jiji TZ',
+  'Impala TZ',
+  'Ubuy TZ',
+  'KiKUU TZ',
+  'Kupatana TZ',
+  'MyKariakoo',
+  'Kariakoo Market',
+  'Empire',
+  'Masumin',
+  'Bei Chee',
+  'Zudua',
+  'Techsoko',
+  'Phone Place TZ',
+  'Gadgetronix',
+  'Instagram',
+] as const;
+
+export interface LiveSearchBundle {
+  matches: LiveVendorMatch[];
+  discoveredSocialAccounts: SocialSearchLink[];
+}
+
+const USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+function isLiveSearchDisabled(): boolean {
+  return process.env.ITAFUTE_DISABLE_LIVE_SEARCH === '1' || process.env.NODE_ENV === 'test';
+}
+
+function decodeHtml(input: string): string {
+  return input
+    .replace(/&#8211;|&ndash;/g, '–')
+    .replace(/&#8212;|&mdash;/g, '—')
+    .replace(/&#8217;|&#039;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, '&')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeDistrict(regionText: string): { district: string; ward?: string } {
+  const lower = regionText.toLowerCase();
+  if (lower.includes('kinondoni') || lower.includes('sinza') || lower.includes('msasani') || lower.includes('mwenge') || lower.includes('mikocheni')) {
+    return { district: 'Kinondoni', ward: extractWard(regionText, 'Kinondoni') };
+  }
+  if (lower.includes('ilala') || lower.includes('kariakoo') || lower.includes('posta') || lower.includes('upanga') || lower.includes('tabata')) {
+    return { district: 'Ilala', ward: extractWard(regionText, 'Ilala') };
+  }
+  if (lower.includes('ubungo') || lower.includes('kimara') || lower.includes('mbezi') || lower.includes('mlimani')) {
+    return { district: 'Ubungo', ward: extractWard(regionText, 'Ubungo') };
+  }
+  if (lower.includes('temeke') || lower.includes('mbagala') || lower.includes('chang')) {
+    return { district: 'Temeke', ward: extractWard(regionText, 'Temeke') };
+  }
+  if (lower.includes('kigamboni')) {
+    return { district: 'Kigamboni', ward: extractWard(regionText, 'Kigamboni') };
+  }
+  const tzCities: [RegExp, string][] = [
+    [/\barusha\b/, 'Arusha'],
+    [/\bmwanza\b/, 'Mwanza'],
+    [/\bdodoma\b/, 'Dodoma'],
+    [/\bzanzibar\b|\bstone town\b|\bunguja\b/, 'Zanzibar'],
+    [/\bmbeya\b/, 'Mbeya'],
+    [/\bmorogoro\b/, 'Morogoro'],
+    [/\btanga\b/, 'Tanga'],
+    [/\bmoshi\b|\bkilimanjaro\b/, 'Moshi'],
+    [/\biringa\b/, 'Iringa'],
+    [/\btabora\b/, 'Tabora'],
+    [/\bkahama\b|\bshinyanga\b/, 'Shinyanga'],
+  ];
+  for (const [pattern, city] of tzCities) {
+    if (pattern.test(lower)) return { district: city };
+  }
+  const clean = regionText.replace(/^dar es salaam,?\s*/i, '').trim();
+  return { district: clean && clean.length <= 28 ? clean : 'Dar es Salaam' };
+}
+
+function extractWard(regionText: string, district: string): string | undefined {
+  const parts = regionText
+    .split(',')
+    .map((p) => p.trim())
+    .filter((p) => p && p.toLowerCase() !== 'dar es salaam' && p.toLowerCase() !== district.toLowerCase());
+  return parts[0];
+}
+
+function inferCategoryId(categorySlug?: string, title?: string): string {
+  const hay = `${categorySlug ?? ''} ${title ?? ''}`.toLowerCase();
+  if (/bag|pochi|mkoba|tote|backpack|handbag|clutch|crossbody/.test(hay)) return 'bags';
+  if (/shoe|sneaker|viatu|boot|air force|jordan|adidas|nike|sandal|heel|loafer/.test(hay)) return 'shoes';
+  if (/serum|skincare|makeup|lipstick|perfume|cream|lotion|beauty|urembo|cosmetic/.test(hay)) return 'beauty';
+  if (/lamp|sofa|chair|table|decor|kitchen|blender|bedsheet|curtain|furniture|home|nyumbani/.test(hay)) return 'home';
+  if (/phone|iphone|samsung|laptop|earbud|airpod|watch|tv|electronic|computer|tablet|charger|macbook|thinkpad|elitebook/.test(hay)) {
+    return 'electronics';
+  }
+  if (/dress|gauni|shirt|jeans|cloth|fashion|suit|jacket|abaya/.test(hay)) return 'fashion';
+  return 'general';
+}
+
+function extractInstagramHandle(text: string): string | undefined {
+  const match = text.match(/(?:^|\s|ig:\s*|instagram:\s*)@([a-zA-Z0-9._]{3,30})/i);
+  if (!match?.[1]) return undefined;
+  return `@${match[1].replace(/\.$/, '')}`;
+}
+
+function extractTzPhone(text: string): string {
+  const match = text.match(/(?:\+?255|0)(?:6|7)\d{8}/);
+  if (!match?.[0]) return '';
+  const digits = match[0].replace(/[^\d]/g, '');
+  return digits.startsWith('0') ? `+255${digits.slice(1)}` : `+${digits}`;
+}
+
+/**
+ * Normalizes natural spoken/typed product queries (e.g. "alaptop elitebook icore 7",
+ * "128 gb", "core i 5", "saizi 42") into clean searchable specs.
+ */
+export function normalizeProductQuery(raw: string): string {
+  return raw
+    .replace(/\ba\s*laptop\b|\balaptop\b/gi, 'laptop')
+    .replace(/\bulta\b/gi, 'ultra')
+    .replace(/\belitebok\b/gi, 'elitebook')
+    .replace(/\bthinkpd\b/gi, 'thinkpad')
+    // Intel Core Ultra 5/7/9 (must run BEFORE generic "core 7" -> "i7")
+    .replace(/\b(?:intel\s+)?(?:core\s+ultra|ultra\s+core|ultra)\s*-?\s*([3579])\b/gi, 'ultra$1')
+    .replace(/\b(?:core[\s-]+u|intel\s+u|u)([3579])(?:-?\d{3}[a-z]?)?\b/gi, 'ultra$1')
+    // Intel Core i3/i5/i7/i9
+    .replace(/\b(?:i\s*-?\s*core|icore|core\s*i)\s*-?\s*([3579])\b/gi, 'i$1')
+    .replace(/\bcore\s+([3579])\b/gi, 'i$1')
+    .replace(/\b(\d{1,4})\s*(gb|tb)\b/gi, '$1$2')
+    .replace(/\bpro\s+max\b/gi, 'promax')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const BRAND_SET = [
+  'hp', 'dell', 'lenovo', 'acer', 'asus', 'apple', 'macbook', 'iphone', 'ipad',
+  'samsung', 'tecno', 'infinix', 'xiaomi', 'redmi', 'huawei', 'oppo', 'vivo',
+  'nike', 'adidas', 'puma', 'jordan', 'sony', 'lg', 'hisense', 'tcl',
+];
+
+const COLOR_GROUPS: Record<string, string> = {
+  black: 'black', nyeusi: 'black',
+  white: 'white', nyeupe: 'white',
+  brown: 'brown', kahawia: 'brown', tan: 'brown',
+  red: 'red', nyekundu: 'red', crimson: 'red',
+  blue: 'blue', bluu: 'blue', navy: 'blue',
+  green: 'green', kijani: 'green',
+  pink: 'pink', gold: 'gold', silver: 'silver', grey: 'grey', gray: 'grey',
+};
+
+function extractColors(text: string): Set<string> {
+  const found = new Set<string>();
+  const words = text.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/);
+  for (const w of words) {
+    if (COLOR_GROUPS[w]) found.add(COLOR_GROUPS[w]);
+  }
+  return found;
+}
+
+/**
+ * Checks whether a candidate listing violates ANY explicit spec from the user's query:
+ * CPU tier (i7 vs i5), RAM/Storage (16GB vs 8GB, 128GB vs 256GB), Brand (HP vs Dell),
+ * Phone/Console model generation (iPhone 13 vs 14, Pro Max vs Plain), or Color.
+ */
+export function hasSpecConflict(rawQuery: string, title: string, description: string): boolean {
+  const q = normalizeProductQuery(rawQuery).toLowerCase();
+  const t = normalizeProductQuery(title).toLowerCase();
+  const hay = `${t} ${normalizeProductQuery(description).toLowerCase()}`;
+
+  // 1. CPU tier conflict (e.g. user asked for i7 or ultra7, listing explicitly says i5 / ultra5 / i3 / celeron / ryzen 5)
+  const cpuRegex = /\b(ultra[3579]|i[3579]|ryzen\s*[3579]|m[1234]|celeron|pentium)\b/;
+  const cpuGlobalRegex = /\b(ultra[3579]|i[3579]|ryzen\s*[3579]|m[1234]|celeron|pentium)\b/g;
+  const qCpu = q.match(cpuRegex);
+  if (qCpu) {
+    const wanted = qCpu[1].replace(/\s+/g, '');
+    const titleCpus = [...t.matchAll(cpuGlobalRegex)].map((m) => m[1].replace(/\s+/g, ''));
+    const hayCpus = [...hay.matchAll(cpuGlobalRegex)].map((m) => m[1].replace(/\s+/g, ''));
+    // If title explicitly names a different CPU tier (e.g. Core i5 or Ultra 5 when Ultra 7 requested), reject immediately
+    if (titleCpus.length > 0 && !titleCpus.includes(wanted)) {
+      return true;
+    }
+    // If title omits CPU but description explicitly names a different CPU tier, reject
+    if (titleCpus.length === 0 && hayCpus.length > 0 && !hayCpus.includes(wanted)) {
+      return true;
+    }
+  }
+
+  // 2. Brand conflict (if user specified a brand, title/desc MUST mention it)
+  for (const brand of BRAND_SET) {
+    if (new RegExp(`\\b${brand}\\b`).test(q)) {
+      const brandMatches =
+        new RegExp(`\\b${brand}\\b`).test(hay) ||
+        (brand === 'apple' && /\b(iphone|ipad|macbook|airpods)\b/.test(hay));
+      if (!brandMatches) return true;
+    }
+  }
+
+  // 3. Storage / RAM capacity conflict (e.g. user asked for 128gb or 16gb, listing has different tier without wanted tier)
+  const qCaps = [...q.matchAll(/\b(\d{1,4}(?:gb|tb))\b/g)].map((m) => m[1]);
+  if (qCaps.length > 0) {
+    const hayCaps = [...hay.matchAll(/\b(\d{1,4}(?:gb|tb))\b/g)].map((m) => m[1]);
+    for (const wantedCap of qCaps) {
+      if (hayCaps.length > 0 && !hayCaps.includes(wantedCap)) {
+        return true;
+      }
+    }
+  }
+
+  // 4. iPhone / Galaxy / PS model number conflict
+  const qIphone = q.match(/\biphone\s*(\d{1,2})\b/);
+  if (qIphone) {
+    const wantedNum = qIphone[1];
+    const tIphone = t.match(/\biphone\s*(\d{1,2})\b/);
+    if (!tIphone || tIphone[1] !== wantedNum) return true;
+    if (/\bpromax\b/.test(q) && !/\bpromax\b/.test(t)) return true;
+    if (/\bplain\b/.test(q) && /\b(pro|promax|mini|plus)\b/.test(t)) return true;
+  }
+
+  // 5. Color conflict (if user explicitly named a color and listing names a conflicting color without the wanted one)
+  const qColors = extractColors(q);
+  if (qColors.size > 0) {
+    const tColors = extractColors(t);
+    if (tColors.size > 0) {
+      const hasAnyWanted = [...qColors].some((c) => tColors.has(c));
+      if (!hasAnyWanted) return true;
+    }
+  }
+
+  return false;
+}
+
+const PRODUCT_MODIFIER_WORDS = new Set([
+  'black', 'nyeusi', 'white', 'nyeupe', 'brown', 'kahawia', 'tan', 'red', 'nyekundu', 'crimson',
+  'blue', 'bluu', 'navy', 'green', 'kijani', 'pink', 'gold', 'silver', 'grey', 'gray', 'yellow', 'purple',
+  'leather', 'ngozi', 'cotton', 'denim', 'silk', 'canvas', 'plastic', 'metal', 'wood', 'wooden', 'steel',
+  'mini', 'small', 'medium', 'large', 'big', 'slim', 'thin', 'heavy', 'light', 'portable', 'folding',
+  'wireless', 'bluetooth', 'smart', 'digital', 'electric', 'automatic', 'manual', 'waterproof',
+  'original', 'genuine', 'authentic', 'brand', 'quality', 'cheap', 'affordable', 'best', 'good', 'nice',
+  'men', 'mens', 'women', 'womens', 'ladies', 'kids', 'boys', 'girls', 'unisex',
+  'pro', 'max', 'plus', 'ultra', 'lite', 'air', 'se', 'core', 'series', 'edition', 'version',
+]);
+
+const PRODUCT_TYPE_FAMILIES: { name: string; pattern: RegExp }[] = [
+  { name: 'laptop', pattern: /\b(laptop|laptops|notebook|notebooks|macbook|elitebook|thinkpad|probook|latitude|pavilion|inspiron|ideapad|zenbook|chromebook|ultrabook|vivobook|xps|spectre|omen)\b/ },
+  { name: 'phone', pattern: /\b(phone|phones|smartphone|smartphones|iphone|galaxy|redmi|tecno|infinix|pixel|oneplus|simu)\b/ },
+  { name: 'tablet', pattern: /\b(tablet|tablets|ipad|tab\s*\d)\b/ },
+  { name: 'bag', pattern: /\b(bag|bags|handbag|handbags|crossbody|tote|backpack|satchel|clutch|purse|pochi|mkoba|mikoba|behi)\b/ },
+  { name: 'shoe', pattern: /\b(shoe|shoes|footwear|sneaker|sneakers|boot|boots|heel|heels|sandal|sandals|loafer|loafers|trainer|trainers|kiatu|viatu|air\s*force|jordan|yeezy|dunk|timberland)\b/ },
+  { name: 'audio', pattern: /\b(headphone|headphones|earbud|earbuds|earphone|earphones|airpod|airpods|headset|speaker|speakers)\b/ },
+  { name: 'watch', pattern: /\b(watch|watches|smartwatch|timepiece|saa)\b/ },
+  { name: 'tv', pattern: /\b(tv|television|smart\s*tv|oled|qled)\b/ },
+  { name: 'camera', pattern: /\b(camera|cameras|dslr|mirrorless|gopro|camcorder)\b/ },
+  { name: 'dress', pattern: /\b(dress|dresses|gown|gauni|abaya|skirt|sketi)\b/ },
+  { name: 'shirt', pattern: /\b(shirt|shirts|tshirt|t-shirt|polo|blouse|hoodie|jacket|coat|sweater|suit|jeans|trouser|pants)\b/ },
+  { name: 'beauty', pattern: /\b(beauty|urembo|skincare|serum|makeup|lipstick|perfume|cream|lotion|cosmetic|cosmetics|cleanser|moisturizer|foundation)\b/ },
+  { name: 'home', pattern: /\b(home|nyumbani|lamp|sofa|chair|table|decor|kitchen|blender|bedsheet|curtain|furniture|pillow|ceramic)\b/ },
+];
+
+const BROAD_FAMILY_TERMS = new Set([
+  'laptop', 'laptops', 'notebook', 'notebooks', 'computer', 'computers',
+  'phone', 'phones', 'smartphone', 'smartphones', 'simu',
+  'tablet', 'tablets',
+  'bag', 'bags', 'handbag', 'handbags', 'pochi', 'mkoba', 'mikoba',
+  'shoe', 'shoes', 'footwear', 'kiatu', 'viatu', 'sneaker', 'sneakers',
+  'headphone', 'headphones', 'earbud', 'earbuds', 'speaker', 'speakers',
+  'watch', 'watches', 'smartwatch', 'saa',
+  'tv', 'television',
+  'camera', 'cameras',
+  'dress', 'dresses', 'gauni', 'fashion', 'mitindo', 'clothes', 'clothing',
+  'shirt', 'shirts', 'jacket', 'jeans',
+  'beauty', 'urembo', 'skincare', 'makeup', 'cosmetics', 'perfume',
+  'home', 'nyumbani', 'decor', 'furniture', 'kitchen',
+]);
+
+export function detectProductFamily(text: string): string | null {
+  const lower = text.toLowerCase();
+  for (const fam of PRODUCT_TYPE_FAMILIES) {
+    if (fam.pattern.test(lower)) return fam.name;
+  }
+  return null;
+}
+
+export function isBroadCategoryQuery(query: string): boolean {
+  const norm = normalizeProductQuery(query).toLowerCase();
+  const family = detectProductFamily(norm);
+  if (!family) return false;
+  const stopWords = new Set([
+    'in', 'for', 'the', 'and', 'with', 'dar', 'es', 'salaam', 'tz', 'tzs', 'tanzania',
+    'new', 'used', 'clean', 'below', 'under', 'chini', 'ya', 'na', 'wa', 'za', 'kwa',
+    'natafuta', 'looking', 'want', 'need', 'buy', 'price', 'bei', 'plain', 'shop', 'store',
+  ]);
+  const tokens = norm
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((t) => t.length >= 2 && !stopWords.has(t));
+  if (tokens.length === 0 || tokens.length > 3) return false;
+  const brandLookup = new Set(BRAND_SET);
+  const hasBrandOrModel = tokens.some(
+    (t) => brandLookup.has(t) || /\d/.test(t) || (!BROAD_FAMILY_TERMS.has(t) && !PRODUCT_MODIFIER_WORDS.has(t)),
+  );
+  return !hasBrandOrModel && tokens.some((t) => BROAD_FAMILY_TERMS.has(t));
+}
+
+function hasTokenMatch(text: string, token: string): boolean {
+  if (token.length <= 3 || /^\d/.test(token) || /\d$/.test(token)) {
+    const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`).test(text);
+  }
+  return text.includes(token);
+}
+
+export function computeRelevanceAndTier(
+  query: string,
+  title: string,
+  description: string,
+): { relevanceScore: number; matchTier: 'exact' | 'close' | 'drop' } {
+  const normQuery = normalizeProductQuery(query);
+  const normTitle = normalizeProductQuery(title);
+  const normDesc = normalizeProductQuery(description);
+
+  // Immediately drop any item that contradicts explicit specs (i7 vs i5, HP vs Dell, 128GB vs 256GB, color, etc.)
+  if (hasSpecConflict(normQuery, normTitle, normDesc)) {
+    return { relevanceScore: 0.15, matchTier: 'drop' };
+  }
+
+  // Drop cross-family product mismatches (e.g. user asked for a handbag, listing is shoes; asked for laptop, listing is phone)
+  const queryFamily = detectProductFamily(normQuery);
+  const titleFamily = detectProductFamily(normTitle);
+  if (queryFamily && titleFamily && queryFamily !== titleFamily) {
+    return { relevanceScore: 0.18, matchTier: 'drop' };
+  }
+
+  const stopWords = new Set([
+    'in', 'for', 'the', 'and', 'with', 'dar', 'es', 'salaam', 'tz', 'tzs', 'tanzania',
+    'new', 'used', 'clean', 'below', 'under', 'chini', 'ya', 'na', 'wa', 'za', 'kwa',
+    'natafuta', 'looking', 'want', 'need', 'buy', 'price', 'bei', 'plain', 'shop', 'store',
+    'ram', 'ssd', 'hdd', 'rom', 'storage', 'memory', 'processor', 'cpu', 'inch', 'inches',
+  ]);
+  const tokens = normQuery
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((t) => t.length >= 2 && !stopWords.has(t));
+
+  if (tokens.length === 0) return { relevanceScore: 0.7, matchTier: 'exact' };
+  const titleLower = normTitle.toLowerCase();
+  const hayLower = `${titleLower} ${normDesc.toLowerCase()}`;
+
+  const brandLookup = new Set(BRAND_SET);
+  const coreProductTokens = tokens.filter((t) => !PRODUCT_MODIFIER_WORDS.has(t) && !brandLookup.has(t));
+
+  let titleHits = 0;
+  let bodyHits = 0;
+  let coreTitleHits = 0;
+  let modelNumberMissed = false;
+
+  for (const tok of tokens) {
+    const isModelOrSpec =
+      /^\d{1,4}$/.test(tok) || /^[a-z]\d{1,3}$/.test(tok) || /^\d+(?:gb|tb)$/.test(tok);
+    if (hasTokenMatch(titleLower, tok)) {
+      titleHits += 1;
+      if (coreProductTokens.includes(tok)) coreTitleHits += 1;
+    } else if (hasTokenMatch(hayLower, tok)) {
+      bodyHits += 1;
+      if (isModelOrSpec) modelNumberMissed = true;
+    } else if (isModelOrSpec) {
+      modelNumberMissed = true;
+    }
+  }
+
+  const score = (titleHits + bodyHits * 0.45) / tokens.length;
+
+  // Strongly penalize accessories/spare parts when user asked for a main product
+  const asksForAccessory = /case|cover|charger|cable|pack|adapter|screen|protector|glass|battery|kioo|spare|part|frame|bag|sleeve|pouch|stand|pochi|mkoba|keyboard|mouse|laces|shoelace|insole/.test(
+    normQuery.toLowerCase(),
+  );
+  const isAccessory = /case|cover|charger|cable|battery pack|power bank|adapter|screen protector|tempered glass|incell|kioo|lcd|replacement|frame|bumper|shockproof|\bfor iphone\b|\bfor samsung\b|\bfor hp\b|\bfor dell\b|laptop bag|sleeve|pouch|cooling pad|docking station|shoelace|shoelaces|insole|insoles/.test(
+    titleLower,
+  );
+  if (!asksForAccessory && isAccessory) {
+    return { relevanceScore: Number((score * 0.2).toFixed(2)), matchTier: 'drop' };
+  }
+
+  // Broad / General Category Intelligence:
+  // When user types a broad term like "shoes", "laptop", "bag", "viatu", "simu", "black shoes", or "leather bag",
+  // match ALL genuine products in that product family (e.g. Nike Air Force 1 / Heels for "shoes", HP EliteBook / MacBook for "laptop")
+  // without requiring the literal generic word to appear in the title.
+  if (isBroadCategoryQuery(normQuery) && queryFamily && (titleFamily === queryFamily || detectProductFamily(hayLower) === queryFamily)) {
+    const modifierTokens = tokens.filter((t) => PRODUCT_MODIFIER_WORDS.has(t));
+    const modifierHits = modifierTokens.filter((t) => hasTokenMatch(hayLower, t)).length;
+    if (modifierTokens.length === 0) {
+      return { relevanceScore: 0.92, matchTier: 'exact' };
+    }
+    if (modifierHits === modifierTokens.length) {
+      return { relevanceScore: 0.94, matchTier: 'exact' };
+    }
+    if (modifierHits > 0) {
+      return { relevanceScore: 0.8, matchTier: 'close' };
+    }
+    return { relevanceScore: 0.72, matchTier: 'close' };
+  }
+
+  // If the query has core product nouns/models (not just colors/adjectives), at least one MUST appear in the title
+  if (coreProductTokens.length > 0 && coreTitleHits === 0) {
+    return { relevanceScore: Number((score * 0.35).toFixed(2)), matchTier: 'drop' };
+  }
+
+  const rounded = Number(Math.min(1, score).toFixed(2));
+  // Strict: "exact" requires EVERY non-stopword token from the user's description to match (100% coverage)
+  const totalMatched = titleHits + bodyHits;
+  if (totalMatched === tokens.length && titleHits >= Math.ceil(tokens.length * 0.75) && !modelNumberMissed) {
+    return { relevanceScore: rounded, matchTier: 'exact' };
+  }
+  // Strict Similar ("close"): must near-match the full description (>= 68% token coverage + core product matched in title)
+  if (rounded >= 0.68 && titleHits >= Math.max(1, Math.ceil(tokens.length * 0.5))) {
+    return { relevanceScore: rounded, matchTier: 'close' };
+  }
+  return { relevanceScore: rounded, matchTier: 'drop' };
+}
+
+export function buildSocialSearchLinks(
+  query: string,
+  extractedHandles: string[] = [],
+  suggestedIgQueries: string[] = [],
+  discoveredAccounts: SocialSearchLink[] = [],
+): SocialSearchLink[] {
+  const clean = query.trim();
+  if (!clean) return [];
+  const darQuery = `${clean} Dar es Salaam`;
+  const links: SocialSearchLink[] = [];
+  const seenUrls = new Set<string>();
+
+  const pushUnique = (item: SocialSearchLink) => {
+    if (seenUrls.has(item.url)) return;
+    seenUrls.add(item.url);
+    links.push(item);
+  };
+
+  // 1. Live Instagram & Facebook business accounts discovered via Serper web search
+  for (const acc of discoveredAccounts.slice(0, 5)) {
+    pushUnique(acc);
+  }
+
+  // 2. Real Instagram handles extracted from live listing descriptions
+  for (const handle of [...new Set(extractedHandles)].slice(0, 3)) {
+    const cleanHandle = handle.replace(/^@+/, '');
+    pushUnique({
+      platform: 'instagram',
+      label: `@${cleanHandle}`,
+      subtitle: 'Vendor account found in live listing',
+      url: `https://www.instagram.com/${encodeURIComponent(cleanHandle)}/`,
+      handle: `@${cleanHandle}`,
+    });
+  }
+
+  // 3. Targeted Dar es Salaam Instagram vendor keyword searches
+  const igTerms =
+    suggestedIgQueries.length > 0 ? suggestedIgQueries.slice(0, 1) : [`${clean} dar es salaam`];
+  for (const term of igTerms) {
+    pushUnique({
+      platform: 'instagram',
+      label: `IG: ${term}`,
+      subtitle: 'Search Dar es Salaam Instagram accounts',
+      url: `https://www.instagram.com/explore/search/keyword/?q=${encodeURIComponent(term)}`,
+    });
+  }
+
+  pushUnique({
+    platform: 'facebook',
+    label: 'Facebook Marketplace',
+    subtitle: `Dar es Salaam listings for "${clean}"`,
+    url: `https://www.facebook.com/marketplace/daressalaam/search/?query=${encodeURIComponent(clean)}`,
+  });
+  pushUnique({
+    platform: 'tiktok',
+    label: 'TikTok shops',
+    subtitle: 'Video reviews & sellers in Dar es Salaam',
+    url: `https://www.tiktok.com/search?q=${encodeURIComponent(darQuery)}`,
+  });
+
+  return links;
+}
+
+async function fetchJsonWithTimeout<T>(url: string, timeoutMs = 4000): Promise<T | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' },
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const FX_TO_TZS: Record<string, number> = {
+  USD: 2600,
+  EUR: 2850,
+  GBP: 3350,
+  KES: 20,
+};
+
+function parseTzsPriceFromText(text?: string): number {
+  if (!text) return 0;
+  // Match TZS/TSh/TSH prefixed prices or /= suffixed Tanzanian prices
+  const patterns = [
+    /(?:tzs|tsh|tshs|sh)\s*\.?\s*([\d,]+(?:\.\d+)?)/i,
+    /([\d,]{4,})\s*(?:\/=|tzs|tsh)/i,
+  ];
+  for (const re of patterns) {
+    const m = text.match(re);
+    if (m?.[1]) {
+      const val = Math.round(Number(m[1].replace(/,/g, '')));
+      if (val >= 5000 && val <= 100_000_000) return val;
+    }
+  }
+  return 0;
+}
+
+export function parsePriceToTzs(text?: string): { priceTzs: number; originalPriceLabel?: string } {
+  if (!text) return { priceTzs: 0 };
+  const tzs = parseTzsPriceFromText(text);
+  if (tzs > 0) return { priceTzs: tzs };
+
+  const fxPatterns: { currency: keyof typeof FX_TO_TZS; regex: RegExp; symbol: string }[] = [
+    { currency: 'USD', regex: /(?:US\$|\$|USD\s*)([\d,]+(?:\.\d{1,2})?)/i, symbol: '$' },
+    { currency: 'EUR', regex: /(?:€|EUR\s*)([\d,]+(?:\.\d{1,2})?)/i, symbol: '€' },
+    { currency: 'GBP', regex: /(?:£|GBP\s*)([\d,]+(?:\.\d{1,2})?)/i, symbol: '£' },
+    { currency: 'KES', regex: /(?:KShs?|KES)\s*\.?\s*([\d,]+(?:\.\d{1,2})?)/i, symbol: 'KSh ' },
+  ];
+
+  for (const { currency, regex, symbol } of fxPatterns) {
+    const m = text.match(regex);
+    if (m?.[1]) {
+      const amount = Number(m[1].replace(/,/g, ''));
+      if (amount >= 5 && amount <= 1_000_000) {
+        const approxTzs = Math.round((amount * FX_TO_TZS[currency]) / 1000) * 1000;
+        if (approxTzs >= 5000 && approxTzs <= 100_000_000) {
+          return {
+            priceTzs: approxTzs,
+            originalPriceLabel: `${symbol}${m[1]} (est. TZS)`,
+          };
+        }
+      }
+    }
+  }
+
+  return { priceTzs: 0 };
+}
+
+function getDomainLabel(urlStr: string): string {
+  try {
+    const host = new URL(urlStr).hostname.replace(/^www\./i, '');
+    return host;
+  } catch {
+    return 'Web Store';
+  }
+}
+
+function extractInstagramAccountFromUrl(urlStr: string): string | undefined {
+  try {
+    const u = new URL(urlStr);
+    if (!u.hostname.includes('instagram.com')) return undefined;
+    const seg = u.pathname.split('/').filter(Boolean)[0];
+    if (!seg) return undefined;
+    const reserved = new Set(['p', 'reel', 'reels', 'explore', 'tags', 'stories', 'accounts', 'tv', 'popular']);
+    if (reserved.has(seg.toLowerCase())) return undefined;
+    return `@${seg}`;
+  } catch {
+    return undefined;
+  }
+}
+
+async function callSerper<T>(endpoint: 'search' | 'shopping', body: Record<string, unknown>): Promise<T | null> {
+  const apiKey = process.env.SERPER_API_KEY?.trim();
+  if (!apiKey) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 7000);
+  try {
+    const res = await fetch(`https://google.serper.dev/${endpoint}`, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        'X-API-KEY': apiKey,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+interface SerperShoppingItem {
+  title?: string;
+  source?: string;
+  link?: string;
+  price?: string;
+  imageUrl?: string;
+  rating?: number;
+  ratingCount?: number;
+  delivery?: string;
+}
+
+async function searchSerperShopping(query: string, matchAgainst: string): Promise<LiveVendorMatch[]> {
+  const [tzShop, globalShop] = await Promise.all([
+    callSerper<{ shopping?: SerperShoppingItem[] }>('shopping', {
+      q: query,
+      gl: 'tz',
+      hl: 'en',
+      num: 10,
+    }),
+    callSerper<{ shopping?: SerperShoppingItem[] }>('shopping', {
+      q: query,
+      gl: 'us',
+      hl: 'en',
+      num: 8,
+    }),
+  ]);
+  const items = [...(tzShop?.shopping ?? []), ...(globalShop?.shopping ?? [])];
+  const out: LiveVendorMatch[] = [];
+  const seenLinks = new Set<string>();
+
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (!item.title || !item.link || seenLinks.has(item.link)) continue;
+    seenLinks.add(item.link);
+    const { priceTzs: price, originalPriceLabel } = parsePriceToTzs(item.price);
+    if (price <= 0) continue;
+
+    const title = decodeHtml(item.title);
+    const { relevanceScore, matchTier } = computeRelevanceAndTier(matchAgainst, title, item.source ?? '');
+    if (matchTier === 'drop') continue;
+
+    const storeName = item.source?.trim() || getDomainLabel(item.link);
+    const sellerId = `shop-${storeName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+    const isGlobal = Boolean(originalPriceLabel);
+
+    out.push({
+      listing: {
+        id: `gshop-${i}-${price}`,
+        sellerId,
+        categoryId: inferCategoryId('', title),
+        vertical: 'product',
+        title,
+        description: `${title} available at ${storeName}${originalPriceLabel ? ` · Listed at ${originalPriceLabel}` : ''}${item.delivery ? ` · ${item.delivery}` : ''}`,
+        basePriceTzs: price,
+        status: 'active',
+        source: 'ai_assisted',
+        colors: [],
+        sizes: [],
+        stockQty: 3,
+        imageUrls: item.imageUrl ? [item.imageUrl] : [],
+        deliveryFeeTzs: 0,
+        sourceUrl: item.link,
+        sourcePlatform: 'web',
+        sourceLabel: storeName,
+        condition: 'New',
+        photosCount: item.imageUrl ? 1 : 0,
+        specsSummary: [
+          `Store: ${storeName}`,
+          ...(originalPriceLabel ? [originalPriceLabel] : []),
+          ...(item.delivery ? [item.delivery] : []),
+        ].slice(0, 4),
+        authenticityScore: item.rating && item.rating >= 4.2 ? 86 : 78,
+        trustSignals: [
+          `Google Shopping · ${storeName}`,
+          isGlobal ? 'Global online retailer' : 'Indexed online store',
+        ],
+        relevanceScore,
+        matchTier,
+      },
+      seller: {
+        id: sellerId,
+        shopName: storeName,
+        slug: sellerId,
+        district: isGlobal ? 'Online (Global)' : 'Dar es Salaam',
+        whatsappNumber: '',
+        verificationStatus: 'verified',
+        ratingAvg: item.rating ?? 4.6,
+      },
+    });
+  }
+  return enrichWebMatchesFromPageMeta(out);
+}
+
+interface SerperOrganicItem {
+  title?: string;
+  link?: string;
+  displayedLink?: string;
+  snippet?: string;
+  priceRange?: string;
+  currency?: string;
+  price?: number;
+  imageUrl?: string;
+  rating?: number;
+}
+
+function resolveSerperDomain(link: string, displayedLink?: string): string {
+  const linkDomain = getDomainLabel(link).toLowerCase();
+  if (linkDomain !== 'google.com' && !linkDomain.endsWith('.google.com')) {
+    return linkDomain;
+  }
+  if (displayedLink) {
+    const firstPart = displayedLink.split(/[›\s]/)[0]?.trim() ?? '';
+    if (firstPart) {
+      const normalized = /^https?:\/\//i.test(firstPart) ? firstPart : `https://${firstPart}`;
+      const dispDomain = getDomainLabel(normalized).toLowerCase();
+      if (dispDomain && dispDomain !== 'web store' && !dispDomain.includes('google.com')) {
+        return dispDomain;
+      }
+    }
+  }
+  return linkDomain;
+}
+
+function buildHumanSearchQuery(normalized: string): string {
+  return normalized
+    .replace(/\bultra([3579])\b/gi, 'Core Ultra $1')
+    .replace(/\b(ram|ssd|hdd|rom|storage|memory|processor|cpu)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function buildShortModelQuery(humanQuery: string): string {
+  const words = humanQuery
+    .replace(/\b(new|used|clean|original|dar|es|salaam|tz|tzs|tanzania|below|under|chini|ya|\d+(?:gb|tb))\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  return words.slice(0, 3).join(' ') || humanQuery;
+}
+
+const NON_COMMERCE_DOMAINS = [
+  'google.com', 'youtube.com', 'wikipedia.org', 'reddit.com', 'quora.com',
+  'pinterest.com', 'tiktok.com', 'linkedin.com', 'medium.com', 'x.com', 'twitter.com',
+  'facebook.com', 'instagram.com', 'jiji.co.tz',
+  'gsmarena.com', 'notebookcheck.net', 'cnet.com', 'techradar.com', 'theverge.com',
+  'tomshardware.com', 'pcmag.com', 'rtings.com', 'manualslib.com',
+  'support.hp.com', 'support.apple.com', 'support.dell.com', 'support.lenovo.com',
+];
+
+/**
+ * Lightweight product page metadata extractor (JSON-LD Product + OpenGraph)
+ * so .co.tz and Tanzania web store results missing a snippet price or image
+ * get enriched into full photo + TZS price cards inside ITAFUTE.
+ */
+export function extractProductMetaFromHtml(html: string): { priceTzs: number; imageUrl?: string } {
+  let priceTzs = 0;
+  let imageUrl: string | undefined;
+
+  // 1. JSON-LD Product schema
+  const ldMatches = html.matchAll(/<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi);
+  for (const m of ldMatches) {
+    try {
+      const parsed = JSON.parse(m[1].trim());
+      const nodes = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray(parsed?.['@graph'])
+          ? parsed['@graph']
+          : [parsed];
+      for (const node of nodes) {
+        if (!node || typeof node !== 'object') continue;
+        const typeStr = String(node['@type'] ?? '').toLowerCase();
+        if (!typeStr.includes('product')) continue;
+        if (!imageUrl) {
+          if (typeof node.image === 'string') imageUrl = node.image;
+          else if (Array.isArray(node.image) && typeof node.image[0] === 'string') imageUrl = node.image[0];
+          else if (node.image?.url) imageUrl = String(node.image.url);
+        }
+        const offers = Array.isArray(node.offers) ? node.offers[0] : node.offers;
+        if (offers && !priceTzs) {
+          const rawPrice = Number(String(offers.price ?? offers.lowPrice ?? '').replace(/[^\d.]/g, ''));
+          const currency = String(offers.priceCurrency ?? 'TZS').toUpperCase();
+          if (rawPrice > 0) {
+            priceTzs =
+              currency === 'USD'
+                ? Math.round(rawPrice * 2650)
+                : currency === 'KES'
+                  ? Math.round(rawPrice * 20)
+                  : Math.round(rawPrice);
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed JSON-LD blocks
+    }
+  }
+
+  // 2. OpenGraph / Meta tags fallback
+  if (!imageUrl) {
+    const ogImg =
+      html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i)?.[1] ??
+      html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i)?.[1];
+    if (ogImg && /^https?:\/\//i.test(ogImg)) imageUrl = ogImg;
+  }
+  if (!priceTzs) {
+    const metaPrice =
+      html.match(/<meta[^>]+property=["'](?:product:price:amount|og:price:amount)["'][^>]+content=["']([^"']+)["']/i)?.[1] ??
+      html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["'](?:product:price:amount|og:price:amount)["']/i)?.[1];
+    const metaCurr =
+      html.match(/<meta[^>]+property=["'](?:product:price:currency|og:price:currency)["'][^>]+content=["']([^"']+)["']/i)?.[1] ??
+      'TZS';
+    if (metaPrice) {
+      const n = Number(metaPrice.replace(/[^\d.]/g, ''));
+      if (n > 0) {
+        priceTzs = metaCurr.toUpperCase() === 'USD' ? Math.round(n * 2650) : Math.round(n);
+      }
+    }
+  }
+
+  return { priceTzs, imageUrl };
+}
+
+async function enrichWebMatchesFromPageMeta(matches: LiveVendorMatch[]): Promise<LiveVendorMatch[]> {
+  const toEnrich = matches
+    .filter(
+      (m) =>
+        m.listing.sourceUrl &&
+        (m.listing.basePriceTzs <= 0 || m.listing.imageUrls.length === 0) &&
+        /\.(co\.tz|tz)\b|impala\.|ubuy\.|kupatana\.|kikuu\./i.test(m.listing.sourceUrl),
+    )
+    .slice(0, 6);
+
+  if (toEnrich.length === 0) return matches;
+
+  await Promise.allSettled(
+    toEnrich.map(async (item) => {
+      try {
+        const res = await fetch(item.listing.sourceUrl!, {
+          headers: { 'User-Agent': USER_AGENT, Accept: 'text/html' },
+          signal: AbortSignal.timeout(2500),
+        });
+        if (!res.ok) return;
+        const html = (await res.text()).slice(0, 120_000);
+        const meta = extractProductMetaFromHtml(html);
+        if (item.listing.basePriceTzs <= 0 && meta.priceTzs >= 1000) {
+          item.listing.basePriceTzs = meta.priceTzs;
+        }
+        if (item.listing.imageUrls.length === 0 && meta.imageUrl) {
+          item.listing.imageUrls = [meta.imageUrl];
+          item.listing.photosCount = 1;
+        }
+      } catch {
+        // Ignore slow or blocked product pages
+      }
+    }),
+  );
+
+  return matches;
+}
+
+async function searchSerperTzWeb(query: string, matchAgainst: string): Promise<LiveVendorMatch[]> {
+  const shortQuery = buildShortModelQuery(query);
+  // Run 5 parallel Tanzania-wide web & marketplace discovery channels
+  const [coTzData, tzMarketplacesData, tzProductPagesData, tzRetailComData, globalWebData] = await Promise.all([
+    // 1. All .co.tz and .tz online stores nationwide (Dar, Arusha, Mwanza, Dodoma, Zanzibar, Mbeya)
+    callSerper<{ organic?: SerperOrganicItem[] }>('search', {
+      q: `${shortQuery} (site:.co.tz OR site:.tz) -site:jiji.co.tz`,
+      gl: 'tz',
+      hl: 'en',
+      num: 20,
+    }),
+    // 2. Major Tanzanian online marketplaces & classifieds
+    callSerper<{ organic?: SerperOrganicItem[] }>('search', {
+      q: `${shortQuery} (site:impala.co.tz OR site:ubuy.co.tz OR site:kupatana.com OR site:tz.kikuu.com OR site:kariakoomarket.co.tz OR site:zoomtanzania.net OR site:sokosupa.co.tz OR site:pigiame.co.tz)`,
+      gl: 'tz',
+      hl: 'en',
+      num: 15,
+    }),
+    // 3. Direct WooCommerce & Shopify product pages across all .co.tz domains
+    callSerper<{ organic?: SerperOrganicItem[] }>('search', {
+      q: `${shortQuery} site:.co.tz (inurl:/product/ OR inurl:/products/ OR inurl:/shop/) -site:jiji.co.tz`,
+      gl: 'tz',
+      hl: 'en',
+      num: 15,
+    }),
+    // 4. Tanzanian .com online stores (priced in TZS/TSh across Tanzania)
+    callSerper<{ organic?: SerperOrganicItem[] }>('search', {
+      q: `${query} (Tanzania OR "Dar es Salaam" OR Arusha OR Mwanza) (TZS OR TSh OR bei OR shop) -site:jiji.co.tz -site:instagram.com -site:facebook.com -site:tiktok.com -site:youtube.com`,
+      gl: 'tz',
+      hl: 'en',
+      num: 15,
+    }),
+    // 5. Regional & global open-web stores
+    callSerper<{ organic?: SerperOrganicItem[] }>('search', {
+      q: `${query} buy OR shop OR price -site:jiji.co.tz -site:instagram.com -site:facebook.com -site:tiktok.com -site:youtube.com -site:wikipedia.org -site:reddit.com -site:quora.com`,
+      hl: 'en',
+      num: 10,
+    }),
+  ]);
+
+  const items = [
+    ...(coTzData?.organic ?? []),
+    ...(tzMarketplacesData?.organic ?? []),
+    ...(tzProductPagesData?.organic ?? []),
+    ...(tzRetailComData?.organic ?? []),
+    ...(globalWebData?.organic ?? []),
+  ];
+  const out: LiveVendorMatch[] = [];
+  const seenKeys = new Set<string>();
+
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (!item.title || !item.link) continue;
+    const domain = resolveSerperDomain(item.link, item.displayedLink);
+    if (NON_COMMERCE_DOMAINS.some((blocked) => domain === blocked || domain.endsWith(`.${blocked}`))) {
+      continue;
+    }
+
+    const title = decodeHtml(item.title);
+    const dedupKey = `${domain}|${title.toLowerCase().slice(0, 60)}`;
+    if (seenKeys.has(dedupKey)) continue;
+    seenKeys.add(dedupKey);
+
+    const combinedText = `${item.title} ${item.priceRange ?? ''} ${item.snippet ?? ''}`;
+    let price = 0;
+    let originalPriceLabel: string | undefined;
+    if (item.currency === 'TZS' && typeof item.price === 'number' && item.price >= 5000) {
+      price = Math.round(item.price);
+    } else if (item.currency && FX_TO_TZS[item.currency] && typeof item.price === 'number' && item.price >= 5) {
+      price = Math.round((item.price * FX_TO_TZS[item.currency]) / 1000) * 1000;
+      originalPriceLabel = `${item.currency} ${item.price} (est. TZS)`;
+    } else {
+      const parsedPrice = parsePriceToTzs(combinedText);
+      price = parsedPrice.priceTzs;
+      originalPriceLabel = parsedPrice.originalPriceLabel;
+    }
+
+    const desc = decodeHtml(item.snippet ?? title);
+    const { relevanceScore, matchTier } = computeRelevanceAndTier(matchAgainst, title, desc);
+    if (matchTier === 'drop') continue;
+
+    // Keep .co.tz and high-relevance global product pages even when Google's snippet omitted the price
+    const isCoTz = domain.endsWith('.co.tz') || domain.endsWith('.tz');
+    if (price <= 0 && !isCoTz && relevanceScore < 0.68 && matchTier !== 'exact') continue;
+
+    const { district, ward } = isCoTz
+      ? normalizeDistrict(combinedText)
+      : { district: originalPriceLabel ? 'Online (Global)' : 'Online Store', ward: undefined };
+    const tzPhone = extractTzPhone(desc);
+    const sellerId = `web-${domain.replace(/[^a-z0-9]+/g, '-')}`;
+
+    out.push({
+      listing: {
+        id: `tzweb-${i}-${domain.slice(0, 8)}-${price}`,
+        sellerId,
+        categoryId: inferCategoryId('', title),
+        vertical: 'product',
+        title,
+        description: desc,
+        basePriceTzs: price,
+        status: 'active',
+        source: 'ai_assisted',
+        colors: [],
+        sizes: [],
+        stockQty: 2,
+        imageUrls: item.imageUrl ? [item.imageUrl] : [],
+        deliveryFeeTzs: 0,
+        sourceUrl: item.link,
+        sourcePlatform: 'web',
+        sourceLabel: domain,
+        photosCount: item.imageUrl ? 1 : 0,
+        specsSummary: [
+          `Website: ${domain}`,
+          ...(originalPriceLabel ? [originalPriceLabel] : price <= 0 ? ['Live price on website'] : []),
+        ],
+        authenticityScore: isCoTz ? 84 : 78,
+        trustSignals: [
+          `Live website · ${domain}`,
+          isCoTz ? 'Tanzania .co.tz store' : 'Online retailer',
+        ],
+        relevanceScore,
+        matchTier,
+      },
+      seller: {
+        id: sellerId,
+        shopName: domain,
+        slug: sellerId,
+        district,
+        ward,
+        whatsappNumber: tzPhone,
+        verificationStatus: isCoTz ? 'verified' : 'pending',
+        ratingAvg: item.rating ?? 4.6,
+      },
+    });
+  }
+  return enrichWebMatchesFromPageMeta(out);
+}
+
+async function searchSerperSocialVendors(
+  query: string,
+  matchAgainst: string,
+): Promise<{ matches: LiveVendorMatch[]; accounts: SocialSearchLink[] }> {
+  const shortQuery = buildShortModelQuery(query);
+  const [tzSocial, globalSocial] = await Promise.all([
+    callSerper<{ organic?: SerperOrganicItem[] }>('search', {
+      q: `${shortQuery} Tanzania (site:instagram.com OR site:facebook.com)`,
+      gl: 'tz',
+      hl: 'en',
+      num: 10,
+    }),
+    callSerper<{ organic?: SerperOrganicItem[] }>('search', {
+      q: `${query} (site:instagram.com OR site:facebook.com)`,
+      gl: 'tz',
+      hl: 'en',
+      num: 8,
+    }),
+  ]);
+  const items = [...(tzSocial?.organic ?? []), ...(globalSocial?.organic ?? [])];
+  const matches: LiveVendorMatch[] = [];
+  const accounts: SocialSearchLink[] = [];
+  const seenSocial = new Set<string>();
+
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (!item.title || !item.link) continue;
+    const domain = resolveSerperDomain(item.link, item.displayedLink);
+    const isIg = domain.includes('instagram.com') || item.link.includes('instagram.com');
+    const isFb = domain.includes('facebook.com') || item.link.includes('facebook.com');
+    if (!isIg && !isFb) continue;
+
+    const title = decodeHtml(item.title);
+    const desc = decodeHtml(item.snippet ?? title);
+    const dedupKey = `${isIg ? 'ig' : 'fb'}|${title.toLowerCase().slice(0, 50)}`;
+    if (seenSocial.has(dedupKey)) continue;
+    seenSocial.add(dedupKey);
+
+    // Drop social posts that clearly contradict the user's requested specs (e.g. Ultra 5 or Celeron when Ultra 7 requested)
+    if (hasSpecConflict(matchAgainst, title, desc)) continue;
+
+    const igHandle =
+      extractInstagramAccountFromUrl(item.link) ??
+      extractInstagramAccountFromUrl(item.displayedLink?.split(/[›\s]/)[0] ?? '') ??
+      extractInstagramHandle(`${title} ${desc}`);
+    const tzPhone = extractTzPhone(desc);
+
+    if (isIg) {
+      const label = igHandle || title.split(/[•|\-–(]/)[0].trim().slice(0, 36);
+      accounts.push({
+        platform: 'instagram',
+        label,
+        subtitle: desc.slice(0, 72) || 'Instagram business post',
+        url: item.link,
+        handle: igHandle,
+      });
+    } else if (isFb) {
+      const label = title.split(/[|\-–]/)[0].trim().slice(0, 36);
+      accounts.push({
+        platform: 'facebook',
+        label,
+        subtitle: desc.slice(0, 72) || 'Facebook shop post',
+        url: item.link,
+      });
+    }
+
+    // Include matching Instagram/Facebook posts with a price (TZS or USD/etc.) directly in vendor comparison
+    const { priceTzs: price, originalPriceLabel } = parsePriceToTzs(`${title} ${desc}`);
+    const { relevanceScore, matchTier } = computeRelevanceAndTier(matchAgainst, title, desc);
+    if (matchTier !== 'drop' && (price > 0 || matchTier === 'exact')) {
+      const { district, ward } = normalizeDistrict(`${title} ${desc}`);
+      const shopName = isIg ? igHandle || 'Instagram Shop' : title.split(/[|\-–]/)[0].trim().slice(0, 32);
+      const sellerId = `${isIg ? 'ig' : 'fb'}-${i}-${price}`;
+      const isReelUrl = isIg && /\/reels?\//i.test(item.link);
+      matches.push({
+        listing: {
+          id: `soc-${i}-${price}`,
+          sellerId,
+          categoryId: inferCategoryId('', title),
+          vertical: 'product',
+          title: title.slice(0, 90),
+          description: desc,
+          basePriceTzs: price,
+          status: 'active',
+          source: isIg ? 'instagram' : 'ai_assisted',
+          colors: [],
+          sizes: [],
+          stockQty: 1,
+          imageUrls: item.imageUrl ? [item.imageUrl] : [],
+          deliveryFeeTzs: 0,
+          mediaType: isReelUrl ? 'reel' : 'image',
+          videoPermalink: isReelUrl ? item.link : undefined,
+          sourceUrl: item.link,
+          sourcePlatform: isIg ? 'instagram' : 'facebook',
+          sourceLabel: isIg ? 'Instagram' : 'Facebook',
+          photosCount: item.imageUrl ? 1 : 0,
+          specsSummary: [
+            isIg ? `Instagram: ${shopName}` : `Facebook: ${shopName}`,
+            ...(originalPriceLabel ? [originalPriceLabel] : price <= 0 ? ['Live price in post'] : []),
+          ],
+          authenticityScore: tzPhone ? 76 : 68,
+          trustSignals: [
+            isIg ? 'Live Instagram seller' : 'Live Facebook shop',
+            ...(tzPhone ? ['Phone listed in post'] : []),
+          ],
+          relevanceScore,
+          matchTier,
+        },
+        seller: {
+          id: sellerId,
+          shopName,
+          slug: sellerId,
+          district,
+          ward,
+          instagramHandle: igHandle,
+          whatsappNumber: tzPhone,
+          verificationStatus: 'pending',
+          ratingAvg: 4.5,
+        },
+      });
+    }
+  }
+
+  return { matches, accounts };
+}
+
+interface JijiAdvert {
+  id?: number;
+  title?: string;
+  short_description?: string;
+  price_obj?: { value?: number };
+  region_name?: string;
+  region_item_text?: string;
+  category_slug?: string;
+  category_name?: string;
+  url?: string;
+  image_obj?: { url?: string };
+  images_count?: number;
+  is_inspected?: boolean;
+  badge_info?: { label?: string; slug?: string };
+  attrs?: { name?: string; value?: string | number | null }[];
+  user_id?: number;
+}
+
+async function searchJijiTz(query: string, matchAgainst: string): Promise<LiveVendorMatch[]> {
+  const [p1, p2] = await Promise.all([
+    fetchJsonWithTimeout<{ adverts_list?: { adverts?: JijiAdvert[] } }>(
+      `https://jiji.co.tz/api_web/v1/listing?query=${encodeURIComponent(query)}&page=1`,
+      4000,
+    ),
+    fetchJsonWithTimeout<{ adverts_list?: { adverts?: JijiAdvert[] } }>(
+      `https://jiji.co.tz/api_web/v1/listing?query=${encodeURIComponent(query)}&page=2`,
+      4000,
+    ),
+  ]);
+  const adverts = [...(p1?.adverts_list?.adverts ?? []), ...(p2?.adverts_list?.adverts ?? [])];
+  const out: LiveVendorMatch[] = [];
+
+  for (const ad of adverts.slice(0, 28)) {
+    const price = Number(ad.price_obj?.value ?? 0);
+    if (!ad.title || price <= 0) continue;
+
+    const regionText = ad.region_item_text ?? ad.region_name ?? 'Dar es Salaam';
+    const { district, ward } = normalizeDistrict(regionText);
+    const title = decodeHtml(ad.title);
+    const desc = decodeHtml(ad.short_description ?? title);
+    const { relevanceScore, matchTier } = computeRelevanceAndTier(matchAgainst, title, desc);
+    if (matchTier === 'drop') continue;
+
+    const igHandle = extractInstagramHandle(`${title} ${desc}`);
+    const tzPhone = extractTzPhone(desc);
+
+    const specs: string[] = [];
+    let condition: string | undefined;
+    for (const attr of ad.attrs ?? []) {
+      if (!attr.name || attr.value === null || attr.value === undefined || attr.value === '') continue;
+      const valStr = String(attr.value).trim();
+      if (attr.name.toLowerCase() === 'condition') condition = valStr;
+      specs.push(`${attr.name}: ${valStr}`);
+    }
+
+    const photosCount = Number(ad.images_count ?? (ad.image_obj?.url ? 1 : 0));
+    const badgeLabel = ad.badge_info?.label;
+    const isVerifiedTier = Boolean(badgeLabel || ad.is_inspected);
+
+    let baseScore = 48;
+    const signals: string[] = [];
+    if (badgeLabel) {
+      baseScore += 18;
+      signals.push(`${badgeLabel} shop`);
+    }
+    if (ad.is_inspected) {
+      baseScore += 12;
+      signals.push('Inspected listing');
+    }
+    if (photosCount >= 3) {
+      baseScore += 10;
+      signals.push(`${photosCount} real photos`);
+    } else if (photosCount >= 1) {
+      baseScore += 5;
+    }
+    if (condition) baseScore += 5;
+    if (ward) baseScore += 4;
+
+    const fullUrl = ad.url
+      ? ad.url.startsWith('http')
+        ? ad.url
+        : `https://jiji.co.tz${ad.url}`
+      : undefined;
+
+    const sellerId = `jiji-sel-${ad.user_id ?? ad.id}`;
+    const shopLabel = igHandle
+      ? igHandle
+      : badgeLabel
+        ? `Jiji ${badgeLabel} · ${ward ?? district}`
+        : `Jiji · ${ward ?? district}`;
+
+    out.push({
+      listing: {
+        id: `jiji-${ad.id}`,
+        sellerId,
+        categoryId: inferCategoryId(ad.category_slug ?? ad.category_name, title),
+        vertical: 'product',
+        title,
+        description: desc,
+        basePriceTzs: price,
+        status: 'active',
+        source: 'ai_assisted',
+        colors: [],
+        sizes: [],
+        stockQty: 1,
+        imageUrls: ad.image_obj?.url ? [ad.image_obj.url] : [],
+        deliveryFeeTzs: 0,
+        sourceUrl: fullUrl,
+        sourcePlatform: 'jiji',
+        sourceLabel: 'Jiji TZ',
+        condition,
+        photosCount,
+        specsSummary: specs.slice(0, 4),
+        authenticityScore: baseScore,
+        trustSignals: signals,
+        relevanceScore,
+        matchTier,
+      },
+      seller: {
+        id: sellerId,
+        shopName: shopLabel,
+        slug: sellerId,
+        district,
+        ward,
+        instagramHandle: igHandle,
+        whatsappNumber: tzPhone,
+        verificationStatus: isVerifiedTier ? 'verified' : 'pending',
+        ratingAvg: isVerifiedTier ? 4.7 : 4.3,
+      },
+    });
+  }
+  return out;
+}
+
+interface ShopifyProduct {
+  id?: number | string;
+  title?: string;
+  price?: string | number;
+  url?: string;
+  image?: string;
+  body?: string;
+  vendor?: string;
+  type?: string;
+  available?: boolean;
+}
+
+async function searchShopifyStore(config: {
+  platform: SourcePlatform;
+  storeName: string;
+  baseUrl: string;
+  district: string;
+  ward: string;
+  query: string;
+  matchAgainst: string;
+}): Promise<LiveVendorMatch[]> {
+  const url = `${config.baseUrl}/search/suggest.json?q=${encodeURIComponent(config.query)}&resources[type]=product&resources[limit]=10`;
+  const data = await fetchJsonWithTimeout<{
+    resources?: { results?: { products?: ShopifyProduct[] } };
+  }>(url, 6000);
+  const products = data?.resources?.results?.products ?? [];
+  const out: LiveVendorMatch[] = [];
+
+  for (const p of products) {
+    const price = Math.round(Number(p.price ?? 0));
+    if (!p.title || price <= 0) continue;
+    const title = decodeHtml(p.title);
+    const desc = decodeHtml(p.body ?? p.title);
+    const { relevanceScore, matchTier } = computeRelevanceAndTier(config.matchAgainst, title, desc);
+    if (matchTier === 'drop') continue;
+
+    const fullUrl = p.url
+      ? p.url.startsWith('http')
+        ? p.url
+        : `${config.baseUrl}${p.url.split('?')[0]}`
+      : config.baseUrl;
+
+    const specs: string[] = ['Condition: New', `Store: ${config.storeName}`];
+    if (p.vendor) specs.push(`Brand: ${p.vendor}`);
+
+    out.push({
+      listing: {
+        id: `${config.platform}-${p.id ?? title.slice(0, 12)}`,
+        sellerId: `store-${config.platform}`,
+        categoryId: inferCategoryId(p.type, title),
+        vertical: 'product',
+        title,
+        description: desc,
+        brand: p.vendor || undefined,
+        basePriceTzs: price,
+        status: 'active',
+        source: 'ai_assisted',
+        colors: [],
+        sizes: [],
+        stockQty: p.available === false ? 0 : 5,
+        imageUrls: p.image ? [p.image] : [],
+        deliveryFeeTzs: 0,
+        sourceUrl: fullUrl,
+        sourcePlatform: config.platform,
+        sourceLabel: config.storeName,
+        condition: 'New',
+        photosCount: p.image ? 1 : 0,
+        specsSummary: specs.slice(0, 4),
+        authenticityScore: 80,
+        trustSignals: [`Official ${config.storeName} store`, 'Brand new retail stock'],
+        relevanceScore,
+        matchTier,
+      },
+      seller: {
+        id: `store-${config.platform}`,
+        shopName: config.storeName,
+        slug: config.platform,
+        district: config.district,
+        ward: config.ward,
+        whatsappNumber: '',
+        verificationStatus: 'verified',
+        ratingAvg: 4.8,
+      },
+    });
+  }
+  return out;
+}
+
+interface WooProduct {
+  id?: number;
+  name?: string;
+  permalink?: string;
+  short_description?: string;
+  description?: string;
+  is_in_stock?: boolean;
+  prices?: {
+    price?: string;
+    regular_price?: string;
+    currency_code?: string;
+    currency_minor_unit?: number;
+  };
+  images?: { src?: string }[];
+  categories?: { slug?: string; name?: string }[];
+}
+
+async function searchWooStore(config: {
+  platform: SourcePlatform;
+  storeName: string;
+  baseUrl: string;
+  district: string;
+  ward: string;
+  query: string;
+  matchAgainst: string;
+}): Promise<LiveVendorMatch[]> {
+  const url = `${config.baseUrl}/wp-json/wc/store/v1/products?search=${encodeURIComponent(config.query)}&per_page=10`;
+  const products = await fetchJsonWithTimeout<WooProduct[]>(url, 6000);
+  if (!Array.isArray(products)) return [];
+  const out: LiveVendorMatch[] = [];
+
+  for (const p of products) {
+    const rawPrice = Number(p.prices?.price ?? 0);
+    const minorUnit = Number(p.prices?.currency_minor_unit ?? 0);
+    const price = minorUnit > 0 ? Math.round(rawPrice / 10 ** minorUnit) : Math.round(rawPrice);
+    if (!p.name || price <= 0) continue;
+    if (p.prices?.currency_code && p.prices.currency_code !== 'TZS') continue;
+
+    const title = decodeHtml(p.name);
+    const desc = decodeHtml(p.short_description || p.description || title);
+    const { relevanceScore, matchTier } = computeRelevanceAndTier(config.matchAgainst, title, desc);
+    if (matchTier === 'drop') continue;
+
+    const images = (p.images ?? []).map((i) => i.src).filter((s): s is string => Boolean(s));
+    const catSlug = p.categories?.[0]?.slug ?? p.categories?.[0]?.name;
+
+    const specs: string[] = ['Condition: New', `Store: ${config.storeName}`];
+    if (p.is_in_stock !== false) specs.push('In stock online');
+
+    out.push({
+      listing: {
+        id: `${config.platform}-${p.id}`,
+        sellerId: `store-${config.platform}`,
+        categoryId: inferCategoryId(catSlug, title),
+        vertical: 'product',
+        title,
+        description: desc,
+        basePriceTzs: price,
+        status: 'active',
+        source: 'ai_assisted',
+        colors: [],
+        sizes: [],
+        stockQty: p.is_in_stock === false ? 0 : 5,
+        imageUrls: images.slice(0, 3),
+        deliveryFeeTzs: 0,
+        sourceUrl: p.permalink || config.baseUrl,
+        sourcePlatform: config.platform,
+        sourceLabel: config.storeName,
+        condition: 'New',
+        photosCount: images.length,
+        specsSummary: specs.slice(0, 4),
+        authenticityScore: images.length >= 2 ? 84 : 78,
+        trustSignals: [`Official ${config.storeName} store`, 'Brand new retail stock'],
+        relevanceScore,
+        matchTier,
+      },
+      seller: {
+        id: `store-${config.platform}`,
+        shopName: config.storeName,
+        slug: config.platform,
+        district: config.district,
+        ward: config.ward,
+        whatsappNumber: '',
+        verificationStatus: 'verified',
+        ratingAvg: 4.7,
+      },
+    });
+  }
+  return out;
+}
+
+function computeMedian(values: number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0 ? Math.round((sorted[mid - 1] + sorted[mid]) / 2) : sorted[mid];
+}
+
+function enrichAuthenticityAndDeals(items: LiveVendorMatch[]): LiveVendorMatch[] {
+  const prices = items.map((i) => i.listing.basePriceTzs).filter((p) => p > 0);
+  const median = computeMedian(prices);
+
+  return items.map((entry) => {
+    const price = entry.listing.basePriceTzs;
+    const signals: string[] = [...(entry.listing.trustSignals ?? [])];
+    let score = entry.listing.authenticityScore ?? 58;
+
+    let deltaPct = 0;
+    let dealLabel: LiveVendorMatch['listing']['dealLabel'] = 'fair_price';
+
+    if (median > 0 && price > 0) {
+      deltaPct = Math.round(((price - median) / median) * 100);
+      if (deltaPct <= -45) {
+        dealLabel = 'verify_price';
+        score -= 14;
+        signals.push('Price far below market — verify in person');
+      } else if (deltaPct <= -8) {
+        dealLabel = 'great_deal';
+        score += 12;
+        signals.push(`${Math.abs(deltaPct)}% below live average`);
+      } else if (deltaPct <= 15) {
+        dealLabel = 'fair_price';
+        score += 10;
+        signals.push('Aligned with Dar es Salaam market');
+      } else {
+        dealLabel = 'above_market';
+        score += 4;
+      }
+    }
+
+    const clampedScore = Math.max(35, Math.min(98, score));
+    return {
+      ...entry,
+      listing: {
+        ...entry.listing,
+        authenticityScore: clampedScore,
+        trustSignals: signals.slice(0, 3),
+        priceDeltaPct: deltaPct,
+        dealLabel,
+      },
+    };
+  });
+}
+
+/**
+ * Parallel multi-source aggregator across 6 live Tanzania marketplaces & online stores:
+ * Jiji TZ, MyKariakoo, Empire, Bei Chee, Zudua, and Techsoko.
+ */
+export async function searchLiveDarVendorsBundle(params: {
+  query: string;
+  altQuery?: string;
+  matchAgainst?: string;
+  maxPriceTzs?: number;
+  district?: string;
+  category?: string;
+  limit?: number;
+}): Promise<LiveSearchBundle> {
+  if (isLiveSearchDisabled()) return { matches: [], discoveredSocialAccounts: [] };
+
+  const q = normalizeProductQuery(params.query);
+  if (!q) return { matches: [], discoveredSocialAccounts: [] };
+  const alt = params.altQuery ? normalizeProductQuery(params.altQuery) : undefined;
+  const rawMatch = params.matchAgainst ? normalizeProductQuery(params.matchAgainst) : q;
+  const storeQuery = buildHumanSearchQuery(alt && alt.toLowerCase() !== q.toLowerCase() ? alt : q);
+  const humanQ = buildHumanSearchQuery(q);
+  const shortModelQ = buildShortModelQuery(humanQ);
+  const wooQuery = shortModelQ.split(/\s+/).slice(0, 2).join(' ') || storeQuery;
+  const matchAgainst = rawMatch;
+
+  const limit = params.limit ?? 24;
+
+  const jijiQueries = [...new Set([humanQ, shortModelQ, ...(alt ? [buildHumanSearchQuery(alt)] : [])])];
+
+  const [socialSettled, ...storeSettled] = await Promise.allSettled([
+    searchSerperSocialVendors(storeQuery, matchAgainst),
+    searchSerperShopping(storeQuery, matchAgainst),
+    searchSerperTzWeb(storeQuery, matchAgainst),
+    ...jijiQueries.map((jq) => searchJijiTz(jq, matchAgainst)),
+    searchShopifyStore({
+      platform: 'mykariakoo',
+      storeName: 'MyKariakoo',
+      baseUrl: 'https://mykariakoo.co.tz',
+      district: 'Ilala',
+      ward: 'Kariakoo',
+      query: storeQuery,
+      matchAgainst,
+    }),
+    searchShopifyStore({
+      platform: 'empire',
+      storeName: 'Empire Online',
+      baseUrl: 'https://empire.co.tz',
+      district: 'Ilala',
+      ward: 'Posta',
+      query: storeQuery,
+      matchAgainst,
+    }),
+    searchShopifyStore({
+      platform: 'masumin',
+      storeName: 'Masumin',
+      baseUrl: 'https://masumin.co.tz',
+      district: 'Ilala',
+      ward: 'Jamhuri St',
+      query: wooQuery,
+      matchAgainst,
+    }),
+    searchWooStore({
+      platform: 'beichee',
+      storeName: 'Bei Chee',
+      baseUrl: 'https://beichee.co.tz',
+      district: 'Kinondoni',
+      ward: 'Dar es Salaam',
+      query: wooQuery,
+      matchAgainst,
+    }),
+    searchWooStore({
+      platform: 'zudua',
+      storeName: 'Zudua',
+      baseUrl: 'https://zudua.co.tz',
+      district: 'Kinondoni',
+      ward: 'Dar es Salaam',
+      query: wooQuery,
+      matchAgainst,
+    }),
+    searchWooStore({
+      platform: 'techsoko',
+      storeName: 'Techsoko',
+      baseUrl: 'https://techsoko.co.tz',
+      district: 'Ilala',
+      ward: 'India St',
+      query: wooQuery,
+      matchAgainst,
+    }),
+    searchWooStore({
+      platform: 'impala',
+      storeName: 'Impala TZ',
+      baseUrl: 'https://impala.co.tz',
+      district: 'Kinondoni',
+      ward: 'Dar es Salaam',
+      query: wooQuery,
+      matchAgainst,
+    }),
+    searchWooStore({
+      platform: 'kariakoomarket',
+      storeName: 'Kariakoo Market',
+      baseUrl: 'https://kariakoomarket.co.tz',
+      district: 'Ilala',
+      ward: 'Kariakoo',
+      query: wooQuery,
+      matchAgainst,
+    }),
+    searchWooStore({
+      platform: 'phoneplace',
+      storeName: 'Phone Place TZ',
+      baseUrl: 'https://phoneplace.co.tz',
+      district: 'Ilala',
+      ward: 'Kariakoo',
+      query: wooQuery,
+      matchAgainst,
+    }),
+    searchWooStore({
+      platform: 'gadgetronix',
+      storeName: 'Gadgetronix TZ',
+      baseUrl: 'https://gadgetronix.co.tz',
+      district: 'Arusha',
+      ward: 'Arusha & Dar',
+      query: wooQuery,
+      matchAgainst,
+    }),
+  ]);
+
+  let combined: LiveVendorMatch[] = [];
+  let discoveredSocialAccounts: SocialSearchLink[] = [];
+
+  if (socialSettled.status === 'fulfilled') {
+    combined.push(...socialSettled.value.matches);
+    discoveredSocialAccounts = socialSettled.value.accounts;
+  }
+
+  for (const res of storeSettled) {
+    if (res.status === 'fulfilled') {
+      combined.push(...res.value);
+    }
+  }
+
+  // Apply user's maxPrice & district filters (city-wide Dar es Salaam and online/global stores always pass district filter)
+  combined = combined.filter((entry) => {
+    if (params.maxPriceTzs && entry.listing.basePriceTzs > 0 && entry.listing.basePriceTzs > params.maxPriceTzs) {
+      return false;
+    }
+    const distLower = entry.seller.district.toLowerCase();
+    if (
+      params.district &&
+      distLower !== 'dar es salaam' &&
+      !distLower.startsWith('online') &&
+      distLower !== params.district.toLowerCase() &&
+      entry.seller.ward?.toLowerCase() !== params.district.toLowerCase()
+    ) {
+      return false;
+    }
+    return true;
+  });
+
+  // Deduplicate by title+price+platform AND cap per-source count to 3 so Jiji never crowds out global/TZ websites
+  const seen = new Set<string>();
+  const perSourceCount = new Map<string, number>();
+  const deduped: LiveVendorMatch[] = [];
+
+  // Sort by matchTier (exact first), then relevanceScore desc, then price asc (pushing unpriced 0 TZS after priced items)
+  const priceSortVal = (p: number) => (p > 0 ? p : Number.MAX_SAFE_INTEGER);
+  const preSorted = [...combined].sort((a, b) => {
+    const tierA = a.listing.matchTier === 'exact' ? 0 : 1;
+    const tierB = b.listing.matchTier === 'exact' ? 0 : 1;
+    if (tierA !== tierB) return tierA - tierB;
+    const relDiff = (b.listing.relevanceScore ?? 0) - (a.listing.relevanceScore ?? 0);
+    if (Math.abs(relDiff) >= 0.1) return relDiff;
+    return priceSortVal(a.listing.basePriceTzs) - priceSortVal(b.listing.basePriceTzs);
+  });
+
+  for (const item of preSorted) {
+    const key = `${item.listing.sourcePlatform}|${item.listing.title.toLowerCase()}|${item.listing.basePriceTzs}`;
+    if (seen.has(key)) continue;
+    const srcKey = (item.listing.sourceLabel ?? item.listing.sourcePlatform ?? 'other').toLowerCase();
+    const count = perSourceCount.get(srcKey) ?? 0;
+    if (count >= 3) continue;
+    seen.add(key);
+    perSourceCount.set(srcKey, count + 1);
+    deduped.push(item);
+  }
+
+  const enriched = enrichAuthenticityAndDeals(deduped);
+
+  // Round-robin interleave distinct sources within each tier so local TZ stores, .co.tz websites, and global websites all surface
+  const interleaveBySource = (items: LiveVendorMatch[]): LiveVendorMatch[] => {
+    const buckets = new Map<string, LiveVendorMatch[]>();
+    for (const item of items) {
+      const k = (item.listing.sourceLabel ?? item.listing.sourcePlatform ?? 'other').toLowerCase();
+      const arr = buckets.get(k) ?? [];
+      arr.push(item);
+      buckets.set(k, arr);
+    }
+    const out: LiveVendorMatch[] = [];
+    let added = true;
+    while (added) {
+      added = false;
+      for (const arr of buckets.values()) {
+        const next = arr.shift();
+        if (next) {
+          out.push(next);
+          added = true;
+        }
+      }
+    }
+    return out;
+  };
+
+  const exactItems = interleaveBySource(enriched.filter((i) => i.listing.matchTier === 'exact'));
+  const closeItems = interleaveBySource(enriched.filter((i) => i.listing.matchTier !== 'exact'));
+  const sorted = [...exactItems, ...closeItems].slice(0, limit);
+
+  return { matches: sorted, discoveredSocialAccounts };
+}
+
+export async function searchLiveDarVendors(params: {
+  query: string;
+  altQuery?: string;
+  maxPriceTzs?: number;
+  district?: string;
+  category?: string;
+  limit?: number;
+}): Promise<LiveVendorMatch[]> {
+  const { matches } = await searchLiveDarVendorsBundle(params);
+  return matches;
+}

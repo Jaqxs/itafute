@@ -1,0 +1,31 @@
+{
+  "expo": {
+    "name": "ITAFUTE",
+    "slug": "itafute",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "backgroundColor": "#5B21B6"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "tz.co.itafute.app"
+    },
+    "android": {
+      "package": "tz.co.itafute.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#5B21B6"
+      }
+    },
+    "plugins": [
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow ITAFUTE to access your photos to find matching products in Dar es Salaam.",
+          "cameraPermission": "Allow ITAFUTE to use your camera to scan products."
+        }
+      ]
+    ]
+  }
+}

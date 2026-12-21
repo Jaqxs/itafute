@@ -1,0 +1,31 @@
+{
+  "expo": {
+    "name": "ITAFUTE Seller",
+    "slug": "itafute-seller",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "backgroundColor": "#5B21B6"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "tz.co.itafute.seller"
+    },
+    "android": {
+      "package": "tz.co.itafute.seller",
+      "adaptiveIcon": {
+        "backgroundColor": "#5B21B6"
+      }
+    },
+    "plugins": [
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow ITAFUTE Seller to access your photos to upload product listings.",
+          "cameraPermission": "Allow ITAFUTE Seller to use your camera to photograph products."
+        }
+      ]
+    ]
+  }
+}
