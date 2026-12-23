@@ -37,6 +37,7 @@ import {
   verifyMetaWebhookSignature,
   type RawInstagramMedia,
 } from './instagramSync.ts';
+import { handleCreatorRoutes } from './creatorRoutes.ts';
 import { paymentGateway } from './payments.ts';
 import { rankAndDiversifyFeed } from './rankingEngine.ts';
 import {
@@ -191,6 +192,11 @@ export function createApiServer() {
           phase: 2,
           aiConfigured: isOpenAiEnabled(),
         });
+      }
+
+      // ITAFUTE Creator Marketplace & Creator Studio routes
+      if (await handleCreatorRoutes(req, res, url)) {
+        return;
       }
 
       // Product Search + Filters + Sorting (Local shops + Real-Time Web/Marketplace Vendors)

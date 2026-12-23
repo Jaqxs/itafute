@@ -1,0 +1,964 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  Image,
+  Modal,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import type {
+  CampaignCreatorInvite,
+  CreatorCampaign,
+  CreatorPlatformConfig,
+  CreatorProfile,
+  LanguageCode,
+  PaymentMethod,
+} from '@itafute/shared';
+import { creatorApi } from '../api/creatorClient';
+import { formatTzs } from '../utils/format';
+
+export type CreatorTabKey = 'studio' | 'jobs' | 'portfolio' | 'wallet' | 'insights';
+
+interface CreatorWorkspaceScreenProps {
+  lang: LanguageCode;
+  activeTab: CreatorTabKey;
+  authenticatedCreator: CreatorProfile;
+  onProfileUpdated: (creator: CreatorProfile) => void;
+  onSignOut: () => void;
+}
+
+const ACCENT = '#6D28D9';
+const ACCENT_SOFT = '#F3EEFF';
+const ACCENT_BORDER = '#DDD6FE';
+const INK = '#0F172A';
+const MUTED = '#64748B';
+const BORDER = '#E2E8F0';
+const SURFACE = '#F8FAFC';
+
+export function CreatorWorkspaceScreen({
+  lang,
+  activeTab,
+  authenticatedCreator,
+  onProfileUpdated,
+  onSignOut,
+}: CreatorWorkspaceScreenProps) {
+  const sw = lang === 'sw';
+  const [creator, setCreator] = useState<CreatorProfile>(authenticatedCreator);
+  const [config, setConfig] = useState<CreatorPlatformConfig | null>(null);
+  const [assignments, setAssignments] = useState<
+    Array<{ invite: CampaignCreatorInvite; campaign: CreatorCampaign }>
+  >([]);
+  const [openOpportunities, setOpenOpportunities] = useState<CreatorCampaign[]>([]);
+  const [wallet, setWallet] = useState({
+    pendingAllocationTzs: 0,
+    readyForPayoutTzs: 0,
+    totalPaidTzs: 0,
+  });
+  const [insights, setInsights] = useState({
+    totalViews: 0,
+    totalLikes: 0,
+    totalComments: 0,
+    totalShares: 0,
+    completedCampaigns: 0,
+    engagementRate: authenticatedCreator.engagementRate,
+  });
+
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  // Portfolio editor state
+  const [editBio, setEditBio] = useState(authenticatedCreator.bio);
+  const [editRate, setEditRate] = useState(String(authenticatedCreator.startingPriceTzs));
+  const [editInstagram, setEditInstagram] = useState(authenticatedCreator.instagramUrl ?? '');
+  const [editTiktok, setEditTiktok] = useState(authenticatedCreator.tiktokUrl ?? '');
+  const [editYoutube, setEditYoutube] = useState(authenticatedCreator.youtubeUrl ?? '');
+  const [editSampleVideo, setEditSampleVideo] = useState(authenticatedCreator.sampleVideoUrl ?? '');
+  const [editPayoutMethod, setEditPayoutMethod] = useState<PaymentMethod | 'bank'>(
+    authenticatedCreator.payoutMethod ?? 'mpesa',
+  );
+  const [editPayoutAccount, setEditPayoutAccount] = useState(
+    authenticatedCreator.payoutAccount ?? '',
+  );
+
+  // Submit video modal
+  const [submitTarget, setSubmitTarget] = useState<{
+    campaign: CreatorCampaign;
+    invite: CampaignCreatorInvite;
+  } | null>(null);
+  const [videoUrl, setVideoUrl] = useState('');
+  const [pubUrl, setPubUrl] = useState('');
+  const [notes, setNotes] = useState('');
+
+  // Negotiate modal
+  const [negotiateTarget, setNegotiateTarget] = useState<{
+    campaign: CreatorCampaign;
+    invite: CampaignCreatorInvite;
+  } | null>(null);
+  const [negotiateFee, setNegotiateFee] = useState('');
+
+  const loadDashboard = useCallback(async () => {
+    try {
+      const res = await creatorApi.getCreatorDashboard(authenticatedCreator.id);
+      setCreator(res.creator);
+      setConfig(res.config);
+      setAssignments(res.assignments);
+      setOpenOpportunities(res.openOpportunities);
+      setWallet(res.wallet);
+      setInsights(res.insights);
+      setEditBio(res.creator.bio);
+      setEditRate(String(res.creator.startingPriceTzs));
+      setEditInstagram(res.creator.instagramUrl ?? '');
+      setEditTiktok(res.creator.tiktokUrl ?? '');
+      setEditYoutube(res.creator.youtubeUrl ?? '');
+      setEditSampleVideo(res.creator.sampleVideoUrl ?? '');
+      setEditPayoutMethod(res.creator.payoutMethod ?? 'mpesa');
+      setEditPayoutAccount(res.creator.payoutAccount ?? '');
+    } catch {
+      // keep existing state on error
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [authenticatedCreator.id]);
+
+  useEffect(() => {
+    void loadDashboard();
+  }, [loadDashboard]);
+
+  async function handleRespond(
+    campaignId: string,
+    inviteId: string,
+    action: 'accept' | 'decline',
+  ) {
+    setBusy(true);
+    try {
+      await creatorApi.respondToInvite(campaignId, inviteId, { action });
+      await loadDashboard();
+    } catch (err) {
+      Alert.alert('Error', err instanceof Error ? err.message : 'Action failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSendNegotiation() {
+    if (!negotiateTarget) return;
+    const fee = Number(negotiateFee.replace(/[^0-9]/g, ''));
+    if (fee < 10000) {
+      Alert.alert('Invalid fee', 'Enter a valid proposed fee in TZS.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await creatorApi.respondToInvite(negotiateTarget.campaign.id, negotiateTarget.invite.id, {
+        action: 'negotiate',
+        negotiatedFeeTzs: fee,
+      });
+      setNegotiateTarget(null);
+      setNegotiateFee('');
+      await loadDashboard();
+      Alert.alert('Counter-offer sent', 'The business will review your proposed fee.');
+    } catch (err) {
+      Alert.alert('Error', err instanceof Error ? err.message : 'Could not send counter-offer');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleApply(campaign: CreatorCampaign) {
+    setBusy(true);
+    try {
+      await creatorApi.applyToCampaign(campaign.id, creator.id, creator.startingPriceTzs);
+      await loadDashboard();
+      Alert.alert(
+        sw ? 'Maombi Yametumwa!' : 'Applied to Campaign!',
+        sw
+          ? `Umeomba kujiunga na "${campaign.title}".`
+          : `You applied to "${campaign.title}". It now appears in your Studio tab.`,
+      );
+    } catch (err) {
+      Alert.alert('Error', err instanceof Error ? err.message : 'Application failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSubmitVideo() {
+    if (!submitTarget) return;
+    setBusy(true);
+    try {
+      await creatorApi.submitDeliverable(submitTarget.campaign.id, submitTarget.invite.id, {
+        submittedVideoUrl: videoUrl.trim() || 'https://itafute.app/studio/creator-video.mp4',
+        publicationUrl: pubUrl.trim() || undefined,
+        submissionNotes: notes.trim() || undefined,
+      });
+      setSubmitTarget(null);
+      setVideoUrl('');
+      setPubUrl('');
+      setNotes('');
+      await loadDashboard();
+      Alert.alert('Submitted!', 'Your video is now with the brand for review.');
+    } catch (err) {
+      Alert.alert('Error', err instanceof Error ? err.message : 'Submission failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSaveProfile(overrides?: Partial<CreatorProfile>) {
+    setBusy(true);
+    try {
+      const res = await creatorApi.updateCreatorProfile(creator.id, {
+        bio: editBio.trim(),
+        startingPriceTzs: Number(editRate.replace(/[^0-9]/g, '')) || creator.startingPriceTzs,
+        instagramUrl: editInstagram.trim(),
+        tiktokUrl: editTiktok.trim(),
+        youtubeUrl: editYoutube.trim(),
+        sampleVideoUrl: editSampleVideo.trim(),
+        payoutMethod: editPayoutMethod,
+        payoutAccount: editPayoutAccount.trim(),
+        ...overrides,
+      });
+      setCreator(res.creator);
+      onProfileUpdated(res.creator);
+      Alert.alert(sw ? 'Imehifadhiwa' : 'Profile Saved', sw ? 'Mabadiliko yamehifadhiwa.' : 'Your Creator profile has been updated.');
+    } catch (err) {
+      Alert.alert('Error', err instanceof Error ? err.message : 'Update failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const pendingInvites = assignments.filter((a) => a.invite.status === 'invitation_pending');
+  const activeJobs = assignments.filter((a) =>
+    ['accepted', 'in_production', 'submitted_for_review', 'revision_requested', 'approved', 'published', 'completed'].includes(
+      a.invite.status,
+    ),
+  );
+
+  if (loading) {
+    return (
+      <View style={styles.loadingWrap}>
+        <ActivityIndicator size="large" color={ACCENT} />
+        <Text style={styles.mutedText}>Loading Creator Studio...</Text>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.root}>
+      {/* Creator Identity Strip */}
+      <View style={styles.topStrip}>
+        <Image source={{ uri: creator.avatarUrl }} style={styles.stripAvatar} />
+        <View style={{ flex: 1 }}>
+          <View style={styles.rowCenter}>
+            <Text style={styles.stripHandle}>{creator.handle}</Text>
+            {creator.verificationStatus === 'verified' ? (
+              <Ionicons name="checkmark-circle" size={15} color={ACCENT} />
+            ) : (
+              <View style={styles.pendingPill}>
+                <Text style={styles.pendingPillText}>Pending Verify</Text>
+              </View>
+            )}
+          </View>
+          <Text style={styles.stripSub}>
+            {creator.displayName} · {creator.location} · From {formatTzs(creator.startingPriceTzs)}
+          </Text>
+        </View>
+        <TouchableOpacity
+          style={[
+            styles.availPill,
+            creator.availability === 'busy' && { backgroundColor: '#FEF3C7' },
+          ]}
+          onPress={() =>
+            void handleSaveProfile({
+              availability: creator.availability === 'available' ? 'busy' : 'available',
+            })
+          }
+        >
+          <View
+            style={[
+              styles.availDot,
+              { backgroundColor: creator.availability === 'available' ? '#16A34A' : '#D97706' },
+            ]}
+          />
+          <Text style={styles.availText}>
+            {creator.availability === 'available' ? 'Available' : 'Busy'}
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => {
+              setRefreshing(true);
+              void loadDashboard();
+            }}
+            tintColor={ACCENT}
+          />
+        }
+      >
+        {/* ============================================================= */}
+        {/* TAB 1: STUDIO (Invitations & Open Brand Opportunities)        */}
+        {/* ============================================================= */}
+        {activeTab === 'studio' ? (
+          <View style={styles.gap}>
+            <Text style={styles.sectionTitle}>
+              {sw ? `Mialiko ya Kampeni (${pendingInvites.length})` : `Campaign Invitations (${pendingInvites.length})`}
+            </Text>
+
+            {pendingInvites.length === 0 ? (
+              <View style={styles.emptyCard}>
+                <Ionicons name="mail-open-outline" size={26} color={MUTED} />
+                <Text style={styles.emptyTitle}>No pending invitations right now</Text>
+                <Text style={styles.mutedText}>
+                  Keep your portfolio updated and apply to open funded campaigns below.
+                </Text>
+              </View>
+            ) : (
+              pendingInvites.map(({ campaign, invite }) => (
+                <View key={invite.id} style={styles.card}>
+                  <View style={styles.rowBetween}>
+                    <Text style={styles.cardTitle}>{campaign.title}</Text>
+                    <View style={styles.feeBadge}>
+                      <Text style={styles.feeBadgeText}>
+                        {formatTzs(invite.negotiatedFeeTzs ?? invite.proposedFeeTzs)}
+                      </Text>
+                    </View>
+                  </View>
+                  <Text style={styles.mutedText}>
+                    {campaign.sellerName} · {campaign.targetLocation} · Deadline: {campaign.submissionDeadline}
+                  </Text>
+                  <Text style={styles.bodyText}>{campaign.briefText}</Text>
+
+                  <View style={styles.actionRow}>
+                    <TouchableOpacity
+                      style={styles.primaryBtnSm}
+                      onPress={() => void handleRespond(campaign.id, invite.id, 'accept')}
+                      disabled={busy}
+                    >
+                      <Text style={styles.primaryBtnSmText}>Accept</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.outlineBtnSm}
+                      onPress={() => {
+                        setNegotiateTarget({ campaign, invite });
+                        setNegotiateFee(String(invite.proposedFeeTzs));
+                      }}
+                    >
+                      <Text style={styles.outlineBtnSmText}>Negotiate</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.dangerBtnSm}
+                      onPress={() => void handleRespond(campaign.id, invite.id, 'decline')}
+                      disabled={busy}
+                    >
+                      <Text style={styles.dangerBtnSmText}>Decline</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ))
+            )}
+
+            <Text style={[styles.sectionTitle, { marginTop: 6 }]}>
+              {sw ? `Fursa za Kampeni Zinazolipa (${openOpportunities.length})` : `Open Paid Campaigns (${openOpportunities.length})`}
+            </Text>
+            {openOpportunities.map((camp) => (
+              <View key={camp.id} style={styles.card}>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.cardTitle}>{camp.title}</Text>
+                  <View style={styles.fundedPill}>
+                    <Text style={styles.fundedPillText}>Funded ✓</Text>
+                  </View>
+                </View>
+                <Text style={styles.mutedText}>
+                  {camp.sellerName} · Pool: {formatTzs(camp.creatorsPoolTzs)} ({camp.creatorsRequired} creators)
+                </Text>
+                <Text style={styles.bodyText} numberOfLines={2}>
+                  {camp.briefText}
+                </Text>
+                <TouchableOpacity
+                  style={styles.applyBtn}
+                  onPress={() => void handleApply(camp)}
+                  disabled={busy}
+                >
+                  <Ionicons name="paper-plane-outline" size={14} color={ACCENT} />
+                  <Text style={styles.applyBtnText}>
+                    Apply with My Rate ({formatTzs(creator.startingPriceTzs)})
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            ))}
+          </View>
+        ) : null}
+
+        {/* ============================================================= */}
+        {/* TAB 2: JOBS (Active Campaigns, Video Briefs & Submissions)    */}
+        {/* ============================================================= */}
+        {activeTab === 'jobs' ? (
+          <View style={styles.gap}>
+            <Text style={styles.sectionTitle}>
+              {sw ? `Kazi Zangu (${activeJobs.length})` : `My Active Jobs (${activeJobs.length})`}
+            </Text>
+
+            {activeJobs.length === 0 ? (
+              <View style={styles.emptyCard}>
+                <Ionicons name="videocam-outline" size={26} color={MUTED} />
+                <Text style={styles.emptyTitle}>No active jobs yet</Text>
+                <Text style={styles.mutedText}>Accept a brand invitation in Studio to start filming.</Text>
+              </View>
+            ) : (
+              activeJobs.map(({ campaign, invite }) => (
+                <View key={invite.id} style={styles.card}>
+                  <View style={styles.rowBetween}>
+                    <Text style={styles.cardTitle}>{campaign.title}</Text>
+                    <View style={styles.feeBadge}>
+                      <Text style={styles.feeBadgeText}>{invite.status.replace(/_/g, ' ')}</Text>
+                    </View>
+                  </View>
+                  <Text style={styles.mutedText}>
+                    {campaign.sellerName} · Payout: {formatTzs(invite.negotiatedFeeTzs ?? invite.proposedFeeTzs)}
+                  </Text>
+
+                  {invite.revisionFeedback ? (
+                    <View style={styles.revisionBox}>
+                      <Text style={styles.revisionTitle}>Revision Requested by Brand:</Text>
+                      <Text style={styles.revisionText}>{invite.revisionFeedback}</Text>
+                    </View>
+                  ) : null}
+
+                  <View style={styles.briefBox}>
+                    <Text style={styles.briefLabel}>Creator Studio Video Brief</Text>
+                    <Text style={styles.bodyText}>{campaign.briefText}</Text>
+                    {campaign.referenceVideoUrl ? (
+                      <Text style={styles.refLink}>🎬 Reference: {campaign.referenceVideoUrl}</Text>
+                    ) : null}
+                    {campaign.keyInstructions.map((inst, idx) => (
+                      <Text key={idx} style={styles.instLine}>
+                        ✓ {inst}
+                      </Text>
+                    ))}
+                  </View>
+
+                  {['accepted', 'in_production', 'revision_requested'].includes(invite.status) ? (
+                    <TouchableOpacity
+                      style={styles.primaryBtn}
+                      onPress={() => setSubmitTarget({ campaign, invite })}
+                    >
+                      <Text style={styles.primaryBtnText}>Upload / Submit Completed Video</Text>
+                    </TouchableOpacity>
+                  ) : (
+                    <Text style={styles.submittedNote}>
+                      {invite.payoutStatus === 'paid'
+                        ? `✓ Completed & Paid (${invite.payoutRef ?? 'ITAFUTE Payout'})`
+                        : '✓ Deliverable submitted — awaiting brand review & payout'}
+                    </Text>
+                  )}
+                </View>
+              ))
+            )}
+          </View>
+        ) : null}
+
+        {/* ============================================================= */}
+        {/* TAB 3: PORTFOLIO (Public Profile & Rates Editor)              */}
+        {/* ============================================================= */}
+        {activeTab === 'portfolio' ? (
+          <View style={styles.card}>
+            <Text style={styles.sectionTitle}>Public Creator Portfolio</Text>
+            <Text style={styles.mutedText}>
+              Businesses see these details when discovering creators or launching campaigns.
+            </Text>
+
+            <Text style={styles.label}>Bio & Content Style</Text>
+            <TextInput
+              style={[styles.input, { minHeight: 70, textAlignVertical: 'top' }]}
+              value={editBio}
+              onChangeText={setEditBio}
+              multiline
+            />
+
+            <Text style={styles.label}>Starting Rate (TZS)</Text>
+            <TextInput
+              style={styles.input}
+              value={editRate}
+              onChangeText={setEditRate}
+              keyboardType="numeric"
+            />
+
+            <Text style={styles.label}>Sample Video URL (Reel / TikTok)</Text>
+            <TextInput
+              style={styles.input}
+              value={editSampleVideo}
+              onChangeText={setEditSampleVideo}
+              placeholder="https://instagram.com/reel/..."
+              autoCapitalize="none"
+            />
+
+            <Text style={styles.label}>Instagram URL</Text>
+            <TextInput
+              style={styles.input}
+              value={editInstagram}
+              onChangeText={setEditInstagram}
+              placeholder="https://instagram.com/yourhandle"
+              autoCapitalize="none"
+            />
+
+            <Text style={styles.label}>TikTok URL</Text>
+            <TextInput
+              style={styles.input}
+              value={editTiktok}
+              onChangeText={setEditTiktok}
+              placeholder="https://tiktok.com/@yourhandle"
+              autoCapitalize="none"
+            />
+
+            <Text style={styles.label}>YouTube URL</Text>
+            <TextInput
+              style={styles.input}
+              value={editYoutube}
+              onChangeText={setEditYoutube}
+              placeholder="https://youtube.com/@yourchannel"
+              autoCapitalize="none"
+            />
+
+            <TouchableOpacity
+              style={styles.primaryBtn}
+              onPress={() => void handleSaveProfile()}
+              disabled={busy}
+            >
+              <Text style={styles.primaryBtnText}>{busy ? 'Saving...' : 'Save Public Portfolio'}</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
+        {/* ============================================================= */}
+        {/* TAB 4: WALLET (Earnings & Mobile Money Payouts)               */}
+        {/* ============================================================= */}
+        {activeTab === 'wallet' ? (
+          <View style={styles.gap}>
+            <View style={styles.kpiRow}>
+              <View style={[styles.kpiCard, { backgroundColor: '#DCFCE7' }]}>
+                <Text style={[styles.kpiVal, { color: '#15803D' }]}>{formatTzs(wallet.totalPaidTzs)}</Text>
+                <Text style={styles.kpiLbl}>Paid Out</Text>
+              </View>
+              <View style={[styles.kpiCard, { backgroundColor: ACCENT_SOFT }]}>
+                <Text style={[styles.kpiVal, { color: ACCENT }]}>{formatTzs(wallet.readyForPayoutTzs)}</Text>
+                <Text style={styles.kpiLbl}>Ready to Pay</Text>
+              </View>
+            </View>
+            <View style={styles.kpiCardFull}>
+              <Text style={styles.mutedText}>Allocated in Active Campaigns (Escrow)</Text>
+              <Text style={styles.cardTitle}>{formatTzs(wallet.pendingAllocationTzs)}</Text>
+            </View>
+
+            <View style={styles.card}>
+              <Text style={styles.sectionTitle}>Payout Account (ITAFUTE Protected)</Text>
+              <View style={styles.payRow}>
+                {(['mpesa', 'tigopesa', 'airtel_money', 'bank'] as const).map((m) => (
+                  <TouchableOpacity
+                    key={m}
+                    style={[styles.payPill, editPayoutMethod === m && styles.payPillActive]}
+                    onPress={() => setEditPayoutMethod(m)}
+                  >
+                    <Text style={[styles.payPillText, editPayoutMethod === m && styles.payPillTextActive]}>
+                      {m === 'mpesa' ? 'M-Pesa' : m === 'tigopesa' ? 'Tigo Pesa' : m === 'airtel_money' ? 'Airtel' : 'Bank'}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <TextInput
+                style={styles.input}
+                value={editPayoutAccount}
+                onChangeText={setEditPayoutAccount}
+                placeholder="+255754..."
+              />
+              <TouchableOpacity
+                style={styles.primaryBtn}
+                onPress={() => void handleSaveProfile()}
+                disabled={busy}
+              >
+                <Text style={styles.primaryBtnText}>Save Payout Account</Text>
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.card}>
+              <Text style={styles.sectionTitle}>Payout Ledger</Text>
+              {assignments.length === 0 ? (
+                <Text style={styles.mutedText}>No campaign payouts recorded yet.</Text>
+              ) : (
+                assignments.map(({ campaign, invite }) => (
+                  <View key={invite.id} style={styles.ledgerRow}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.cardTitle}>{campaign.title}</Text>
+                      <Text style={styles.mutedText}>
+                        {invite.payoutRef ?? 'Pending deliverable approval'}
+                      </Text>
+                    </View>
+                    <View style={{ alignItems: 'flex-end' }}>
+                      <Text style={styles.cardTitle}>
+                        {formatTzs(invite.negotiatedFeeTzs ?? invite.proposedFeeTzs)}
+                      </Text>
+                      <Text style={styles.mutedText}>{invite.payoutStatus.toUpperCase()}</Text>
+                    </View>
+                  </View>
+                ))
+              )}
+            </View>
+          </View>
+        ) : null}
+
+        {/* ============================================================= */}
+        {/* TAB 5: INSIGHTS (Performance, Boosts & Sign Out)              */}
+        {/* ============================================================= */}
+        {activeTab === 'insights' ? (
+          <View style={styles.gap}>
+            <View style={styles.kpiRow}>
+              <View style={styles.kpiCard}>
+                <Text style={styles.kpiVal}>{insights.totalViews.toLocaleString()}</Text>
+                <Text style={styles.kpiLbl}>Campaign Views</Text>
+              </View>
+              <View style={styles.kpiCard}>
+                <Text style={styles.kpiVal}>{insights.engagementRate}%</Text>
+                <Text style={styles.kpiLbl}>Engagement Rate</Text>
+              </View>
+            </View>
+            <View style={styles.kpiRow}>
+              <View style={styles.kpiCard}>
+                <Text style={styles.kpiVal}>{insights.completedCampaigns}</Text>
+                <Text style={styles.kpiLbl}>Completed Jobs</Text>
+              </View>
+              <View style={styles.kpiCard}>
+                <Text style={styles.kpiVal}>{insights.totalLikes.toLocaleString()}</Text>
+                <Text style={styles.kpiLbl}>Total Likes</Text>
+              </View>
+            </View>
+
+            <View style={styles.card}>
+              <Text style={styles.sectionTitle}>Grow Your Creator Visibility</Text>
+              <Text style={styles.mutedText}>
+                Featured Creators appear at the top of Explore and Discover Creators for brands across Tanzania.
+              </Text>
+              <View style={styles.rowBetween}>
+                <Text style={styles.bodyText}>Featured Placement (7 days)</Text>
+                <Text style={styles.feeBadgeText}>
+                  {formatTzs(config?.featuredCreatorWeeklyTzs ?? 75000)}
+                </Text>
+              </View>
+              <View style={styles.rowBetween}>
+                <Text style={styles.bodyText}>Creator Pro Subscription (Monthly)</Text>
+                <Text style={styles.feeBadgeText}>
+                  {formatTzs(config?.creatorProMonthlyTzs ?? 45000)}
+                </Text>
+              </View>
+            </View>
+
+            <TouchableOpacity style={styles.signOutBtn} onPress={onSignOut}>
+              <Ionicons name="log-out-outline" size={18} color="#B91C1C" />
+              <Text style={styles.signOutText}>Sign Out of Creator Studio</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+      </ScrollView>
+
+      {/* SUBMIT VIDEO MODAL */}
+      <Modal
+        visible={submitTarget !== null}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setSubmitTarget(null)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalSheet}>
+            <View style={styles.rowBetween}>
+              <Text style={styles.sectionTitle}>Submit Completed Video</Text>
+              <TouchableOpacity onPress={() => setSubmitTarget(null)}>
+                <Ionicons name="close" size={22} color={INK} />
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.label}>Video File / Preview Link *</Text>
+            <TextInput
+              style={styles.input}
+              value={videoUrl}
+              onChangeText={setVideoUrl}
+              placeholder="https://..."
+              autoCapitalize="none"
+            />
+            <Text style={styles.label}>Published Reel / TikTok URL (Optional)</Text>
+            <TextInput
+              style={styles.input}
+              value={pubUrl}
+              onChangeText={setPubUrl}
+              placeholder="https://instagram.com/reel/..."
+              autoCapitalize="none"
+            />
+            <Text style={styles.label}>Notes for Business</Text>
+            <TextInput
+              style={styles.input}
+              value={notes}
+              onChangeText={setNotes}
+              placeholder="Followed all talking points and hashtags..."
+            />
+            <TouchableOpacity
+              style={styles.primaryBtn}
+              onPress={() => void handleSubmitVideo()}
+              disabled={busy}
+            >
+              <Text style={styles.primaryBtnText}>{busy ? 'Submitting...' : 'Submit for Brand Review'}</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* NEGOTIATE FEE MODAL */}
+      <Modal
+        visible={negotiateTarget !== null}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setNegotiateTarget(null)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalSheet}>
+            <View style={styles.rowBetween}>
+              <Text style={styles.sectionTitle}>Propose Your Fee (TZS)</Text>
+              <TouchableOpacity onPress={() => setNegotiateTarget(null)}>
+                <Ionicons name="close" size={22} color={INK} />
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.mutedText}>
+              Current offer: {formatTzs(negotiateTarget?.invite.proposedFeeTzs ?? 0)}
+            </Text>
+            <TextInput
+              style={styles.input}
+              value={negotiateFee}
+              onChangeText={setNegotiateFee}
+              keyboardType="numeric"
+              placeholder="e.g. 220000"
+            />
+            <TouchableOpacity
+              style={styles.primaryBtn}
+              onPress={() => void handleSendNegotiation()}
+              disabled={busy}
+            >
+              <Text style={styles.primaryBtnText}>Send Counter-Offer</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: '#FFFFFF' },
+  loadingWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10 },
+  topStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: BORDER,
+    backgroundColor: '#FFFFFF',
+  },
+  stripAvatar: { width: 42, height: 42, borderRadius: 21, backgroundColor: '#E2E8F0' },
+  rowCenter: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  stripHandle: { fontSize: 15, fontWeight: '800', color: INK },
+  stripSub: { fontSize: 11, color: MUTED, marginTop: 1 },
+  pendingPill: { backgroundColor: '#FEF3C7', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6 },
+  pendingPillText: { fontSize: 9, fontWeight: '700', color: '#B45309' },
+  availPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: '#DCFCE7',
+  },
+  availDot: { width: 7, height: 7, borderRadius: 4 },
+  availText: { fontSize: 11, fontWeight: '700', color: INK },
+  scroll: { flex: 1 },
+  scrollContent: { padding: 16, paddingBottom: 40 },
+  gap: { gap: 12 },
+  sectionTitle: { fontSize: 16, fontWeight: '800', color: INK },
+  mutedText: { fontSize: 12, color: MUTED, lineHeight: 17 },
+  bodyText: { fontSize: 13, color: INK, lineHeight: 19 },
+  card: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: BORDER,
+    padding: 14,
+    gap: 8,
+  },
+  cardTitle: { fontSize: 14, fontWeight: '700', color: INK },
+  emptyCard: {
+    backgroundColor: SURFACE,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: BORDER,
+    padding: 20,
+    alignItems: 'center',
+    gap: 6,
+  },
+  emptyTitle: { fontSize: 14, fontWeight: '700', color: INK },
+  feeBadge: { backgroundColor: ACCENT_SOFT, paddingHorizontal: 9, paddingVertical: 4, borderRadius: 8 },
+  feeBadgeText: { fontSize: 12, fontWeight: '700', color: ACCENT },
+  fundedPill: { backgroundColor: '#DCFCE7', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 },
+  fundedPillText: { fontSize: 11, fontWeight: '700', color: '#15803D' },
+  actionRow: { flexDirection: 'row', gap: 8, marginTop: 4 },
+  primaryBtnSm: { flex: 1, backgroundColor: ACCENT, paddingVertical: 9, borderRadius: 10, alignItems: 'center' },
+  primaryBtnSmText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
+  outlineBtnSm: {
+    flex: 1,
+    borderWidth: 1,
+    borderColor: ACCENT_BORDER,
+    backgroundColor: ACCENT_SOFT,
+    paddingVertical: 9,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  outlineBtnSmText: { color: ACCENT, fontSize: 12, fontWeight: '700' },
+  dangerBtnSm: {
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    alignItems: 'center',
+  },
+  dangerBtnSmText: { color: '#B91C1C', fontSize: 12, fontWeight: '600' },
+  applyBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    borderRadius: 11,
+    backgroundColor: ACCENT_SOFT,
+    borderWidth: 1,
+    borderColor: ACCENT_BORDER,
+    marginTop: 4,
+  },
+  applyBtnText: { fontSize: 12, fontWeight: '700', color: ACCENT },
+  briefBox: {
+    backgroundColor: SURFACE,
+    borderRadius: 12,
+    padding: 10,
+    gap: 4,
+    borderWidth: 1,
+    borderColor: BORDER,
+  },
+  briefLabel: { fontSize: 11, fontWeight: '700', color: ACCENT },
+  refLink: { fontSize: 11, color: ACCENT, fontWeight: '600', marginTop: 2 },
+  instLine: { fontSize: 12, color: INK },
+  revisionBox: {
+    backgroundColor: '#FEF2F2',
+    borderRadius: 10,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: '#FECACA',
+  },
+  revisionTitle: { fontSize: 11, fontWeight: '700', color: '#B91C1C' },
+  revisionText: { fontSize: 12, color: '#991B1B', marginTop: 2 },
+  submittedNote: { fontSize: 12, fontWeight: '600', color: '#15803D', marginTop: 4 },
+  label: { fontSize: 12, fontWeight: '700', color: INK, marginTop: 4 },
+  input: {
+    borderWidth: 1,
+    borderColor: BORDER,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+    color: INK,
+  },
+  primaryBtn: {
+    marginTop: 6,
+    backgroundColor: ACCENT,
+    borderRadius: 12,
+    paddingVertical: 13,
+    alignItems: 'center',
+  },
+  primaryBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
+  kpiRow: { flexDirection: 'row', gap: 10 },
+  kpiCard: {
+    flex: 1,
+    backgroundColor: SURFACE,
+    borderRadius: 14,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: BORDER,
+    alignItems: 'center',
+  },
+  kpiCardFull: {
+    backgroundColor: SURFACE,
+    borderRadius: 14,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: BORDER,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  kpiVal: { fontSize: 18, fontWeight: '800', color: INK },
+  kpiLbl: { fontSize: 11, color: MUTED, marginTop: 2 },
+  payRow: { flexDirection: 'row', gap: 6 },
+  payPill: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: BORDER,
+    alignItems: 'center',
+  },
+  payPillActive: { backgroundColor: ACCENT_SOFT, borderColor: ACCENT },
+  payPillText: { fontSize: 11, fontWeight: '600', color: MUTED },
+  payPillTextActive: { color: ACCENT, fontWeight: '700' },
+  ledgerRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+  },
+  signOutBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 13,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    backgroundColor: '#FEF2F2',
+  },
+  signOutText: { fontSize: 13, fontWeight: '700', color: '#B91C1C' },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15,23,42,0.45)',
+    justifyContent: 'flex-end',
+  },
+  modalSheet: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    padding: 18,
+    gap: 10,
+  },
+});

@@ -2,6 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type {
+  CampaignCreatorInvite,
+  CreatorCampaign,
+  CreatorPlatformConfig,
+  CreatorProfile,
   InstagramConnection,
   InstagramMediaItem,
   Order,
@@ -30,6 +34,15 @@ export interface SellerAccount {
   createdAt: string;
 }
 
+export interface CreatorAccount {
+  id: string;
+  creatorId: string;
+  phoneNormalized: string;
+  pinSalt: string;
+  pinHash: string;
+  createdAt: string;
+}
+
 interface PersistedState {
   sellers: SellerProfile[];
   sellerAccounts: SellerAccount[];
@@ -41,6 +54,11 @@ interface PersistedState {
   auditLogs: AuditLogEntry[];
   instagramConnections: InstagramConnection[];
   instagramMediaItems: InstagramMediaItem[];
+  creators: CreatorProfile[];
+  creatorAccounts: CreatorAccount[];
+  creatorCampaigns: CreatorCampaign[];
+  campaignInvites: CampaignCreatorInvite[];
+  creatorConfig: CreatorPlatformConfig;
 }
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
@@ -59,6 +77,17 @@ export const orders: Order[] = [];
 export const auditLogs: AuditLogEntry[] = [];
 export const instagramConnections: InstagramConnection[] = [];
 export const instagramMediaItems: InstagramMediaItem[] = [];
+export const creators: CreatorProfile[] = [];
+export const creatorAccounts: CreatorAccount[] = [];
+export const creatorCampaigns: CreatorCampaign[] = [];
+export const campaignInvites: CampaignCreatorInvite[] = [];
+export const creatorConfig: CreatorPlatformConfig = {
+  defaultCommissionPct: 10,
+  featuredCreatorWeeklyTzs: 75000,
+  creatorProMonthlyTzs: 45000,
+  businessProMonthlyTzs: 120000,
+  sponsoredCampaignTzs: 150000,
+};
 
 type PgPoolLike = {
   query: (text: string, params?: unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }>;
@@ -82,6 +111,13 @@ function hydrateState(parsed: Partial<PersistedState>): void {
   auditLogs.splice(0, auditLogs.length, ...(parsed.auditLogs ?? []));
   instagramConnections.splice(0, instagramConnections.length, ...(parsed.instagramConnections ?? []));
   instagramMediaItems.splice(0, instagramMediaItems.length, ...(parsed.instagramMediaItems ?? []));
+  creators.splice(0, creators.length, ...(parsed.creators ?? []));
+  creatorAccounts.splice(0, creatorAccounts.length, ...(parsed.creatorAccounts ?? []));
+  creatorCampaigns.splice(0, creatorCampaigns.length, ...(parsed.creatorCampaigns ?? []));
+  campaignInvites.splice(0, campaignInvites.length, ...(parsed.campaignInvites ?? []));
+  if (parsed.creatorConfig) {
+    Object.assign(creatorConfig, parsed.creatorConfig);
+  }
 }
 
 function snapshotState(): PersistedState {
@@ -96,6 +132,11 @@ function snapshotState(): PersistedState {
     auditLogs,
     instagramConnections,
     instagramMediaItems,
+    creators,
+    creatorAccounts,
+    creatorCampaigns,
+    campaignInvites,
+    creatorConfig,
   };
 }
 
@@ -204,6 +245,15 @@ export function resetStore(): void {
   auditLogs.length = 0;
   instagramConnections.length = 0;
   instagramMediaItems.length = 0;
+  creators.length = 0;
+  creatorAccounts.length = 0;
+  creatorCampaigns.length = 0;
+  campaignInvites.length = 0;
+  creatorConfig.defaultCommissionPct = 10;
+  creatorConfig.featuredCreatorWeeklyTzs = 75000;
+  creatorConfig.creatorProMonthlyTzs = 45000;
+  creatorConfig.businessProMonthlyTzs = 120000;
+  creatorConfig.sponsoredCampaignTzs = 150000;
 }
 
 loadStore();

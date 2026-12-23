@@ -14,6 +14,7 @@ import { Ionicons } from '@expo/vector-icons';
 import {
   DAR_ES_SALAAM_DISTRICTS,
   I18N_STRINGS,
+  type CreatorProfile,
   type DiscoveryFeedResponse,
   type LanguageCode,
 } from '@itafute/shared';
@@ -23,6 +24,7 @@ import {
   setCustomApiBaseUrl,
   type ListingWithSeller,
 } from '../api/client';
+import { creatorApi } from '../api/creatorClient';
 import { DiscoveryFeedSection } from '../components/DiscoveryFeedSection';
 import { ListingCard } from '../components/ListingCard';
 import { TOKENS } from '../theme/tokens';
@@ -32,6 +34,7 @@ interface HomeScreenProps {
   onSelectListing: (item: ListingWithSeller) => void;
   onOpenHii: () => void;
   onOpenVisual: () => void;
+  onOpenCreators?: () => void;
   onStartRequest: (prefill: { descriptionText: string; district?: string }) => void;
 }
 
@@ -84,6 +87,7 @@ export function HomeScreen({
   onSelectListing,
   onOpenHii,
   onOpenVisual,
+  onOpenCreators,
   onStartRequest,
 }: HomeScreenProps) {
   const t = I18N_STRINGS[lang];
@@ -94,9 +98,17 @@ export function HomeScreen({
   const [sort, setSort] = useState<'recommended' | 'price_asc' | 'price_desc'>('recommended');
   const [results, setResults] = useState<ListingWithSeller[]>([]);
   const [discoveryFeed, setDiscoveryFeed] = useState<DiscoveryFeedResponse | null>(null);
+  const [trendingCreators, setTrendingCreators] = useState<CreatorProfile[]>([]);
   const [recentCategories, setRecentCategories] = useState<string[]>([]);
   const [recentQueries, setRecentQueries] = useState<string[]>([]);
   const [recentBrands, setRecentBrands] = useState<string[]>([]);
+
+  useEffect(() => {
+    creatorApi
+      .listCreators({ sort: 'featured' })
+      .then((res) => setTrendingCreators(res.creators.slice(0, 6)))
+      .catch(() => {});
+  }, []);
 
   function handleSelectListingWithTaste(item: ListingWithSeller) {
     const cat = item.listing.categoryId?.toLowerCase();
@@ -394,6 +406,82 @@ export function HomeScreen({
           })}
         </ScrollView>
       </View>
+
+      {/* Trending Creators & Creator Marketplace Entry (Screen 1 Inspiration) */}
+      {onOpenCreators && !searchText.trim() ? (
+        <View style={styles.creatorsHomeWrap}>
+          <TouchableOpacity
+            style={styles.creatorsPromoBanner}
+            onPress={onOpenCreators}
+            activeOpacity={0.88}
+          >
+            <View style={{ flex: 1, gap: 4 }}>
+              <Text style={styles.creatorsPromoTitle}>
+                {lang === 'sw' ? 'Pata Creators · Kuza Biashara' : 'Find Creators · Grow Your Brand'}
+              </Text>
+              <Text style={styles.creatorsPromoSub}>
+                {lang === 'sw'
+                  ? 'Fanya kazi na influencers wa Tanzania, tuma video brief na lipa salama kupitia ITAFUTE.'
+                  : 'Work with verified Tanzanian influencers & content creators on ITAFUTE.'}
+              </Text>
+              <View style={styles.creatorsPromoPill}>
+                <Text style={styles.creatorsPromoPillText}>
+                  {lang === 'sw' ? 'Gundua Creators →' : 'Discover Creators →'}
+                </Text>
+              </View>
+            </View>
+            <View style={styles.creatorsPromoIcon}>
+              <Ionicons name="videocam" size={26} color="#FFFFFF" />
+            </View>
+          </TouchableOpacity>
+
+          {trendingCreators.length > 0 ? (
+            <View style={{ gap: 10 }}>
+              <View style={styles.popCatHeader}>
+                <Text style={styles.popCatTitle}>
+                  {lang === 'sw' ? 'Creators Maarufu' : 'Trending Creators'}
+                </Text>
+                <TouchableOpacity onPress={onOpenCreators} activeOpacity={0.7}>
+                  <Text style={{ fontSize: 13, fontWeight: '600', color: '#6D28D9' }}>
+                    {lang === 'sw' ? 'Tazama Wote' : 'See All'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.creatorsAvatarRow}
+              >
+                {trendingCreators.map((c) => (
+                  <TouchableOpacity
+                    key={c.id}
+                    style={styles.creatorAvatarTile}
+                    onPress={onOpenCreators}
+                    activeOpacity={0.8}
+                  >
+                    <View style={styles.creatorAvatarRing}>
+                      <Image source={{ uri: c.avatarUrl }} style={styles.creatorAvatarImg} />
+                      {c.verificationStatus === 'verified' ? (
+                        <View style={styles.creatorVerifyDot}>
+                          <Ionicons name="checkmark" size={9} color="#FFFFFF" />
+                        </View>
+                      ) : null}
+                    </View>
+                    <Text style={styles.creatorTileHandle} numberOfLines={1}>
+                      {c.handle}
+                    </Text>
+                    <Text style={styles.creatorTileFollowers}>
+                      {c.followersCount >= 1000
+                        ? `${Math.round(c.followersCount / 1000)}K`
+                        : c.followersCount}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            </View>
+          ) : null}
+        </View>
+      ) : null}
 
       {/* Connection Troubleshooter (only when unreachable) */}
       {offline ? (
@@ -1163,5 +1251,95 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 20,
     fontWeight: '500',
+  },
+  creatorsHomeWrap: {
+    paddingHorizontal: TOKENS.space[4],
+    marginBottom: TOKENS.space[4],
+    gap: 14,
+  },
+  creatorsPromoBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: '#5B21B6',
+    borderRadius: 18,
+    padding: 16,
+  },
+  creatorsPromoTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  creatorsPromoSub: {
+    fontSize: 12,
+    lineHeight: 17,
+    color: '#EDE9FE',
+  },
+  creatorsPromoPill: {
+    alignSelf: 'flex-start',
+    marginTop: 6,
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  creatorsPromoPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#5B21B6',
+  },
+  creatorsPromoIcon: {
+    width: 52,
+    height: 52,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  creatorsAvatarRow: {
+    gap: 14,
+    paddingRight: 16,
+  },
+  creatorAvatarTile: {
+    width: 78,
+    alignItems: 'center',
+    gap: 4,
+  },
+  creatorAvatarRing: {
+    width: 62,
+    height: 62,
+    borderRadius: 31,
+    padding: 2,
+    borderWidth: 2,
+    borderColor: '#7C3AED',
+    position: 'relative',
+  },
+  creatorAvatarImg: {
+    width: '100%',
+    height: '100%',
+    borderRadius: 28,
+    backgroundColor: '#E2E8F0',
+  },
+  creatorVerifyDot: {
+    position: 'absolute',
+    right: 0,
+    bottom: 0,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: '#6D28D9',
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  creatorTileHandle: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: TOKENS.color.textPrimary,
+  },
+  creatorTileFollowers: {
+    fontSize: 10,
+    color: TOKENS.color.textSecondary,
   },
 });

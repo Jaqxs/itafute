@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import type { LanguageCode } from '@itafute/shared';
 import { TOKENS } from '../theme/tokens';
 
-export type AppRole = 'customer' | 'seller';
+export type AppRole = 'customer' | 'seller' | 'creator';
 
 interface RolePickerScreenProps {
   lang: LanguageCode;
@@ -107,14 +107,45 @@ export function RolePickerScreen({ lang, onChangeLang, onSelectRole }: RolePicke
           </Text>
           <Text style={styles.cardDesc}>
             {sw
-              ? 'Unganisha Instagram yako mara moja, AI iingize bidhaa na Reels kiotomatiki, jibu maombi ya wateja na tuma Boda.'
-              : 'Connect Instagram once for automatic AI product & Reel import, quote live buyer requests, manage inventory, and dispatch Boda.'}
+              ? 'Unganisha Instagram yako mara moja, AI iingize bidhaa na Reels kiotomatiki, ajiri Creators na tuma Boda.'
+              : 'Connect Instagram once for automatic AI product import, hire creators for campaigns, quote buyer requests & dispatch Boda.'}
           </Text>
           <View style={styles.cardFooter}>
             <Text style={styles.ctaTextDark}>
               {sw ? 'Endelea kama Muuzaji' : 'Continue as Seller'}
             </Text>
             <Ionicons name="arrow-forward" size={18} color={TOKENS.color.textPrimary} />
+          </View>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.roleCard}
+          onPress={() => onSelectRole('creator')}
+          activeOpacity={0.85}
+        >
+          <View style={styles.roleCardHeader}>
+            <View style={[styles.iconCircleDark, { backgroundColor: '#6D28D9' }]}>
+              <Ionicons name="videocam-outline" size={24} color={TOKENS.color.white} />
+            </View>
+            <View style={[styles.badgePrimary, { backgroundColor: '#F3EEFF' }]}>
+              <Text style={[styles.badgePrimaryText, { color: '#6D28D9' }]}>
+                {sw ? 'Creator / Influencer' : 'Creator Studio'}
+              </Text>
+            </View>
+          </View>
+          <Text style={styles.cardTitle}>
+            {sw ? 'Pata Kampeni za Kulipwa' : 'Collaborate & Earn as a Creator'}
+          </Text>
+          <Text style={styles.cardDesc}>
+            {sw
+              ? 'Onyesha portfolio yako, pokea mialiko ya kampeni kutoka maduka ya Tanzania, wasilisha video na ulipwe kwa usalama kupitia ITAFUTE.'
+              : 'Showcase your portfolio, receive paid brand campaign briefs, submit videos directly, and get paid securely through ITAFUTE.'}
+          </Text>
+          <View style={styles.cardFooter}>
+            <Text style={[styles.ctaTextPrimary, { color: '#6D28D9' }]}>
+              {sw ? 'Endelea kama Creator' : 'Continue as Creator'}
+            </Text>
+            <Ionicons name="arrow-forward" size={18} color="#6D28D9" />
           </View>
         </TouchableOpacity>
       </View>

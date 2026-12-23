@@ -43,8 +43,60 @@ const secondaryBtn: React.CSSProperties = {
   fontWeight: 500,
 };
 
+interface AdminCreatorOverview {
+  kpis: {
+    totalCreators: number;
+    verifiedCreators: number;
+    featuredCreators: number;
+    totalCampaigns: number;
+    fundedCampaigns: number;
+    totalCampaignVolumeTzs: number;
+    totalCommissionRevenueTzs: number;
+    readyPayoutsCount: number;
+  };
+  config: {
+    defaultCommissionPct: number;
+    featuredCreatorWeeklyTzs: number;
+    creatorProMonthlyTzs: number;
+    businessProMonthlyTzs: number;
+    sponsoredCampaignTzs: number;
+  };
+  creators: Array<{
+    id: string;
+    displayName: string;
+    handle: string;
+    location: string;
+    followersCount: number;
+    engagementRate: number;
+    statsSource: string;
+    verificationStatus: 'pending' | 'verified' | 'suspended';
+    isFeatured: boolean;
+    startingPriceTzs: number;
+  }>;
+  campaigns: Array<{
+    id: string;
+    title: string;
+    sellerName: string;
+    totalBudgetTzs: number;
+    platformCommissionTzs: number;
+    creatorsPoolTzs: number;
+    paymentStatus: string;
+    status: string;
+    invites: Array<{
+      id: string;
+      creatorHandle: string;
+      proposedFeeTzs: number;
+      status: string;
+      payoutStatus: string;
+    }>;
+  }>;
+}
+
 export default function AdminDashboardPage() {
   const [overview, setOverview] = useState<AdminOverview | null>(null);
+  const [creatorOverview, setCreatorOverview] = useState<AdminCreatorOverview | null>(null);
+  const [commissionInput, setCommissionInput] = useState('10');
+  const [featuredFeeInput, setFeaturedFeeInput] = useState('75000');
   const [notice, setNotice] = useState<{ kind: 'info' | 'error'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -56,8 +108,16 @@ export default function AdminDashboardPage() {
 
   const loadOverview = useCallback(async () => {
     try {
-      const data = await apiJson<AdminOverview>('/api/v1/admin/overview');
+      const [data, creatorsData] = await Promise.all([
+        apiJson<AdminOverview>('/api/v1/admin/overview'),
+        apiJson<AdminCreatorOverview>('/api/v1/admin/creators/overview').catch(() => null),
+      ]);
       setOverview(data);
+      if (creatorsData) {
+        setCreatorOverview(creatorsData);
+        setCommissionInput(String(creatorsData.config.defaultCommissionPct));
+        setFeaturedFeeInput(String(creatorsData.config.featuredCreatorWeeklyTzs));
+      }
     } catch (err) {
       setNotice({ kind: 'error', text: err instanceof Error ? err.message : 'Unable to connect to ITAFUTE API.' });
     }
@@ -122,6 +182,61 @@ export default function AdminDashboardPage() {
       setNotice({ kind: 'info', text: `Rider ${riderId} verified and online for ITAFUTE Boda dispatch.` });
     } catch (err) {
       setNotice({ kind: 'error', text: err instanceof Error ? err.message : 'Failed to verify rider.' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function updateCreatorStatus(
+    creatorId: string,
+    payload: { verificationStatus?: 'verified' | 'suspended'; isFeatured?: boolean },
+  ) {
+    setBusy(true);
+    try {
+      await apiJson(`/api/v1/admin/creators/${creatorId}/verify`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      });
+      await loadOverview();
+      setNotice({ kind: 'info', text: `Updated creator ${creatorId} settings.` });
+    } catch (err) {
+      setNotice({ kind: 'error', text: err instanceof Error ? err.message : 'Creator update failed.' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveCreatorConfig(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await apiJson('/api/v1/admin/creators/config', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          defaultCommissionPct: Number(commissionInput) || 10,
+          featuredCreatorWeeklyTzs: Number(featuredFeeInput) || 75000,
+        }),
+      });
+      await loadOverview();
+      setNotice({ kind: 'info', text: 'Updated Creator Marketplace commission & featured placement pricing.' });
+    } catch (err) {
+      setNotice({ kind: 'error', text: err instanceof Error ? err.message : 'Config update failed.' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function releaseCreatorPayout(campaignId: string, inviteId: string) {
+    setBusy(true);
+    try {
+      await apiJson(`/api/v1/campaigns/${campaignId}/invites/${inviteId}/payout`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      await loadOverview();
+      setNotice({ kind: 'info', text: `Released creator payout for deliverable ${inviteId}.` });
+    } catch (err) {
+      setNotice({ kind: 'error', text: err instanceof Error ? err.message : 'Payout release failed.' });
     } finally {
       setBusy(false);
     }
@@ -344,6 +459,149 @@ export default function AdminDashboardPage() {
             </div>
           ))
         )}
+      </section>
+
+      <section
+        style={{
+          backgroundColor: colors.surface,
+          border: `1px solid ${colors.border}`,
+          borderRadius: 10,
+          overflow: 'hidden',
+          marginBottom: 24,
+        }}
+      >
+        <div style={{ padding: '14px 20px', borderBottom: `1px solid ${colors.border}`, fontWeight: 600, fontSize: 15 }}>
+          ITAFUTE Creators &amp; Campaign Revenue ({creatorOverview?.kpis.totalCreators ?? 0} creators ·{' '}
+          {formatTzs(creatorOverview?.kpis.totalCommissionRevenueTzs ?? 0)} commission)
+        </div>
+        <form
+          onSubmit={saveCreatorConfig}
+          style={{
+            padding: 16,
+            borderBottom: `1px solid ${colors.border}`,
+            backgroundColor: colors.surfaceMuted,
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+            gap: 10,
+            alignItems: 'end',
+          }}
+        >
+          <div>
+            <label style={labelStyle}>Campaign Commission (%)</label>
+            <input
+              type="number"
+              min={0}
+              max={40}
+              value={commissionInput}
+              onChange={(e) => setCommissionInput(e.target.value)}
+              style={inputStyle}
+            />
+          </div>
+          <div>
+            <label style={labelStyle}>Featured Creator Weekly (TZS)</label>
+            <input
+              type="number"
+              value={featuredFeeInput}
+              onChange={(e) => setFeaturedFeeInput(e.target.value)}
+              style={inputStyle}
+            />
+          </div>
+          <button type="submit" disabled={busy} style={primaryBtn}>
+            Save Revenue Rules
+          </button>
+        </form>
+
+        {(creatorOverview?.creators ?? []).map((c) => (
+          <div
+            key={c.id}
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 12,
+              padding: '12px 20px',
+              borderBottom: `1px solid ${colors.border}`,
+            }}
+          >
+            <div>
+              <div style={{ fontWeight: 600, fontSize: 14 }}>
+                {c.handle} ({c.displayName}) {c.isFeatured ? '★ Featured' : ''}
+              </div>
+              <div style={{ fontSize: 12, color: colors.inkSecondary }}>
+                {c.location} · {c.followersCount.toLocaleString()} followers · {c.engagementRate}% eng ({c.statsSource}) ·{' '}
+                From {formatTzs(c.startingPriceTzs)} · Status: <strong>{c.verificationStatus}</strong>
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              {c.verificationStatus !== 'verified' && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => updateCreatorStatus(c.id, { verificationStatus: 'verified' })}
+                  style={primaryBtn}
+                >
+                  Verify Creator
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => updateCreatorStatus(c.id, { isFeatured: !c.isFeatured })}
+                style={secondaryBtn}
+              >
+                {c.isFeatured ? 'Unfeature' : 'Feature'}
+              </button>
+            </div>
+          </div>
+        ))}
+
+        {(creatorOverview?.campaigns ?? []).map((camp) => (
+          <div
+            key={camp.id}
+            style={{
+              padding: '12px 20px',
+              borderBottom: `1px solid ${colors.border}`,
+              backgroundColor: '#FAFAFC',
+            }}
+          >
+            <div style={{ fontWeight: 600, fontSize: 14 }}>
+              Campaign: {camp.title} ({camp.sellerName}) — Budget {formatTzs(camp.totalBudgetTzs)} · ITAFUTE Fee{' '}
+              {formatTzs(camp.platformCommissionTzs)} · Payment: <strong>{camp.paymentStatus.toUpperCase()}</strong>
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+              {camp.invites.map((inv) => (
+                <div
+                  key={inv.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '6px 10px',
+                    borderRadius: 6,
+                    border: `1px solid ${colors.border}`,
+                    backgroundColor: colors.surface,
+                    fontSize: 12,
+                  }}
+                >
+                  <span>
+                    {inv.creatorHandle} · {formatTzs(inv.proposedFeeTzs)} · <strong>{inv.payoutStatus}</strong>
+                  </span>
+                  {inv.payoutStatus === 'ready' && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => releaseCreatorPayout(camp.id, inv.id)}
+                      style={{ ...primaryBtn, padding: '4px 9px', fontSize: 11 }}
+                    >
+                      Release Payout
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
       </section>
 
       <section

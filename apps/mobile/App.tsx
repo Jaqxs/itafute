@@ -3,10 +3,18 @@ import { Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
-import { I18N_STRINGS, type LanguageCode, type SellerProfile } from '@itafute/shared';
+import {
+  I18N_STRINGS,
+  type CreatorProfile,
+  type LanguageCode,
+  type SellerProfile,
+} from '@itafute/shared';
 import type { ListingWithSeller } from './src/api/client';
 import { CheckoutModal } from './src/components/CheckoutModal';
 import { ProductCompareModal } from './src/components/ProductCompareModal';
+import { CreatorAuthScreen } from './src/screens/CreatorAuthScreen';
+import { CreatorsStudioScreen } from './src/screens/CreatorsStudioScreen';
+import { CreatorWorkspaceScreen, type CreatorTabKey } from './src/screens/CreatorWorkspaceScreen';
 import { HomeScreen } from './src/screens/HomeScreen';
 import { ItafuteHiiScreen } from './src/screens/ItafuteHiiScreen';
 import { OrdersScreen } from './src/screens/OrdersScreen';
@@ -17,29 +25,47 @@ import { SellerPortalScreen, type SellerTabKey } from './src/screens/SellerPorta
 import { VisualSearchScreen } from './src/screens/VisualSearchScreen';
 import { TOKENS } from './src/theme/tokens';
 
-type TabKey = 'home' | 'hii' | 'visual' | 'requests' | 'orders';
+type TabKey = 'home' | 'creators' | 'visual' | 'hii' | 'requests' | 'orders';
+type SellerNavKey = SellerTabKey | 'creators';
 
 const SELLER_TABS: {
-  key: SellerTabKey;
+  key: SellerNavKey;
   labelEn: string;
   labelSw: string;
   icon: keyof typeof Ionicons.glyphMap;
 }[] = [
   { key: 'inventory', labelEn: 'Catalog', labelSw: 'Bidhaa', icon: 'cube-outline' },
+  { key: 'creators', labelEn: 'Creators', labelSw: 'Creators', icon: 'sparkles-outline' },
   { key: 'requests', labelEn: 'Requests', labelSw: 'Maombi', icon: 'chatbubbles-outline' },
   { key: 'sync', labelEn: 'IG Sync', labelSw: 'Instagram', icon: 'logo-instagram' },
   { key: 'orders', labelEn: 'Orders', labelSw: 'Maagizo', icon: 'bicycle-outline' },
   { key: 'profile', labelEn: 'Shop', labelSw: 'Duka', icon: 'storefront-outline' },
 ];
 
+const CREATOR_TABS: {
+  key: CreatorTabKey;
+  labelEn: string;
+  labelSw: string;
+  icon: keyof typeof Ionicons.glyphMap;
+}[] = [
+  { key: 'studio', labelEn: 'Studio', labelSw: 'Studio', icon: 'sparkles-outline' },
+  { key: 'jobs', labelEn: 'Jobs', labelSw: 'Kazi', icon: 'videocam-outline' },
+  { key: 'portfolio', labelEn: 'Portfolio', labelSw: 'Wasifu', icon: 'person-circle-outline' },
+  { key: 'wallet', labelEn: 'Wallet', labelSw: 'Malipo', icon: 'wallet-outline' },
+  { key: 'insights', labelEn: 'Insights', labelSw: 'Takwimu', icon: 'bar-chart-outline' },
+];
+
 const TABS: {
   key: TabKey;
-  labelKey: string;
+  labelKey?: string;
+  labelEn?: string;
+  labelSw?: string;
   icon: keyof typeof Ionicons.glyphMap;
 }[] = [
   { key: 'home', labelKey: 'tabHome', icon: 'compass-outline' },
-  { key: 'hii', labelKey: 'tabHii', icon: 'chatbubble-outline' },
+  { key: 'creators', labelEn: 'Creators', labelSw: 'Creators', icon: 'sparkles-outline' },
   { key: 'visual', labelKey: 'tabVisual', icon: 'scan-outline' },
+  { key: 'hii', labelKey: 'tabHii', icon: 'chatbubble-outline' },
   { key: 'requests', labelKey: 'tabRequests', icon: 'document-text-outline' },
   { key: 'orders', labelKey: 'tabOrders', icon: 'receipt-outline' },
 ];
@@ -48,8 +74,10 @@ export default function App() {
   const [role, setRole] = useState<AppRole | null>(null);
   const [lang, setLang] = useState<LanguageCode>('en');
   const [activeTab, setActiveTab] = useState<TabKey>('home');
-  const [sellerTab, setSellerTab] = useState<SellerTabKey>('inventory');
+  const [sellerTab, setSellerTab] = useState<SellerNavKey>('inventory');
+  const [creatorTab, setCreatorTab] = useState<CreatorTabKey>('studio');
   const [authenticatedSeller, setAuthenticatedSeller] = useState<SellerProfile | null>(null);
+  const [authenticatedCreator, setAuthenticatedCreator] = useState<CreatorProfile | null>(null);
   const [selectedItem, setSelectedItem] = useState<ListingWithSeller | null>(null);
   const [checkoutOffer, setCheckoutOffer] = useState<ListingWithSeller | null>(null);
   const [requestPrefill, setRequestPrefill] = useState<RequestPrefill | null>(null);
@@ -142,7 +170,13 @@ export default function App() {
               activeOpacity={0.75}
             >
               <Ionicons
-                name={role === 'seller' ? 'storefront-outline' : 'person-outline'}
+                name={
+                  role === 'seller'
+                    ? 'storefront-outline'
+                    : role === 'creator'
+                      ? 'videocam-outline'
+                      : 'person-outline'
+                }
                 size={18}
                 color="#0F172A"
               />
@@ -152,14 +186,41 @@ export default function App() {
 
         {/* Active Screen */}
         <View style={styles.screenContainer}>
-          {role === 'seller' ? (
-            authenticatedSeller ? (
-              <SellerPortalScreen
+          {role === 'creator' ? (
+            authenticatedCreator ? (
+              <CreatorWorkspaceScreen
                 lang={lang}
-                activeTab={sellerTab}
-                authenticatedSeller={authenticatedSeller}
-                onSignOut={() => setAuthenticatedSeller(null)}
+                activeTab={creatorTab}
+                authenticatedCreator={authenticatedCreator}
+                onProfileUpdated={setAuthenticatedCreator}
+                onSignOut={() => setAuthenticatedCreator(null)}
               />
+            ) : (
+              <CreatorAuthScreen
+                lang={lang}
+                onAuthenticated={(creator) => {
+                  setAuthenticatedCreator(creator);
+                  setCreatorTab('studio');
+                }}
+              />
+            )
+          ) : role === 'seller' ? (
+            authenticatedSeller ? (
+              sellerTab === 'creators' ? (
+                <CreatorsStudioScreen
+                  lang={lang}
+                  mode="business"
+                  initialView="discover"
+                  seller={authenticatedSeller}
+                />
+              ) : (
+                <SellerPortalScreen
+                  lang={lang}
+                  activeTab={sellerTab}
+                  authenticatedSeller={authenticatedSeller}
+                  onSignOut={() => setAuthenticatedSeller(null)}
+                />
+              )
             ) : (
               <SellerAuthScreen
                 lang={lang}
@@ -177,7 +238,16 @@ export default function App() {
                   onSelectListing={setSelectedItem}
                   onOpenHii={() => setActiveTab('hii')}
                   onOpenVisual={() => setActiveTab('visual')}
+                  onOpenCreators={() => setActiveTab('creators')}
                   onStartRequest={handleStartRequest}
+                />
+              ) : null}
+
+              {activeTab === 'creators' ? (
+                <CreatorsStudioScreen
+                  lang={lang}
+                  mode="customer"
+                  initialView="discover"
                 />
               ) : null}
 
@@ -217,10 +287,34 @@ export default function App() {
           )}
         </View>
 
-        {/* Quiet Bottom Navigation (Customer vs Signed-In Seller) */}
-        {role === 'customer' || authenticatedSeller ? (
+        {/* Quiet Bottom Navigation (Customer vs Signed-In Seller vs Signed-In Creator) */}
+        {role === 'customer' ||
+        (role === 'seller' && authenticatedSeller) ||
+        (role === 'creator' && authenticatedCreator) ? (
         <View style={styles.tabBar}>
-          {role === 'seller'
+          {role === 'creator'
+            ? CREATOR_TABS.map((tab) => {
+                const focused = creatorTab === tab.key;
+                return (
+                  <TouchableOpacity
+                    key={tab.key}
+                    style={styles.tabItem}
+                    onPress={() => setCreatorTab(tab.key)}
+                    activeOpacity={0.75}
+                  >
+                    <View style={[styles.tabRule, focused && { backgroundColor: '#6D28D9' }]} />
+                    <Ionicons
+                      name={tab.icon}
+                      size={19}
+                      color={focused ? '#6D28D9' : TOKENS.color.textMuted}
+                    />
+                    <Text style={[styles.tabLabel, focused && { color: '#6D28D9', fontWeight: '700' }]}>
+                      {sw ? tab.labelSw : tab.labelEn}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })
+            : role === 'seller'
             ? SELLER_TABS.map((tab) => {
                 const focused = sellerTab === tab.key;
                 return (
@@ -244,6 +338,7 @@ export default function App() {
               })
             : TABS.map((tab) => {
                 const focused = activeTab === tab.key;
+                const tabLabel = tab.labelKey ? t[tab.labelKey] : sw ? (tab.labelSw ?? '') : (tab.labelEn ?? '');
                 const isCenterScan = tab.key === 'visual';
                 if (isCenterScan) {
                   return (
@@ -255,7 +350,7 @@ export default function App() {
                     >
                       <View style={styles.centerActionBtn}>
                         <Ionicons name="scan-outline" size={20} color="#FFFFFF" />
-                        <Text style={styles.centerActionLabel}>{t[tab.labelKey]}</Text>
+                        <Text style={styles.centerActionLabel}>{tabLabel}</Text>
                       </View>
                     </TouchableOpacity>
                   );
@@ -274,7 +369,7 @@ export default function App() {
                       color={focused ? TOKENS.color.accent : TOKENS.color.textMuted}
                     />
                     <Text style={[styles.tabLabel, focused && styles.tabLabelActive]}>
-                      {t[tab.labelKey]}
+                      {tabLabel}
                     </Text>
                   </TouchableOpacity>
                 );
@@ -347,7 +442,26 @@ export default function App() {
                     color={role === 'seller' ? '#1D4ED8' : '#475569'}
                   />
                   <Text style={[styles.sheetOptionText, role === 'seller' && styles.sheetOptionTextActive]}>
-                    {sw ? 'Muuzaji (Sell)' : 'Seller (My Shop)'}
+                    {sw ? 'Muuzaji (Sell)' : 'Seller (Shop)'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              <View style={styles.sheetRow}>
+                <TouchableOpacity
+                  style={[styles.sheetOption, role === 'creator' && styles.sheetOptionActive]}
+                  onPress={() => {
+                    setRole('creator');
+                    setAccountSheetOpen(false);
+                  }}
+                >
+                  <Ionicons
+                    name="videocam-outline"
+                    size={18}
+                    color={role === 'creator' ? '#6D28D9' : '#475569'}
+                  />
+                  <Text style={[styles.sheetOptionText, role === 'creator' && styles.sheetOptionTextActive]}>
+                    {sw ? 'Creator Studio (Influencer)' : 'Creator Studio (Influencer)'}
                   </Text>
                 </TouchableOpacity>
               </View>

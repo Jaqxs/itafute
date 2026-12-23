@@ -176,3 +176,81 @@ CREATE TABLE audit_logs (
   diff_json JSONB,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- ITAFUTE Creator Marketplace & Creator Studio
+CREATE TABLE creators (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  user_id UUID REFERENCES users(id),
+  display_name VARCHAR(150) NOT NULL,
+  handle VARCHAR(80) UNIQUE NOT NULL,
+  bio TEXT NOT NULL DEFAULT '',
+  avatar_url TEXT,
+  location VARCHAR(120) NOT NULL DEFAULT 'Dar es Salaam',
+  district VARCHAR(80) NOT NULL DEFAULT 'Kinondoni',
+  instagram_url TEXT,
+  tiktok_url TEXT,
+  youtube_url TEXT,
+  followers_count INT NOT NULL DEFAULT 0,
+  engagement_rate NUMERIC(5,2) NOT NULL DEFAULT 0,
+  stats_source VARCHAR(20) NOT NULL DEFAULT 'self_reported',
+  verification_status verification_status NOT NULL DEFAULT 'pending',
+  categories_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+  services_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+  starting_price_tzs BIGINT NOT NULL DEFAULT 0,
+  availability VARCHAR(20) NOT NULL DEFAULT 'available',
+  sample_video_url TEXT,
+  portfolio_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+  is_featured BOOLEAN NOT NULL DEFAULT FALSE,
+  subscription_tier VARCHAR(20) NOT NULL DEFAULT 'free',
+  payout_method VARCHAR(30),
+  payout_account TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE creator_campaigns (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  seller_id UUID NOT NULL REFERENCES sellers(id),
+  title VARCHAR(200) NOT NULL,
+  product_or_service VARCHAR(200) NOT NULL,
+  category VARCHAR(60) NOT NULL,
+  objective TEXT NOT NULL,
+  brief_text TEXT NOT NULL,
+  reference_video_url TEXT,
+  reference_thumb_url TEXT,
+  key_instructions_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+  required_hashtags_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+  deliverables_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+  creators_required INT NOT NULL DEFAULT 1,
+  total_budget_tzs BIGINT NOT NULL,
+  commission_rate_pct NUMERIC(5,2) NOT NULL DEFAULT 10.00,
+  platform_commission_tzs BIGINT NOT NULL,
+  creators_pool_tzs BIGINT NOT NULL,
+  payment_status VARCHAR(20) NOT NULL DEFAULT 'unpaid',
+  payment_method VARCHAR(30),
+  payment_provider_ref VARCHAR(120),
+  status VARCHAR(30) NOT NULL DEFAULT 'awaiting_payment',
+  start_date DATE,
+  end_date DATE,
+  submission_deadline DATE,
+  is_sponsored BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE campaign_invites (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  campaign_id UUID NOT NULL REFERENCES creator_campaigns(id) ON DELETE CASCADE,
+  creator_id UUID NOT NULL REFERENCES creators(id),
+  proposed_fee_tzs BIGINT NOT NULL,
+  negotiated_fee_tzs BIGINT,
+  status VARCHAR(30) NOT NULL DEFAULT 'invitation_pending',
+  submitted_video_url TEXT,
+  submitted_thumb_url TEXT,
+  publication_url TEXT,
+  revision_feedback TEXT,
+  payout_status VARCHAR(20) NOT NULL DEFAULT 'pending',
+  payout_ref VARCHAR(120),
+  metrics_json JSONB,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

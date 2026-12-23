@@ -784,4 +784,203 @@ describe('ITAFUTE API v1 Endpoints', () => {
     const searchData = await searchRes.json();
     assert.ok(Array.isArray(searchData.results) && searchData.results.length > 0);
   });
+
+  it('runs full ITAFUTE Creator Marketplace & Studio lifecycle (discover, recommend, brief, pay, submit, approve, payout, analytics & admin config)', async () => {
+    // 1. Discover seeded creators with category filter
+    const listRes = await fetch(`${baseUrl}/api/v1/creators?category=fashion`);
+    assert.equal(listRes.status, 200);
+    const listData = await listRes.json();
+    assert.ok(listData.creators.length >= 3);
+
+    // 2. Register a new creator profile
+    const regRes = await fetch(`${baseUrl}/api/v1/creators`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        displayName: 'Neema Juma',
+        handle: '@neemastyle_tz',
+        location: 'Dar es Salaam',
+        followersCount: 42000,
+        startingPriceTzs: 150000,
+        categories: ['fashion', 'beauty'],
+        payoutMethod: 'mpesa',
+        payoutAccount: '+255754998877',
+      }),
+    });
+    assert.equal(regRes.status, 201);
+    const regData = await regRes.json();
+    assert.equal(regData.creator.handle, '@neemastyle_tz');
+    assert.equal(regData.creator.statsSource, 'self_reported');
+
+    // 3. Auto-recommend 5 creators for TZS 1,000,000 budget (10% commission -> 900,000 pool)
+    const recRes = await fetch(`${baseUrl}/api/v1/creators/recommend`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        category: 'fashion',
+        location: 'Dar es Salaam',
+        totalBudgetTzs: 1000000,
+        creatorsRequired: 5,
+      }),
+    });
+    assert.equal(recRes.status, 200);
+    const recData = await recRes.json();
+    assert.equal(recData.recommended.length, 5);
+    assert.equal(recData.budgetBreakdown.platformCommissionTzs, 100000);
+    assert.equal(recData.budgetBreakdown.creatorsPoolTzs, 900000);
+
+    // 4. Create campaign with Creator Studio video brief & fund via M-Pesa
+    const campRes = await fetch(`${baseUrl}/api/v1/campaigns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sellerId: 'sel-1',
+        title: 'Dar Skincare Launch',
+        category: 'beauty',
+        briefText: 'Demonstrate our Vitamin C serum in your own authentic style.',
+        referenceVideoUrl: 'https://www.tiktok.com/@brand/video/ref-1',
+        totalBudgetTzs: 1000000,
+        creatorsRequired: 2,
+        creatorIds: [regData.creator.id],
+      }),
+    });
+    assert.equal(campRes.status, 201);
+    const createdCamp = await campRes.json();
+    assert.equal(createdCamp.campaign.platformCommissionTzs, 100000);
+    assert.equal(createdCamp.campaign.creatorsPoolTzs, 900000);
+    assert.equal(createdCamp.invites.length, 1);
+
+    const campId = createdCamp.campaign.id;
+    const inviteId = createdCamp.invites[0].id;
+
+    // 5. Business funds campaign before proceeding
+    const payRes = await fetch(`${baseUrl}/api/v1/campaigns/${campId}/pay`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paymentMethod: 'mpesa' }),
+    });
+    assert.equal(payRes.status, 200);
+    const paidCamp = await payRes.json();
+    assert.equal(paidCamp.campaign.paymentStatus, 'paid');
+
+    // 6. Creator accepts -> submits completed video -> business approves -> ITAFUTE releases payout
+    const accRes = await fetch(`${baseUrl}/api/v1/campaigns/${campId}/invites/${inviteId}/respond`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'accept' }),
+    });
+    assert.equal(accRes.status, 200);
+
+    const subRes = await fetch(`${baseUrl}/api/v1/campaigns/${campId}/invites/${inviteId}/submit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        submittedVideoUrl: 'https://itafute.app/studio/neema-demo.mp4',
+        publicationUrl: 'https://instagram.com/reel/neema123',
+      }),
+    });
+    assert.equal(subRes.status, 200);
+
+    const revRes = await fetch(`${baseUrl}/api/v1/campaigns/${campId}/invites/${inviteId}/review`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision: 'approve' }),
+    });
+    assert.equal(revRes.status, 200);
+    const reviewed = await revRes.json();
+    assert.equal(reviewed.invite.status, 'approved');
+    assert.equal(reviewed.invite.payoutStatus, 'ready');
+
+    const payoutRes = await fetch(`${baseUrl}/api/v1/campaigns/${campId}/invites/${inviteId}/payout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    assert.equal(payoutRes.status, 200);
+    const paidOut = await payoutRes.json();
+    assert.equal(paidOut.invite.payoutStatus, 'paid');
+    assert.ok(paidOut.invite.payoutRef);
+
+    // 7. Campaign Analytics & Admin Config
+    const analyticsRes = await fetch(`${baseUrl}/api/v1/campaigns/${campId}/analytics`);
+    assert.equal(analyticsRes.status, 200);
+    const analyticsData = await analyticsRes.json();
+    assert.equal(analyticsData.analytics.videosApproved, 1);
+
+    const cfgRes = await fetch(`${baseUrl}/api/v1/admin/creators/config`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ defaultCommissionPct: 12 }),
+    });
+    assert.equal(cfgRes.status, 200);
+    const cfgData = await cfgRes.json();
+    assert.equal(cfgData.config.defaultCommissionPct, 12);
+
+    // 8. Persistent Creator Phone + PIN Auth, Profile Edit & Personalized Dashboard
+    const authRegRes = await fetch(`${baseUrl}/api/v1/creator/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        displayName: 'Salma Kibwana',
+        handle: '@salma_dar',
+        phone: '0754889900',
+        pin: '4321',
+        location: 'Dar es Salaam',
+        startingPriceTzs: 160000,
+      }),
+    });
+    assert.equal(authRegRes.status, 201);
+    const authReg = await authRegRes.json();
+    assert.equal(authReg.creator.handle, '@salma_dar');
+    assert.ok(authReg.token);
+
+    // Duplicate phone blocked
+    const dupPhoneRes = await fetch(`${baseUrl}/api/v1/creator/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        displayName: 'Another',
+        handle: '@another_tz',
+        phone: '+255754889900',
+        pin: '1111',
+      }),
+    });
+    assert.equal(dupPhoneRes.status, 409);
+
+    // Wrong PIN rejected
+    const badLoginRes = await fetch(`${baseUrl}/api/v1/creator/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '+255754889900', pin: '0000' }),
+    });
+    assert.equal(badLoginRes.status, 401);
+
+    // Valid login succeeds
+    const goodLoginRes = await fetch(`${baseUrl}/api/v1/creator/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '0754 889 900', pin: '4321' }),
+    });
+    assert.equal(goodLoginRes.status, 200);
+    const goodLogin = await goodLoginRes.json();
+    assert.equal(goodLogin.creator.id, authReg.creator.id);
+
+    // Update profile & check personalized dashboard
+    const patchProfRes = await fetch(`${baseUrl}/api/v1/creators/${authReg.creator.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ availability: 'busy', startingPriceTzs: 195000 }),
+    });
+    assert.equal(patchProfRes.status, 200);
+    const patchedProf = await patchProfRes.json();
+    assert.equal(patchedProf.creator.availability, 'busy');
+    assert.equal(patchedProf.creator.startingPriceTzs, 195000);
+
+    const dashRes = await fetch(`${baseUrl}/api/v1/creators/${authReg.creator.id}/dashboard`);
+    assert.equal(dashRes.status, 200);
+    const dash = await dashRes.json();
+    assert.equal(dash.creator.id, authReg.creator.id);
+    assert.ok(dash.wallet);
+    assert.ok(Array.isArray(dash.openOpportunities));
+  });
 });

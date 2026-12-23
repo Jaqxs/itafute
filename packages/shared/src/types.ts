@@ -1,5 +1,5 @@
 export type LanguageCode = 'en' | 'sw';
-export type UserRole = 'customer' | 'seller' | 'rider' | 'admin';
+export type UserRole = 'customer' | 'seller' | 'creator' | 'rider' | 'admin';
 export type VerticalType = 'product' | 'rental' | 'food' | 'service';
 export type VerificationStatus = 'pending' | 'verified' | 'suspended';
 
@@ -228,4 +228,191 @@ export interface PaymentGatewayAdapter {
   readonly providerName: string;
   initiatePayment(input: PaymentInitInput): Promise<{ providerRef: string; status: 'pending' | 'failed' }>;
   verifyWebhookSignature(payload: string, signature: string): boolean;
+}
+
+// ---------------------------------------------------------------------------
+// ITAFUTE CREATOR MARKETPLACE & CREATOR STUDIO
+// ---------------------------------------------------------------------------
+
+export type CreatorCategory =
+  | 'fashion'
+  | 'beauty'
+  | 'lifestyle'
+  | 'food'
+  | 'travel'
+  | 'technology'
+  | 'parenting'
+  | 'fitness';
+
+export type CreatorServiceType =
+  | 'reel'
+  | 'tiktok'
+  | 'story'
+  | 'review'
+  | 'photoshoot'
+  | 'event';
+
+export type StatsVerificationSource = 'verified_api' | 'self_reported';
+
+export interface CreatorPortfolioItem {
+  id: string;
+  kind: 'video' | 'image';
+  thumbnailUrl: string;
+  mediaUrl?: string;
+  caption?: string;
+  durationSec?: number;
+}
+
+export interface CreatorProfile {
+  id: string;
+  displayName: string;
+  handle: string; // e.g. @beautybyzara
+  bio: string;
+  avatarUrl: string;
+  location: string; // e.g. Dar es Salaam
+  district: string; // e.g. Kinondoni
+  instagramUrl?: string;
+  tiktokUrl?: string;
+  youtubeUrl?: string;
+  followersCount: number;
+  engagementRate: number; // percentage e.g. 5.8
+  statsSource: StatsVerificationSource;
+  audienceDemographics?: string; // e.g. "78% Women, 18-34, Tanzania"
+  verificationStatus: VerificationStatus;
+  categories: CreatorCategory[];
+  servicesOffered: CreatorServiceType[];
+  startingPriceTzs: number;
+  availability: 'available' | 'busy';
+  sampleVideoUrl?: string;
+  portfolio: CreatorPortfolioItem[];
+  previousCollaborations: string[];
+  isFeatured: boolean;
+  subscriptionTier: 'free' | 'pro';
+  ratingAvg: number;
+  completedCampaigns: number;
+  payoutMethod?: PaymentMethod | 'bank';
+  payoutAccount?: string;
+  createdAt: string;
+}
+
+export type CampaignStatus =
+  | 'draft'
+  | 'awaiting_payment'
+  | 'active'
+  | 'in_review'
+  | 'completed'
+  | 'cancelled'
+  | 'disputed';
+
+export type CreatorAssignmentStatus =
+  | 'invitation_pending'
+  | 'accepted'
+  | 'declined'
+  | 'in_production'
+  | 'submitted_for_review'
+  | 'revision_requested'
+  | 'approved'
+  | 'published'
+  | 'completed';
+
+export interface CreatorCampaign {
+  id: string;
+  sellerId: string;
+  sellerName: string;
+  title: string;
+  productOrService: string;
+  category: CreatorCategory;
+  objective: string;
+  briefText: string;
+  // Creator Studio — Video Brief
+  referenceVideoUrl?: string;
+  referenceThumbUrl?: string;
+  referenceVideoDurationSec?: number;
+  referenceImages: string[];
+  talkingPoints: string[];
+  keyInstructions: string[];
+  wordsToAvoid: string[];
+  requiredHashtags: string[];
+  requiredDurationSec?: string; // e.g. "15-60 seconds"
+  deliverables: CreatorServiceType[];
+  targetLocation: string;
+  targetAudience: string;
+  creatorsRequired: number;
+  // ITAFUTE-Controlled Payments
+  totalBudgetTzs: number;
+  commissionRatePct: number;
+  platformCommissionTzs: number;
+  creatorsPoolTzs: number;
+  paymentStatus: 'unpaid' | 'paid' | 'refunded';
+  paymentMethod?: PaymentMethod;
+  paymentProviderRef?: string;
+  status: CampaignStatus;
+  startDate: string;
+  endDate: string;
+  submissionDeadline: string;
+  isSponsored?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CampaignMetrics {
+  views: number;
+  likes: number;
+  comments: number;
+  shares: number;
+  clicks: number;
+  leads: number;
+  conversions: number;
+  source: StatsVerificationSource;
+}
+
+export interface CampaignCreatorInvite {
+  id: string;
+  campaignId: string;
+  creatorId: string;
+  creatorHandle: string;
+  creatorName: string;
+  creatorAvatarUrl: string;
+  proposedFeeTzs: number;
+  negotiatedFeeTzs?: number;
+  status: CreatorAssignmentStatus;
+  submittedVideoUrl?: string;
+  submittedThumbUrl?: string;
+  submissionNotes?: string;
+  publicationUrl?: string;
+  revisionFeedback?: string;
+  payoutStatus: 'pending' | 'ready' | 'paid' | 'held';
+  payoutRef?: string;
+  metrics?: CampaignMetrics;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreatorPlatformConfig {
+  defaultCommissionPct: number; // e.g. 10
+  featuredCreatorWeeklyTzs: number; // e.g. 75000
+  creatorProMonthlyTzs: number; // e.g. 45000
+  businessProMonthlyTzs: number; // e.g. 120000
+  sponsoredCampaignTzs: number; // e.g. 150000
+}
+
+export interface CampaignAnalyticsReport {
+  campaignId: string;
+  creatorsRecruited: number;
+  videosSubmitted: number;
+  videosApproved: number;
+  totalViews: number;
+  totalLikes: number;
+  totalComments: number;
+  totalShares: number;
+  avgEngagementRate: number;
+  totalClicks: number;
+  totalLeads: number;
+  totalConversions: number;
+  totalExpenditureTzs: number;
+  platformCommissionTzs: number;
+  costPerCreatorTzs: number;
+  costPerThousandViewsTzs: number;
+  verifiedMetricsCount: number;
+  selfReportedMetricsCount: number;
 }
