@@ -1,4 +1,7 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type {
   CampaignAnalyticsReport,
@@ -40,352 +43,78 @@ function verifyCreatorPin(pin: string, salt: string, expectedHex: string): boole
   return crypto.timingSafeEqual(actual, expected);
 }
 
-function seedCreatorsIfEmpty(): void {
-  if (creators.length > 0) return;
+const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
+const UPLOADS_DIR = path.resolve(
+  process.env.ITAFUTE_DATA_DIR?.trim()
+    ? path.join(process.env.ITAFUTE_DATA_DIR.trim(), 'uploads')
+    : path.join(MODULE_DIR, '../data/uploads'),
+);
 
-  const now = new Date().toISOString();
-  const seededCreators: CreatorProfile[] = [
-    {
-      id: 'crt-1',
-      displayName: 'Zara Mbwana',
-      handle: '@beautybyzara',
-      bio: 'Dar es Salaam beauty & skincare storyteller. Clean routines, product demos & honest reviews.',
-      avatarUrl: 'https://images.unsplash.com/photo-1531746020798-e6953c6e8e04?w=400',
-      location: 'Dar es Salaam',
-      district: 'Kinondoni',
-      instagramUrl: 'https://instagram.com/beautybyzara',
-      tiktokUrl: 'https://tiktok.com/@beautybyzara',
-      followersCount: 128000,
-      engagementRate: 5.8,
-      statsSource: 'verified_api',
-      audienceDemographics: '81% Women · 18–34 · Dar es Salaam & Arusha',
-      verificationStatus: 'verified',
-      categories: ['beauty', 'lifestyle'],
-      servicesOffered: ['reel', 'tiktok', 'story', 'review'],
-      startingPriceTzs: 200000,
-      availability: 'available',
-      sampleVideoUrl: 'https://www.instagram.com/reel/sample-zara',
-      portfolio: [
-        { id: 'p-1', kind: 'video', thumbnailUrl: 'https://images.unsplash.com/photo-1596462502278-27bfdc403348?w=400', durationSec: 32 },
-        { id: 'p-2', kind: 'image', thumbnailUrl: 'https://images.unsplash.com/photo-1522335789203-aabd1fc54bc9?w=400' },
-        { id: 'p-3', kind: 'image', thumbnailUrl: 'https://images.unsplash.com/photo-1512496015851-a90fb38ba796?w=400' },
-      ],
-      previousCollaborations: ['Masaki Glow', 'Zuri Cosmetics TZ', 'Kariakoo Beauty Hub'],
-      isFeatured: true,
-      subscriptionTier: 'pro',
-      ratingAvg: 4.9,
-      completedCampaigns: 18,
-      payoutMethod: 'mpesa',
-      payoutAccount: '+255754100201',
-      createdAt: now,
-    },
-    {
-      id: 'crt-2',
-      displayName: 'Kelvin Mushi',
-      handle: '@stylish_tz',
-      bio: 'Menswear, street fashion & footwear creator in Dar es Salaam. Crisp Reels & lookbooks.',
-      avatarUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=400',
-      location: 'Dar es Salaam',
-      district: 'Ilala',
-      instagramUrl: 'https://instagram.com/stylish_tz',
-      tiktokUrl: 'https://tiktok.com/@stylish_tz',
-      followersCount: 75000,
-      engagementRate: 4.9,
-      statsSource: 'verified_api',
-      audienceDemographics: '64% Men · 20–38 · Tanzania',
-      verificationStatus: 'verified',
-      categories: ['fashion', 'lifestyle'],
-      servicesOffered: ['reel', 'tiktok', 'photoshoot', 'event'],
-      startingPriceTzs: 180000,
-      availability: 'available',
-      sampleVideoUrl: 'https://www.instagram.com/reel/sample-kelvin',
-      portfolio: [
-        { id: 'p-4', kind: 'video', thumbnailUrl: 'https://images.unsplash.com/photo-1490578474895-699cd4e2cf59?w=400', durationSec: 28 },
-        { id: 'p-5', kind: 'image', thumbnailUrl: 'https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=400' },
-        { id: 'p-6', kind: 'image', thumbnailUrl: 'https://images.unsplash.com/photo-1548036328-c9fa89d128fa?w=400' },
-      ],
-      previousCollaborations: ['Glotuch Fashion', 'Sinza Kicks', 'Zuri Bags TZ'],
-      isFeatured: true,
-      subscriptionTier: 'pro',
-      ratingAvg: 4.8,
-      completedCampaigns: 14,
-      payoutMethod: 'tigopesa',
-      payoutAccount: '+255713200302',
-      createdAt: now,
-    },
-    {
-      id: 'crt-3',
-      displayName: 'Nana Kessy',
-      handle: '@stylewithnana',
-      bio: 'Fashion & lifestyle creator sharing everyday Dar outfits, bags & boutique finds.',
-      avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400',
-      location: 'Dar es Salaam',
-      district: 'Kinondoni',
-      instagramUrl: 'https://instagram.com/stylewithnana',
-      tiktokUrl: 'https://tiktok.com/@stylewithnana',
-      followersCount: 112000,
-      engagementRate: 6.1,
-      statsSource: 'verified_api',
-      audienceDemographics: '85% Women · 18–35 · Dar es Salaam',
-      verificationStatus: 'verified',
-      categories: ['fashion', 'lifestyle'],
-      servicesOffered: ['reel', 'tiktok', 'story', 'photoshoot'],
-      startingPriceTzs: 170000,
-      availability: 'available',
-      sampleVideoUrl: 'https://www.instagram.com/reel/sample-nana',
-      portfolio: [
-        { id: 'p-7', kind: 'video', thumbnailUrl: 'https://images.unsplash.com/photo-1483985988355-763728e1935b?w=400', durationSec: 40 },
-        { id: 'p-8', kind: 'image', thumbnailUrl: 'https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?w=400' },
-        { id: 'p-9', kind: 'image', thumbnailUrl: 'https://images.unsplash.com/photo-1584917865442-de89df76afd3?w=400' },
-      ],
-      previousCollaborations: ['Mikocheni Couture', 'Glotuch Fashion'],
-      isFeatured: true,
-      subscriptionTier: 'pro',
-      ratingAvg: 4.9,
-      completedCampaigns: 21,
-      payoutMethod: 'mpesa',
-      payoutAccount: '+255755300403',
-      createdAt: now,
-    },
-    {
-      id: 'crt-4',
-      displayName: 'Amina Bakari',
-      handle: '@lookbyamina',
-      bio: 'Modest fashion, accessories & everyday style tips across Tanzania.',
-      avatarUrl: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=400',
-      location: 'Dar es Salaam',
-      district: 'Ubungo',
-      instagramUrl: 'https://instagram.com/lookbyamina',
-      tiktokUrl: 'https://tiktok.com/@lookbyamina',
-      followersCount: 64000,
-      engagementRate: 5.4,
-      statsSource: 'verified_api',
-      audienceDemographics: '88% Women · 20–36 · Tanzania',
-      verificationStatus: 'verified',
-      categories: ['fashion', 'beauty'],
-      servicesOffered: ['reel', 'tiktok', 'story', 'review'],
-      startingPriceTzs: 180000,
-      availability: 'available',
-      portfolio: [
-        { id: 'p-10', kind: 'video', thumbnailUrl: 'https://images.unsplash.com/photo-1496747611176-843222e1e57c?w=400', durationSec: 25 },
-        { id: 'p-11', kind: 'image', thumbnailUrl: 'https://images.unsplash.com/photo-1487412720507-e7ab37603c6f?w=400' },
-        { id: 'p-12', kind: 'image', thumbnailUrl: 'https://images.unsplash.com/photo-1469334031218-e382a71b716b?w=400' },
-      ],
-      previousCollaborations: ['Kariakoo Boutique', 'Zuri Bags TZ'],
-      isFeatured: false,
-      subscriptionTier: 'free',
-      ratingAvg: 4.8,
-      completedCampaigns: 9,
-      payoutMethod: 'airtel_money',
-      payoutAccount: '+255784400504',
-      createdAt: now,
-    },
-    {
-      id: 'crt-5',
-      displayName: 'Josephat Mallya',
-      handle: '@dressedbyjoe',
-      bio: 'Smart casual, watches & corporate style creator based in Masaki.',
-      avatarUrl: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=400',
-      location: 'Dar es Salaam',
-      district: 'Kinondoni',
-      instagramUrl: 'https://instagram.com/dressedbyjoe',
-      followersCount: 52000,
-      engagementRate: 4.6,
-      statsSource: 'self_reported',
-      audienceDemographics: '60% Men · 22–40 · Dar es Salaam',
-      verificationStatus: 'verified',
-      categories: ['fashion', 'travel'],
-      servicesOffered: ['reel', 'photoshoot', 'event'],
-      startingPriceTzs: 170000,
-      availability: 'available',
-      portfolio: [
-        { id: 'p-13', kind: 'image', thumbnailUrl: 'https://images.unsplash.com/photo-1507679799987-c73779587ccf?w=400' },
-        { id: 'p-14', kind: 'image', thumbnailUrl: 'https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=400' },
-        { id: 'p-15', kind: 'image', thumbnailUrl: 'https://images.unsplash.com/photo-1519085360753-af0119f7cbe7?w=400' },
-      ],
-      previousCollaborations: ['Glotuch Fashion', 'Dar Watch Co'],
-      isFeatured: false,
-      subscriptionTier: 'free',
-      ratingAvg: 4.7,
-      completedCampaigns: 7,
-      payoutMethod: 'mpesa',
-      payoutAccount: '+255754500605',
-      createdAt: now,
-    },
-    {
-      id: 'crt-6',
-      displayName: 'Baraka Tech TZ',
-      handle: '@techmtaani',
-      bio: 'Gadget unboxings, laptops, phones & real-world tech reviews in Swahili & English.',
-      avatarUrl: 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?w=400',
-      location: 'Dar es Salaam',
-      district: 'Ilala',
-      instagramUrl: 'https://instagram.com/techmtaani',
-      tiktokUrl: 'https://tiktok.com/@techmtaani',
-      youtubeUrl: 'https://youtube.com/@techmtaani',
-      followersCount: 89000,
-      engagementRate: 6.4,
-      statsSource: 'verified_api',
-      audienceDemographics: '74% Men · 18–35 · Tanzania & Kenya',
-      verificationStatus: 'verified',
-      categories: ['technology', 'lifestyle'],
-      servicesOffered: ['reel', 'tiktok', 'review'],
-      startingPriceTzs: 220000,
-      availability: 'available',
-      portfolio: [
-        { id: 'p-16', kind: 'video', thumbnailUrl: 'https://images.unsplash.com/photo-1517336714731-489689fd1ca8?w=400', durationSec: 45 },
-        { id: 'p-17', kind: 'image', thumbnailUrl: 'https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=400' },
-        { id: 'p-18', kind: 'image', thumbnailUrl: 'https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=400' },
-      ],
-      previousCollaborations: ['Dar Tech Hub', 'Kariakoo Laptops'],
-      isFeatured: true,
-      subscriptionTier: 'pro',
-      ratingAvg: 4.9,
-      completedCampaigns: 16,
-      payoutMethod: 'mpesa',
-      payoutAccount: '+255754600706',
-      createdAt: now,
-    },
-  ];
-  creators.push(...seededCreators);
+const LEGACY_SAMPLE_CREATOR_IDS = new Set(['crt-1', 'crt-2', 'crt-3', 'crt-4', 'crt-5', 'crt-6']);
+const LEGACY_SAMPLE_CAMPAIGN_IDS = new Set(['cmp-glotuch-1']);
 
-  if (creatorCampaigns.length === 0) {
-    const sampleCamp: CreatorCampaign = {
-      id: 'cmp-glotuch-1',
-      sellerId: sellers[0]?.id ?? 'sel-1',
-      sellerName: sellers[0]?.shopName ?? 'Glotuch Fashion',
-      title: 'Glotuch Fashion Launch',
-      productOrService: 'New Season Fashion & Leather Bag Collection',
-      category: 'fashion',
-      objective: 'Drive awareness and Dar es Salaam store orders for our new collection',
-      briefText:
-        'I need 5 creators to promote our new fashion collection. Please see the sample video and talking points below. Use your own natural style and words.',
-      referenceVideoUrl: 'https://www.instagram.com/reel/glotuch-ref',
-      referenceThumbUrl: 'https://images.unsplash.com/photo-1531746020798-e6953c6e8e04?w=500',
-      referenceVideoDurationSec: 32,
-      referenceImages: [
-        'https://images.unsplash.com/photo-1584917865442-de89df76afd3?w=400',
-      ],
-      talkingPoints: [
-        'Introduce the collection naturally in your own voice',
-        'Highlight stitching quality and same-day Dar delivery via ITAFUTE',
-      ],
-      keyInstructions: [
-        'Create a natural and engaging video (Reel/TikTok)',
-        'Show and talk about the collection',
-        'Use your own style and words',
-        'Duration: 15–60 seconds',
-        'Post on Instagram and/or TikTok',
-        'Use hashtag: #GlotuchStyle #ITAFUTE',
-      ],
-      wordsToAvoid: ['cheap', 'fake', 'replica'],
-      requiredHashtags: ['#GlotuchStyle', '#ITAFUTE'],
-      requiredDurationSec: '15–60 seconds',
-      deliverables: ['reel', 'tiktok'],
-      targetLocation: 'Dar es Salaam',
-      targetAudience: 'Fashion-forward shoppers aged 18–35 in Tanzania',
-      creatorsRequired: 5,
-      totalBudgetTzs: 1000000,
-      commissionRatePct: 10,
-      platformCommissionTzs: 100000,
-      creatorsPoolTzs: 900000,
-      paymentStatus: 'paid',
-      paymentMethod: 'mpesa',
-      paymentProviderRef: 'TZ-CMP-GLOTUCH01',
-      status: 'in_review',
-      startDate: '2026-12-17',
-      endDate: '2026-12-31',
-      submissionDeadline: '2026-12-28',
-      isSponsored: false,
-      createdAt: now,
-      updatedAt: now,
-    };
-    creatorCampaigns.push(sampleCamp);
-
-    const sampleInvites: CampaignCreatorInvite[] = [
-      {
-        id: 'inv-1',
-        campaignId: sampleCamp.id,
-        creatorId: 'crt-1',
-        creatorHandle: '@beautybyzara',
-        creatorName: 'Zara Mbwana',
-        creatorAvatarUrl: seededCreators[0].avatarUrl,
-        proposedFeeTzs: 200000,
-        status: 'approved',
-        submittedVideoUrl: 'https://www.instagram.com/reel/zara-glotuch',
-        submittedThumbUrl: seededCreators[0].portfolio[0].thumbnailUrl,
-        publicationUrl: 'https://www.instagram.com/reel/zara-glotuch',
-        payoutStatus: 'ready',
-        metrics: { views: 48200, likes: 3420, comments: 214, shares: 188, clicks: 610, leads: 74, conversions: 19, source: 'verified_api' },
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        id: 'inv-2',
-        campaignId: sampleCamp.id,
-        creatorId: 'crt-2',
-        creatorHandle: '@stylish_tz',
-        creatorName: 'Kelvin Mushi',
-        creatorAvatarUrl: seededCreators[1].avatarUrl,
-        proposedFeeTzs: 180000,
-        status: 'approved',
-        submittedVideoUrl: 'https://www.instagram.com/reel/kelvin-glotuch',
-        submittedThumbUrl: seededCreators[1].portfolio[0].thumbnailUrl,
-        publicationUrl: 'https://www.instagram.com/reel/kelvin-glotuch',
-        payoutStatus: 'paid',
-        payoutRef: 'TZ-PAYOUT-KELVIN02',
-        metrics: { views: 31500, likes: 1940, comments: 112, shares: 95, clicks: 410, leads: 51, conversions: 14, source: 'verified_api' },
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        id: 'inv-3',
-        campaignId: sampleCamp.id,
-        creatorId: 'crt-4',
-        creatorHandle: '@lookbyamina',
-        creatorName: 'Amina Bakari',
-        creatorAvatarUrl: seededCreators[3].avatarUrl,
-        proposedFeeTzs: 180000,
-        status: 'submitted_for_review',
-        submittedVideoUrl: 'https://www.tiktok.com/@lookbyamina/video/glotuch',
-        submittedThumbUrl: seededCreators[3].portfolio[0].thumbnailUrl,
-        submissionNotes: 'Filmed in natural daylight, highlighted the leather clasp and Dar delivery.',
-        payoutStatus: 'pending',
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        id: 'inv-4',
-        campaignId: sampleCamp.id,
-        creatorId: 'crt-5',
-        creatorHandle: '@dressedbyjoe',
-        creatorName: 'Josephat Mallya',
-        creatorAvatarUrl: seededCreators[4].avatarUrl,
-        proposedFeeTzs: 170000,
-        status: 'approved',
-        submittedVideoUrl: 'https://www.instagram.com/reel/joe-glotuch',
-        submittedThumbUrl: seededCreators[4].portfolio[0].thumbnailUrl,
-        payoutStatus: 'ready',
-        metrics: { views: 19800, likes: 1120, comments: 64, shares: 47, clicks: 225, leads: 28, conversions: 8, source: 'self_reported' },
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        id: 'inv-5',
-        campaignId: sampleCamp.id,
-        creatorId: 'crt-3',
-        creatorHandle: '@stylewithnana',
-        creatorName: 'Nana Kessy',
-        creatorAvatarUrl: seededCreators[2].avatarUrl,
-        proposedFeeTzs: 170000,
-        status: 'invitation_pending',
-        payoutStatus: 'pending',
-        createdAt: now,
-        updatedAt: now,
-      },
-    ];
-    campaignInvites.push(...sampleInvites);
+/**
+ * Removes legacy hardcoded sample creators/campaigns so only real joined
+ * creators, shops, and campaigns appear in production.
+ */
+function purgeLegacySampleRecords(): void {
+  let changed = false;
+  for (let i = creators.length - 1; i >= 0; i -= 1) {
+    if (LEGACY_SAMPLE_CREATOR_IDS.has(creators[i].id)) {
+      creators.splice(i, 1);
+      changed = true;
+    }
   }
+  for (let i = creatorCampaigns.length - 1; i >= 0; i -= 1) {
+    if (LEGACY_SAMPLE_CAMPAIGN_IDS.has(creatorCampaigns[i].id)) {
+      creatorCampaigns.splice(i, 1);
+      changed = true;
+    }
+  }
+  for (let i = campaignInvites.length - 1; i >= 0; i -= 1) {
+    if (
+      LEGACY_SAMPLE_CAMPAIGN_IDS.has(campaignInvites[i].campaignId) ||
+      LEGACY_SAMPLE_CREATOR_IDS.has(campaignInvites[i].creatorId)
+    ) {
+      campaignInvites.splice(i, 1);
+      changed = true;
+    }
+  }
+  if (changed) saveStore();
+}
+
+/**
+ * Automatically unlocks & disburses scheduled creator payouts once their
+ * published link has stayed live for the full agreed campaign duration
+ * without an open dispute.
+ */
+function reconcileScheduledPayouts(): void {
+  const nowMs = Date.now();
+  let changed = false;
+  for (const inv of campaignInvites) {
+    if (
+      inv.payoutStatus === 'scheduled' &&
+      inv.eligibleForPayoutAt &&
+      !inv.disputeReason &&
+      inv.linkVerifiedActive !== false &&
+      Date.parse(inv.eligibleForPayoutAt) <= nowMs
+    ) {
+      inv.payoutStatus = 'paid';
+      inv.payoutRef = `TZ-AUTO-${Date.now().toString(36).toUpperCase()}`;
+      inv.status = 'completed';
+      inv.updatedAt = new Date().toISOString();
+      const creator = creators.find((c) => c.id === inv.creatorId);
+      if (creator) creator.completedCampaigns += 1;
+      recordCreatorAudit('system', 'AUTO_DISBURSE_CREATOR_PAYOUT', 'campaign_invite', inv.id);
+      changed = true;
+    }
+  }
+  if (changed) saveStore();
+}
+
+function seedCreatorsIfEmpty(): void {
+  purgeLegacySampleRecords();
+  reconcileScheduledPayouts();
 }
 
 function sendJson(res: ServerResponse, status: number, payload: unknown): void {
@@ -495,9 +224,81 @@ export async function handleCreatorRoutes(
     !pathname.startsWith('/api/v1/creators') &&
     !pathname.startsWith('/api/v1/creator/auth') &&
     !pathname.startsWith('/api/v1/campaigns') &&
-    !pathname.startsWith('/api/v1/admin/creators')
+    !pathname.startsWith('/api/v1/admin/creators') &&
+    !pathname.startsWith('/api/v1/media') &&
+    !pathname.startsWith('/uploads/')
   ) {
     return false;
+  }
+
+  // Serve uploaded video / image files cleanly
+  if (req.method === 'GET' && pathname.startsWith('/uploads/')) {
+    const safeName = path.basename(pathname.slice('/uploads/'.length));
+    const filePath = path.join(UPLOADS_DIR, safeName);
+    if (!safeName || !fs.existsSync(filePath)) {
+      sendJson(res, 404, { error: 'Media file not found' });
+      return true;
+    }
+    const ext = path.extname(safeName).toLowerCase();
+    const mimeMap: Record<string, string> = {
+      '.mp4': 'video/mp4',
+      '.mov': 'video/quicktime',
+      '.webm': 'video/webm',
+      '.m4v': 'video/x-m4v',
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.png': 'image/png',
+      '.webp': 'image/webp',
+    };
+    const stat = fs.statSync(filePath);
+    res.writeHead(200, {
+      'Content-Type': mimeMap[ext] ?? 'application/octet-stream',
+      'Content-Length': String(stat.size),
+      'Accept-Ranges': 'bytes',
+      'Access-Control-Allow-Origin': '*',
+      'Cache-Control': 'public, max-age=31536000',
+    });
+    fs.createReadStream(filePath).pipe(res);
+    return true;
+  }
+
+  // Direct Video / Image Upload (Phone Gallery -> ITAFUTE Studio)
+  if (req.method === 'POST' && pathname === '/api/v1/media/upload') {
+    const body = await readBody(req);
+    const rawBase64 = String(body.base64Data ?? '').trim();
+    const mimeType = String(body.mimeType ?? 'video/mp4').trim().toLowerCase();
+    if (!rawBase64) {
+      sendJson(res, 400, { error: 'base64Data is required' });
+      return true;
+    }
+    const cleanBase64 = rawBase64.includes(',') ? rawBase64.split(',').pop() ?? '' : rawBase64;
+    const buf = Buffer.from(cleanBase64, 'base64');
+    if (buf.length === 0 || buf.length > 50 * 1024 * 1024) {
+      sendJson(res, 400, { error: 'File must be between 1 byte and 50 MB' });
+      return true;
+    }
+    const extMap: Record<string, string> = {
+      'video/mp4': '.mp4',
+      'video/quicktime': '.mov',
+      'video/webm': '.webm',
+      'image/jpeg': '.jpg',
+      'image/jpg': '.jpg',
+      'image/png': '.png',
+      'image/webp': '.webp',
+    };
+    const ext = extMap[mimeType] ?? (mimeType.startsWith('video/') ? '.mp4' : '.jpg');
+    const fileName = `media-${Date.now()}-${crypto.randomBytes(4).toString('hex')}${ext}`;
+    fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+    fs.writeFileSync(path.join(UPLOADS_DIR, fileName), buf);
+    const host = req.headers.host || 'backend.itafute.app';
+    const proto = req.headers['x-forwarded-proto'] === 'https' || host.includes('itafute.app') ? 'https' : 'http';
+    sendJson(res, 201, {
+      url: `${proto}://${host}/uploads/${fileName}`,
+      path: `/uploads/${fileName}`,
+      mimeType,
+      sizeBytes: buf.length,
+    });
+    return true;
   }
 
   seedCreatorsIfEmpty();
@@ -543,6 +344,9 @@ export async function handleCreatorRoutes(
       instagramUrl: body.instagramUrl ? String(body.instagramUrl).trim() : undefined,
       tiktokUrl: body.tiktokUrl ? String(body.tiktokUrl).trim() : undefined,
       youtubeUrl: body.youtubeUrl ? String(body.youtubeUrl).trim() : undefined,
+      twitterUrl: body.twitterUrl ? String(body.twitterUrl).trim() : undefined,
+      facebookUrl: body.facebookUrl ? String(body.facebookUrl).trim() : undefined,
+      whatsappNumber: body.whatsappNumber ? String(body.whatsappNumber).trim() : phoneNormalized,
       followersCount: Math.max(0, Number(body.followersCount ?? 0)),
       engagementRate: Math.max(0, Number(body.engagementRate ?? 4.8)),
       statsSource: 'self_reported',
@@ -565,6 +369,8 @@ export async function handleCreatorRoutes(
       completedCampaigns: 0,
       payoutMethod: (body.payoutMethod as PaymentMethod | 'bank') ?? 'mpesa',
       payoutAccount: String(body.payoutAccount ?? phoneNormalized).trim(),
+      payoutAccountName: body.payoutAccountName ? String(body.payoutAccountName).trim() : displayName,
+      payoutBankName: body.payoutBankName ? String(body.payoutBankName).trim() : undefined,
       createdAt: now,
     };
 
@@ -629,6 +435,9 @@ export async function handleCreatorRoutes(
     if (typeof body.instagramUrl === 'string') creator.instagramUrl = body.instagramUrl.trim() || undefined;
     if (typeof body.tiktokUrl === 'string') creator.tiktokUrl = body.tiktokUrl.trim() || undefined;
     if (typeof body.youtubeUrl === 'string') creator.youtubeUrl = body.youtubeUrl.trim() || undefined;
+    if (typeof body.twitterUrl === 'string') creator.twitterUrl = body.twitterUrl.trim() || undefined;
+    if (typeof body.facebookUrl === 'string') creator.facebookUrl = body.facebookUrl.trim() || undefined;
+    if (typeof body.whatsappNumber === 'string') creator.whatsappNumber = body.whatsappNumber.trim() || undefined;
     if (typeof body.sampleVideoUrl === 'string') creator.sampleVideoUrl = body.sampleVideoUrl.trim() || undefined;
     if (typeof body.startingPriceTzs === 'number' && body.startingPriceTzs >= 10000) {
       creator.startingPriceTzs = body.startingPriceTzs;
@@ -641,6 +450,8 @@ export async function handleCreatorRoutes(
     }
     if (body.payoutMethod) creator.payoutMethod = body.payoutMethod as CreatorProfile['payoutMethod'];
     if (typeof body.payoutAccount === 'string') creator.payoutAccount = body.payoutAccount.trim() || undefined;
+    if (typeof body.payoutAccountName === 'string') creator.payoutAccountName = body.payoutAccountName.trim() || undefined;
+    if (typeof body.payoutBankName === 'string') creator.payoutBankName = body.payoutBankName.trim() || undefined;
     if (Array.isArray(body.categories) && body.categories.length > 0) {
       creator.categories = body.categories as CreatorCategory[];
     }
@@ -971,8 +782,14 @@ export async function handleCreatorRoutes(
       paymentStatus: 'unpaid',
       status: 'awaiting_payment',
       startDate: String(body.startDate ?? now.slice(0, 10)),
-      endDate: String(body.endDate ?? new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10)),
-      submissionDeadline: String(body.submissionDeadline ?? new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10)),
+      endDate: String(
+        body.endDate ??
+          new Date(Date.now() + Math.max(1, Number(body.campaignDurationDays ?? 7)) * 86400000)
+            .toISOString()
+            .slice(0, 10),
+      ),
+      submissionDeadline: String(body.submissionDeadline ?? new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10)),
+      campaignDurationDays: Math.max(0, Number(body.campaignDurationDays ?? 7)),
       isSponsored: Boolean(body.isSponsored),
       createdAt: now,
       updatedAt: now,
@@ -1098,7 +915,7 @@ export async function handleCreatorRoutes(
     return true;
   }
 
-  // Creator submits completed video + optional publication link & metrics
+  // Creator submits completed video + publication link & notes
   const submitMatch = pathname.match(/^\/api\/v1\/campaigns\/([^/]+)\/invites\/([^/]+)\/submit$/);
   if (req.method === 'POST' && submitMatch) {
     const campaign = creatorCampaigns.find((c) => c.id === submitMatch[1]);
@@ -1110,10 +927,17 @@ export async function handleCreatorRoutes(
       return true;
     }
     const body = await readBody(req);
-    inv.submittedVideoUrl = String(body.submittedVideoUrl ?? '').trim() || 'https://itafute.app/studio/submission.mp4';
+    const submittedVideoUrl = String(body.submittedVideoUrl ?? '').trim();
+    const publicationUrl = String(body.publicationUrl ?? '').trim();
+    if (!submittedVideoUrl && !publicationUrl) {
+      sendJson(res, 400, { error: 'Please upload a video or paste your campaign link before submitting.' });
+      return true;
+    }
+    if (submittedVideoUrl) inv.submittedVideoUrl = submittedVideoUrl;
+    if (publicationUrl) inv.publicationUrl = publicationUrl;
+    if (!inv.submittedVideoUrl && publicationUrl) inv.submittedVideoUrl = publicationUrl;
     if (body.submittedThumbUrl) inv.submittedThumbUrl = String(body.submittedThumbUrl).trim();
     if (body.submissionNotes) inv.submissionNotes = String(body.submissionNotes).trim();
-    if (body.publicationUrl) inv.publicationUrl = String(body.publicationUrl).trim();
     inv.status = 'submitted_for_review';
     inv.updatedAt = new Date().toISOString();
     if (campaign.status === 'active') campaign.status = 'in_review';
@@ -1135,10 +959,21 @@ export async function handleCreatorRoutes(
     }
     const body = await readBody(req);
     const decision = String(body.decision ?? '').toLowerCase() as CreatorAssignmentStatus | 'approve' | 'revision';
+    const nowIso = new Date().toISOString();
     if (decision === 'approve' || decision === 'approved') {
+      const durationDays = Math.max(0, campaign.campaignDurationDays ?? 7);
       inv.status = 'approved';
-      inv.payoutStatus = 'ready';
+      inv.publishedAt = inv.publishedAt ?? nowIso;
+      inv.linkVerifiedActive = true;
+      inv.disputeReason = undefined;
       inv.revisionFeedback = undefined;
+      if (durationDays === 0) {
+        inv.eligibleForPayoutAt = nowIso;
+        inv.payoutStatus = 'ready';
+      } else {
+        inv.eligibleForPayoutAt = new Date(Date.now() + durationDays * 86400000).toISOString();
+        inv.payoutStatus = 'scheduled';
+      }
     } else if (decision === 'revision' || decision === 'revision_requested') {
       inv.status = 'revision_requested';
       inv.revisionFeedback = String(body.feedback ?? 'Please adjust pacing and include required hashtags.').trim();
@@ -1150,7 +985,7 @@ export async function handleCreatorRoutes(
       sendJson(res, 400, { error: 'Invalid review decision' });
       return true;
     }
-    inv.updatedAt = new Date().toISOString();
+    inv.updatedAt = nowIso;
 
     // Auto-complete campaign if all active invites are approved/completed
     const activeInvites = campaignInvites.filter(
@@ -1164,6 +999,27 @@ export async function handleCreatorRoutes(
     }
     saveStore();
     sendJson(res, 200, { invite: inv, campaign });
+    return true;
+  }
+
+  // Flag deleted link / open dispute during campaign duration window (pauses auto-payout)
+  const disputeMatch = pathname.match(/^\/api\/v1\/campaigns\/([^/]+)\/invites\/([^/]+)\/dispute$/);
+  if (req.method === 'POST' && disputeMatch) {
+    const inv = campaignInvites.find(
+      (i) => i.campaignId === disputeMatch[1] && i.id === disputeMatch[2],
+    );
+    if (!inv) {
+      sendJson(res, 404, { error: 'Invitation not found' });
+      return true;
+    }
+    const body = await readBody(req);
+    inv.linkVerifiedActive = false;
+    inv.payoutStatus = 'held';
+    inv.disputeReason = String(body.reason ?? 'Published link was removed before campaign duration ended.').trim();
+    inv.updatedAt = new Date().toISOString();
+    recordCreatorAudit('seller', 'DISPUTE_CREATOR_LINK', 'campaign_invite', inv.id);
+    saveStore();
+    sendJson(res, 200, { invite: inv });
     return true;
   }
 

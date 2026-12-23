@@ -3,7 +3,10 @@ import {
   ActivityIndicator,
   Alert,
   Image,
+  KeyboardAvoidingView,
+  Linking,
   Modal,
+  Platform,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -12,6 +15,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
 import type {
   CampaignCreatorInvite,
@@ -80,6 +84,8 @@ export function CreatorWorkspaceScreen({
   const [editInstagram, setEditInstagram] = useState(authenticatedCreator.instagramUrl ?? '');
   const [editTiktok, setEditTiktok] = useState(authenticatedCreator.tiktokUrl ?? '');
   const [editYoutube, setEditYoutube] = useState(authenticatedCreator.youtubeUrl ?? '');
+  const [editTwitter, setEditTwitter] = useState(authenticatedCreator.twitterUrl ?? '');
+  const [editFacebook, setEditFacebook] = useState(authenticatedCreator.facebookUrl ?? '');
   const [editSampleVideo, setEditSampleVideo] = useState(authenticatedCreator.sampleVideoUrl ?? '');
   const [editPayoutMethod, setEditPayoutMethod] = useState<PaymentMethod | 'bank'>(
     authenticatedCreator.payoutMethod ?? 'mpesa',
@@ -87,6 +93,19 @@ export function CreatorWorkspaceScreen({
   const [editPayoutAccount, setEditPayoutAccount] = useState(
     authenticatedCreator.payoutAccount ?? '',
   );
+  const [editPayoutAccountName, setEditPayoutAccountName] = useState(
+    authenticatedCreator.payoutAccountName ?? authenticatedCreator.displayName,
+  );
+  const [editPayoutBankName, setEditPayoutBankName] = useState(
+    authenticatedCreator.payoutBankName ?? '',
+  );
+
+  // Full Campaign Brief Preview modal (BEFORE accepting!)
+  const [briefPreview, setBriefPreview] = useState<{
+    campaign: CreatorCampaign;
+    invite?: CampaignCreatorInvite;
+  } | null>(null);
+  const [uploadingVideo, setUploadingVideo] = useState(false);
 
   // Submit video modal
   const [submitTarget, setSubmitTarget] = useState<{
@@ -118,9 +137,13 @@ export function CreatorWorkspaceScreen({
       setEditInstagram(res.creator.instagramUrl ?? '');
       setEditTiktok(res.creator.tiktokUrl ?? '');
       setEditYoutube(res.creator.youtubeUrl ?? '');
+      setEditTwitter(res.creator.twitterUrl ?? '');
+      setEditFacebook(res.creator.facebookUrl ?? '');
       setEditSampleVideo(res.creator.sampleVideoUrl ?? '');
       setEditPayoutMethod(res.creator.payoutMethod ?? 'mpesa');
       setEditPayoutAccount(res.creator.payoutAccount ?? '');
+      setEditPayoutAccountName(res.creator.payoutAccountName ?? res.creator.displayName);
+      setEditPayoutBankName(res.creator.payoutBankName ?? '');
     } catch {
       // keep existing state on error
     } finally {
@@ -191,12 +214,64 @@ export function CreatorWorkspaceScreen({
     }
   }
 
+  async function handlePickVideoForSubmission() {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      Alert.alert('Permission needed', 'Allow photo & video library access to upload your campaign video.');
+      return;
+    }
+    const picked = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['videos'],
+      quality: 0.8,
+      base64: true,
+    });
+    if (picked.canceled || !picked.assets?.[0]) return;
+    const asset = picked.assets[0];
+    setUploadingVideo(true);
+    try {
+      let base64Data = asset.base64 ?? '';
+      if (!base64Data && asset.uri) {
+        const resp = await fetch(asset.uri);
+        const blob = await resp.blob();
+        base64Data = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onloadend = () => resolve(String(reader.result ?? ''));
+          reader.onerror = reject;
+          reader.readAsDataURL(blob);
+        });
+      }
+      if (!base64Data) {
+        Alert.alert('Upload failed', 'Could not read video file. You can paste your Reel/TikTok link instead.');
+        return;
+      }
+      const uploaded = await creatorApi.uploadMedia({
+        base64Data,
+        mimeType: asset.mimeType ?? 'video/mp4',
+      });
+      setVideoUrl(uploaded.url);
+      Alert.alert('Video Uploaded!', 'Your video is attached and ready to submit.');
+    } catch (err) {
+      Alert.alert('Upload error', err instanceof Error ? err.message : 'Video upload failed');
+    } finally {
+      setUploadingVideo(false);
+    }
+  }
+
   async function handleSubmitVideo() {
     if (!submitTarget) return;
+    if (!videoUrl.trim() && !pubUrl.trim()) {
+      Alert.alert(
+        sw ? 'Weka Link au Video' : 'Link or Video Required',
+        sw
+          ? 'Tafadhali pakia video au bandika link ya kampeni (Instagram/TikTok) kabla ya kutuma.'
+          : 'Please upload a video or paste your campaign link (Instagram/TikTok) before submitting.',
+      );
+      return;
+    }
     setBusy(true);
     try {
       await creatorApi.submitDeliverable(submitTarget.campaign.id, submitTarget.invite.id, {
-        submittedVideoUrl: videoUrl.trim() || 'https://itafute.app/studio/creator-video.mp4',
+        submittedVideoUrl: videoUrl.trim() || pubUrl.trim(),
         publicationUrl: pubUrl.trim() || undefined,
         submissionNotes: notes.trim() || undefined,
       });
@@ -205,7 +280,7 @@ export function CreatorWorkspaceScreen({
       setPubUrl('');
       setNotes('');
       await loadDashboard();
-      Alert.alert('Submitted!', 'Your video is now with the brand for review.');
+      Alert.alert('Submitted!', 'Your campaign video & link are now visible to the campaign owner for review.');
     } catch (err) {
       Alert.alert('Error', err instanceof Error ? err.message : 'Submission failed');
     } finally {
@@ -222,9 +297,13 @@ export function CreatorWorkspaceScreen({
         instagramUrl: editInstagram.trim(),
         tiktokUrl: editTiktok.trim(),
         youtubeUrl: editYoutube.trim(),
+        twitterUrl: editTwitter.trim(),
+        facebookUrl: editFacebook.trim(),
         sampleVideoUrl: editSampleVideo.trim(),
         payoutMethod: editPayoutMethod,
         payoutAccount: editPayoutAccount.trim(),
+        payoutAccountName: editPayoutAccountName.trim() || creator.displayName,
+        payoutBankName: editPayoutMethod === 'bank' ? editPayoutBankName.trim() : undefined,
         ...overrides,
       });
       setCreator(res.creator);
@@ -340,9 +419,20 @@ export function CreatorWorkspaceScreen({
                     </View>
                   </View>
                   <Text style={styles.mutedText}>
-                    {campaign.sellerName} · {campaign.targetLocation} · Deadline: {campaign.submissionDeadline}
+                    {campaign.sellerName} · {campaign.targetLocation} · {campaign.campaignDurationDays ?? 7} days · Deadline: {campaign.submissionDeadline}
                   </Text>
-                  <Text style={styles.bodyText}>{campaign.briefText}</Text>
+                  <Text style={styles.bodyText} numberOfLines={3}>{campaign.briefText}</Text>
+
+                  {/* Full Campaign Brief Preview BEFORE Accepting (#10) */}
+                  <TouchableOpacity
+                    style={styles.applyBtn}
+                    onPress={() => setBriefPreview({ campaign, invite })}
+                  >
+                    <Ionicons name="eye-outline" size={15} color={ACCENT} />
+                    <Text style={styles.applyBtnText}>
+                      {sw ? 'Tazama Maelezo & Sampuli Kabla ya Kukubali' : 'View Full Brief, Product & Sample Video'}
+                    </Text>
+                  </TouchableOpacity>
 
                   <View style={styles.actionRow}>
                     <TouchableOpacity
@@ -456,15 +546,24 @@ export function CreatorWorkspaceScreen({
                   {['accepted', 'in_production', 'revision_requested'].includes(invite.status) ? (
                     <TouchableOpacity
                       style={styles.primaryBtn}
-                      onPress={() => setSubmitTarget({ campaign, invite })}
+                      onPress={() => {
+                        setVideoUrl(invite.submittedVideoUrl ?? '');
+                        setPubUrl(invite.publicationUrl ?? '');
+                        setNotes(invite.submissionNotes ?? '');
+                        setSubmitTarget({ campaign, invite });
+                      }}
                     >
-                      <Text style={styles.primaryBtnText}>Upload / Submit Completed Video</Text>
+                      <Text style={styles.primaryBtnText}>Upload Video / Submit Campaign Link</Text>
                     </TouchableOpacity>
                   ) : (
                     <Text style={styles.submittedNote}>
                       {invite.payoutStatus === 'paid'
-                        ? `✓ Completed & Paid (${invite.payoutRef ?? 'ITAFUTE Payout'})`
-                        : '✓ Deliverable submitted — awaiting brand review & payout'}
+                        ? `✓ Completed & Paid (${invite.payoutRef ?? 'ITAFUTE Auto-Payout'})`
+                        : invite.payoutStatus === 'scheduled' && invite.eligibleForPayoutAt
+                          ? `✓ Approved · Keep link live until ${invite.eligibleForPayoutAt.slice(0, 10)} for automatic payout`
+                          : invite.payoutStatus === 'held'
+                            ? `⚠ Payout paused: ${invite.disputeReason ?? 'Under admin review'}`
+                            : '✓ Deliverable submitted — awaiting brand review'}
                     </Text>
                   )}
                 </View>
@@ -535,6 +634,24 @@ export function CreatorWorkspaceScreen({
               autoCapitalize="none"
             />
 
+            <Text style={styles.label}>X / Twitter URL</Text>
+            <TextInput
+              style={styles.input}
+              value={editTwitter}
+              onChangeText={setEditTwitter}
+              placeholder="https://x.com/yourhandle"
+              autoCapitalize="none"
+            />
+
+            <Text style={styles.label}>Facebook Page URL</Text>
+            <TextInput
+              style={styles.input}
+              value={editFacebook}
+              onChangeText={setEditFacebook}
+              placeholder="https://facebook.com/yourpage"
+              autoCapitalize="none"
+            />
+
             <TouchableOpacity
               style={styles.primaryBtn}
               onPress={() => void handleSaveProfile()}
@@ -566,7 +683,10 @@ export function CreatorWorkspaceScreen({
             </View>
 
             <View style={styles.card}>
-              <Text style={styles.sectionTitle}>Payout Account (ITAFUTE Protected)</Text>
+              <Text style={styles.sectionTitle}>Payout Account (ITAFUTE Automatic Payouts)</Text>
+              <Text style={styles.mutedText}>
+                Payouts are sent automatically to this account once your approved campaign post stays live for the agreed duration.
+              </Text>
               <View style={styles.payRow}>
                 {(['mpesa', 'tigopesa', 'airtel_money', 'bank'] as const).map((m) => (
                   <TouchableOpacity
@@ -580,11 +700,32 @@ export function CreatorWorkspaceScreen({
                   </TouchableOpacity>
                 ))}
               </View>
+              <Text style={styles.label}>Account Holder Name (Mobile / Bank) *</Text>
+              <TextInput
+                style={styles.input}
+                value={editPayoutAccountName}
+                onChangeText={setEditPayoutAccountName}
+                placeholder="Full registered name (e.g. Neema Juma)"
+              />
+              {editPayoutMethod === 'bank' ? (
+                <>
+                  <Text style={styles.label}>Bank Name *</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={editPayoutBankName}
+                    onChangeText={setEditPayoutBankName}
+                    placeholder="e.g. CRDB Bank, NMB, NBC, Stanbic"
+                  />
+                </>
+              ) : null}
+              <Text style={styles.label}>
+                {editPayoutMethod === 'bank' ? 'Bank Account Number *' : 'Mobile Money Number *'}
+              </Text>
               <TextInput
                 style={styles.input}
                 value={editPayoutAccount}
                 onChangeText={setEditPayoutAccount}
-                placeholder="+255754..."
+                placeholder={editPayoutMethod === 'bank' ? '0152XXXXXXXXX' : '+255754...'}
               />
               <TouchableOpacity
                 style={styles.primaryBtn}
@@ -674,63 +815,190 @@ export function CreatorWorkspaceScreen({
         ) : null}
       </ScrollView>
 
-      {/* SUBMIT VIDEO MODAL */}
+      {/* FULL CAMPAIGN BRIEF PREVIEW MODAL (BEFORE ACCEPTING - #10) */}
+      <Modal
+        visible={briefPreview !== null}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setBriefPreview(null)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalSheet, { maxHeight: '88%' }]}>
+            {briefPreview ? (
+              <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 10, paddingBottom: 16 }}>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.sectionTitle}>{briefPreview.campaign.title}</Text>
+                  <TouchableOpacity onPress={() => setBriefPreview(null)}>
+                    <Ionicons name="close" size={22} color={INK} />
+                  </TouchableOpacity>
+                </View>
+                <Text style={styles.mutedText}>
+                  {briefPreview.campaign.sellerName} · {briefPreview.campaign.targetLocation} · Duration:{' '}
+                  {briefPreview.campaign.campaignDurationDays ?? 7} days · Deadline: {briefPreview.campaign.submissionDeadline}
+                </Text>
+
+                {briefPreview.campaign.referenceThumbUrl ? (
+                  <Image
+                    source={{ uri: briefPreview.campaign.referenceThumbUrl }}
+                    style={{ width: '100%', height: 150, borderRadius: 12, backgroundColor: '#E2E8F0' }}
+                  />
+                ) : null}
+
+                {briefPreview.campaign.referenceVideoUrl ? (
+                  <TouchableOpacity
+                    style={styles.applyBtn}
+                    onPress={() =>
+                      Linking.openURL(briefPreview.campaign.referenceVideoUrl!).catch(() =>
+                        Alert.alert('Reference Video', briefPreview.campaign.referenceVideoUrl!),
+                      )
+                    }
+                  >
+                    <Ionicons name="play-circle-outline" size={16} color={ACCENT} />
+                    <Text style={styles.applyBtnText}>Watch Brand Reference Video</Text>
+                  </TouchableOpacity>
+                ) : null}
+
+                <View style={styles.briefBox}>
+                  <Text style={styles.briefLabel}>Product / Service</Text>
+                  <Text style={styles.bodyText}>{briefPreview.campaign.productOrService}</Text>
+                  <Text style={[styles.briefLabel, { marginTop: 6 }]}>Campaign Brief</Text>
+                  <Text style={styles.bodyText}>{briefPreview.campaign.briefText}</Text>
+                  <Text style={[styles.briefLabel, { marginTop: 6 }]}>Key Instructions & Talking Points</Text>
+                  {briefPreview.campaign.keyInstructions.map((pt, idx) => (
+                    <Text key={idx} style={styles.instLine}>✓ {pt}</Text>
+                  ))}
+                  {briefPreview.campaign.requiredHashtags.length > 0 ? (
+                    <Text style={[styles.refLink, { marginTop: 6 }]}>
+                      Hashtags: {briefPreview.campaign.requiredHashtags.join(' ')}
+                    </Text>
+                  ) : null}
+                </View>
+
+                {briefPreview.invite && briefPreview.invite.status === 'invitation_pending' ? (
+                  <View style={styles.actionRow}>
+                    <TouchableOpacity
+                      style={styles.primaryBtnSm}
+                      onPress={() => {
+                        const target = briefPreview;
+                        setBriefPreview(null);
+                        void handleRespond(target.campaign.id, target.invite!.id, 'accept');
+                      }}
+                    >
+                      <Text style={styles.primaryBtnSmText}>
+                        Accept ({formatTzs(briefPreview.invite.proposedFeeTzs)})
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.dangerBtnSm}
+                      onPress={() => {
+                        const target = briefPreview;
+                        setBriefPreview(null);
+                        void handleRespond(target.campaign.id, target.invite!.id, 'decline');
+                      }}
+                    >
+                      <Text style={styles.dangerBtnSmText}>Decline</Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : null}
+              </ScrollView>
+            ) : null}
+          </View>
+        </View>
+      </Modal>
+
+      {/* SUBMIT VIDEO MODAL (KeyboardAvoidingView + ScrollView Fix #2 & Video Upload #11) */}
       <Modal
         visible={submitTarget !== null}
         transparent
         animationType="slide"
         onRequestClose={() => setSubmitTarget(null)}
       >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalSheet}>
-            <View style={styles.rowBetween}>
-              <Text style={styles.sectionTitle}>Submit Completed Video</Text>
-              <TouchableOpacity onPress={() => setSubmitTarget(null)}>
-                <Ionicons name="close" size={22} color={INK} />
-              </TouchableOpacity>
-            </View>
-            <Text style={styles.label}>Video File / Preview Link *</Text>
-            <TextInput
-              style={styles.input}
-              value={videoUrl}
-              onChangeText={setVideoUrl}
-              placeholder="https://..."
-              autoCapitalize="none"
-            />
-            <Text style={styles.label}>Published Reel / TikTok URL (Optional)</Text>
-            <TextInput
-              style={styles.input}
-              value={pubUrl}
-              onChangeText={setPubUrl}
-              placeholder="https://instagram.com/reel/..."
-              autoCapitalize="none"
-            />
-            <Text style={styles.label}>Notes for Business</Text>
-            <TextInput
-              style={styles.input}
-              value={notes}
-              onChangeText={setNotes}
-              placeholder="Followed all talking points and hashtags..."
-            />
-            <TouchableOpacity
-              style={styles.primaryBtn}
-              onPress={() => void handleSubmitVideo()}
-              disabled={busy}
+        <KeyboardAvoidingView
+          style={styles.modalBackdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
+          <View style={[styles.modalSheet, { maxHeight: '85%' }]}>
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={{ gap: 10, paddingBottom: 20 }}
             >
-              <Text style={styles.primaryBtnText}>{busy ? 'Submitting...' : 'Submit for Brand Review'}</Text>
-            </TouchableOpacity>
+              <View style={styles.rowBetween}>
+                <Text style={styles.sectionTitle}>Submit Campaign Video & Link</Text>
+                <TouchableOpacity onPress={() => setSubmitTarget(null)}>
+                  <Ionicons name="close" size={22} color={INK} />
+                </TouchableOpacity>
+              </View>
+
+              <TouchableOpacity
+                style={styles.applyBtn}
+                onPress={() => void handlePickVideoForSubmission()}
+                disabled={uploadingVideo}
+              >
+                <Ionicons name="cloud-upload-outline" size={16} color={ACCENT} />
+                <Text style={styles.applyBtnText}>
+                  {uploadingVideo ? 'Uploading Video...' : 'Upload Video from Phone Gallery'}
+                </Text>
+              </TouchableOpacity>
+
+              <Text style={styles.label}>Published Campaign Link (Instagram Reel / TikTok) *</Text>
+              <TextInput
+                style={styles.input}
+                value={pubUrl}
+                onChangeText={setPubUrl}
+                placeholder="https://instagram.com/reel/... or https://tiktok.com/..."
+                autoCapitalize="none"
+                autoCorrect={false}
+                keyboardType="url"
+                returnKeyType="next"
+              />
+
+              <Text style={styles.label}>Direct Video File / Preview Link (Optional if uploaded)</Text>
+              <TextInput
+                style={styles.input}
+                value={videoUrl}
+                onChangeText={setVideoUrl}
+                placeholder="https://..."
+                autoCapitalize="none"
+                autoCorrect={false}
+                keyboardType="url"
+                returnKeyType="next"
+              />
+
+              <Text style={styles.label}>Notes for Business</Text>
+              <TextInput
+                style={styles.input}
+                value={notes}
+                onChangeText={setNotes}
+                placeholder="Followed all talking points and hashtags..."
+                returnKeyType="done"
+              />
+
+              <TouchableOpacity
+                style={styles.primaryBtn}
+                onPress={() => void handleSubmitVideo()}
+                disabled={busy || uploadingVideo}
+              >
+                <Text style={styles.primaryBtnText}>
+                  {busy ? 'Submitting...' : 'Submit for Brand Review'}
+                </Text>
+              </TouchableOpacity>
+            </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
-      {/* NEGOTIATE FEE MODAL */}
+      {/* NEGOTIATE FEE MODAL (Keyboard-safe) */}
       <Modal
         visible={negotiateTarget !== null}
         transparent
         animationType="slide"
         onRequestClose={() => setNegotiateTarget(null)}
       >
-        <View style={styles.modalBackdrop}>
+        <KeyboardAvoidingView
+          style={styles.modalBackdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
           <View style={styles.modalSheet}>
             <View style={styles.rowBetween}>
               <Text style={styles.sectionTitle}>Propose Your Fee (TZS)</Text>
@@ -756,7 +1024,7 @@ export function CreatorWorkspaceScreen({
               <Text style={styles.primaryBtnText}>Send Counter-Offer</Text>
             </TouchableOpacity>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );

@@ -785,26 +785,30 @@ describe('ITAFUTE API v1 Endpoints', () => {
     assert.ok(Array.isArray(searchData.results) && searchData.results.length > 0);
   });
 
-  it('runs full ITAFUTE Creator Marketplace & Studio lifecycle (discover, recommend, brief, pay, submit, approve, payout, analytics & admin config)', async () => {
-    // 1. Discover seeded creators with category filter
-    const listRes = await fetch(`${baseUrl}/api/v1/creators?category=fashion`);
-    assert.equal(listRes.status, 200);
-    const listData = await listRes.json();
-    assert.ok(listData.creators.length >= 3);
+  it('runs full ITAFUTE Creator Marketplace & Studio lifecycle (zero fake samples, register, recommend, upload video, duration-locked payout, analytics & admin config)', async () => {
+    // 1. Starts with zero fake/sample creators (only real joined creators)
+    const emptyRes = await fetch(`${baseUrl}/api/v1/creators`);
+    assert.equal(emptyRes.status, 200);
+    const emptyData = await emptyRes.json();
+    assert.equal(emptyData.creators.length, 0);
 
-    // 2. Register a new creator profile
+    // 2. Register a real creator profile with payout account name & bank name + all socials
     const regRes = await fetch(`${baseUrl}/api/v1/creators`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         displayName: 'Neema Juma',
         handle: '@neemastyle_tz',
-        location: 'Dar es Salaam',
+        location: 'Arusha',
         followersCount: 42000,
         startingPriceTzs: 150000,
         categories: ['fashion', 'beauty'],
-        payoutMethod: 'mpesa',
-        payoutAccount: '+255754998877',
+        instagramUrl: 'https://instagram.com/neemastyle_tz',
+        tiktokUrl: 'https://tiktok.com/@neemastyle_tz',
+        payoutMethod: 'bank',
+        payoutAccountName: 'Neema Juma Mwanga',
+        payoutBankName: 'CRDB Bank',
+        payoutAccount: '0152000112233',
       }),
     });
     assert.equal(regRes.status, 201);
@@ -812,24 +816,24 @@ describe('ITAFUTE API v1 Endpoints', () => {
     assert.equal(regData.creator.handle, '@neemastyle_tz');
     assert.equal(regData.creator.statsSource, 'self_reported');
 
-    // 3. Auto-recommend 5 creators for TZS 1,000,000 budget (10% commission -> 900,000 pool)
+    // 3. Auto-recommend matching creators for TZS 1,000,000 budget (10% commission -> 900,000 pool)
     const recRes = await fetch(`${baseUrl}/api/v1/creators/recommend`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         category: 'fashion',
-        location: 'Dar es Salaam',
+        location: 'Arusha',
         totalBudgetTzs: 1000000,
         creatorsRequired: 5,
       }),
     });
     assert.equal(recRes.status, 200);
     const recData = await recRes.json();
-    assert.equal(recData.recommended.length, 5);
+    assert.equal(recData.recommended.length, 1);
     assert.equal(recData.budgetBreakdown.platformCommissionTzs, 100000);
     assert.equal(recData.budgetBreakdown.creatorsPoolTzs, 900000);
 
-    // 4. Create campaign with Creator Studio video brief & fund via M-Pesa
+    // 4. Create campaign with Creator Studio video brief & 7-day duration lock
     const campRes = await fetch(`${baseUrl}/api/v1/campaigns`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -839,6 +843,7 @@ describe('ITAFUTE API v1 Endpoints', () => {
         category: 'beauty',
         briefText: 'Demonstrate our Vitamin C serum in your own authentic style.',
         referenceVideoUrl: 'https://www.tiktok.com/@brand/video/ref-1',
+        campaignDurationDays: 7,
         totalBudgetTzs: 1000000,
         creatorsRequired: 2,
         creatorIds: [regData.creator.id],
@@ -848,6 +853,7 @@ describe('ITAFUTE API v1 Endpoints', () => {
     const createdCamp = await campRes.json();
     assert.equal(createdCamp.campaign.platformCommissionTzs, 100000);
     assert.equal(createdCamp.campaign.creatorsPoolTzs, 900000);
+    assert.equal(createdCamp.campaign.campaignDurationDays, 7);
     assert.equal(createdCamp.invites.length, 1);
 
     const campId = createdCamp.campaign.id;
@@ -863,13 +869,20 @@ describe('ITAFUTE API v1 Endpoints', () => {
     const paidCamp = await payRes.json();
     assert.equal(paidCamp.campaign.paymentStatus, 'paid');
 
-    // 6. Creator accepts -> submits completed video -> business approves -> ITAFUTE releases payout
+    // 6. Creator accepts -> empty submit rejected -> valid submit persists links -> approve schedules auto-payout
     const accRes = await fetch(`${baseUrl}/api/v1/campaigns/${campId}/invites/${inviteId}/respond`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'accept' }),
     });
     assert.equal(accRes.status, 200);
+
+    const emptySubRes = await fetch(`${baseUrl}/api/v1/campaigns/${campId}/invites/${inviteId}/submit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    assert.equal(emptySubRes.status, 400);
 
     const subRes = await fetch(`${baseUrl}/api/v1/campaigns/${campId}/invites/${inviteId}/submit`, {
       method: 'POST',
@@ -880,6 +893,8 @@ describe('ITAFUTE API v1 Endpoints', () => {
       }),
     });
     assert.equal(subRes.status, 200);
+    const submitted = await subRes.json();
+    assert.equal(submitted.invite.publicationUrl, 'https://instagram.com/reel/neema123');
 
     const revRes = await fetch(`${baseUrl}/api/v1/campaigns/${campId}/invites/${inviteId}/review`, {
       method: 'PATCH',
@@ -889,7 +904,9 @@ describe('ITAFUTE API v1 Endpoints', () => {
     assert.equal(revRes.status, 200);
     const reviewed = await revRes.json();
     assert.equal(reviewed.invite.status, 'approved');
-    assert.equal(reviewed.invite.payoutStatus, 'ready');
+    assert.equal(reviewed.invite.payoutStatus, 'scheduled');
+    assert.ok(reviewed.invite.eligibleForPayoutAt);
+    assert.equal(reviewed.invite.publicationUrl, 'https://instagram.com/reel/neema123');
 
     const payoutRes = await fetch(`${baseUrl}/api/v1/campaigns/${campId}/invites/${inviteId}/payout`, {
       method: 'POST',

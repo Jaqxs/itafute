@@ -72,6 +72,10 @@ interface AdminCreatorOverview {
     verificationStatus: 'pending' | 'verified' | 'suspended';
     isFeatured: boolean;
     startingPriceTzs: number;
+    payoutMethod?: string;
+    payoutAccount?: string;
+    payoutAccountName?: string;
+    payoutBankName?: string;
   }>;
   campaigns: Array<{
     id: string;
@@ -88,6 +92,8 @@ interface AdminCreatorOverview {
       proposedFeeTzs: number;
       status: string;
       payoutStatus: string;
+      eligibleForPayoutAt?: string;
+      disputeReason?: string;
     }>;
   }>;
 }
@@ -531,6 +537,9 @@ export default function AdminDashboardPage() {
               <div style={{ fontSize: 12, color: colors.inkSecondary }}>
                 {c.location} · {c.followersCount.toLocaleString()} followers · {c.engagementRate}% eng ({c.statsSource}) ·{' '}
                 From {formatTzs(c.startingPriceTzs)} · Status: <strong>{c.verificationStatus}</strong>
+                {c.payoutAccount ? (
+                  <> · Payout: {c.payoutAccountName ?? c.displayName} ({c.payoutBankName ?? c.payoutMethod ?? 'Mobile'} · {c.payoutAccount})</>
+                ) : null}
               </div>
             </div>
             <div style={{ display: 'flex', gap: 8 }}>
@@ -586,8 +595,12 @@ export default function AdminDashboardPage() {
                 >
                   <span>
                     {inv.creatorHandle} · {formatTzs(inv.proposedFeeTzs)} · <strong>{inv.payoutStatus}</strong>
+                    {inv.eligibleForPayoutAt && inv.payoutStatus === 'scheduled'
+                      ? ` (Auto: ${inv.eligibleForPayoutAt.slice(0, 10)})`
+                      : ''}
+                    {inv.disputeReason ? ` · DISPUTED: ${inv.disputeReason}` : ''}
                   </span>
-                  {inv.payoutStatus === 'ready' && (
+                  {(inv.payoutStatus === 'ready' || inv.payoutStatus === 'scheduled' || inv.payoutStatus === 'held') && (
                     <button
                       type="button"
                       disabled={busy}

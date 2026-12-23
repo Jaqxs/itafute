@@ -16,16 +16,15 @@ import { CreatorAuthScreen } from './src/screens/CreatorAuthScreen';
 import { CreatorsStudioScreen } from './src/screens/CreatorsStudioScreen';
 import { CreatorWorkspaceScreen, type CreatorTabKey } from './src/screens/CreatorWorkspaceScreen';
 import { HomeScreen } from './src/screens/HomeScreen';
-import { ItafuteHiiScreen } from './src/screens/ItafuteHiiScreen';
 import { OrdersScreen } from './src/screens/OrdersScreen';
 import { RequestsScreen, type RequestPrefill } from './src/screens/RequestsScreen';
 import { RolePickerScreen, type AppRole } from './src/screens/RolePickerScreen';
 import { SellerAuthScreen } from './src/screens/SellerAuthScreen';
 import { SellerPortalScreen, type SellerTabKey } from './src/screens/SellerPortalScreen';
-import { VisualSearchScreen } from './src/screens/VisualSearchScreen';
+import { TafutaScreen, type TafutaMode } from './src/screens/TafutaScreen';
 import { TOKENS } from './src/theme/tokens';
 
-type TabKey = 'home' | 'creators' | 'visual' | 'hii' | 'requests' | 'orders';
+type TabKey = 'home' | 'tafuta' | 'requests' | 'orders';
 type SellerNavKey = SellerTabKey | 'creators';
 
 const SELLER_TABS: {
@@ -63,9 +62,7 @@ const TABS: {
   icon: keyof typeof Ionicons.glyphMap;
 }[] = [
   { key: 'home', labelKey: 'tabHome', icon: 'compass-outline' },
-  { key: 'creators', labelEn: 'Creators', labelSw: 'Creators', icon: 'sparkles-outline' },
-  { key: 'visual', labelKey: 'tabVisual', icon: 'scan-outline' },
-  { key: 'hii', labelKey: 'tabHii', icon: 'chatbubble-outline' },
+  { key: 'tafuta', labelEn: 'Tafuta', labelSw: 'Tafuta', icon: 'search-outline' },
   { key: 'requests', labelKey: 'tabRequests', icon: 'document-text-outline' },
   { key: 'orders', labelKey: 'tabOrders', icon: 'receipt-outline' },
 ];
@@ -74,6 +71,8 @@ export default function App() {
   const [role, setRole] = useState<AppRole | null>(null);
   const [lang, setLang] = useState<LanguageCode>('en');
   const [activeTab, setActiveTab] = useState<TabKey>('home');
+  const [tafutaMode, setTafutaMode] = useState<TafutaMode>('assistant');
+  const [creatorDiscoveryOpen, setCreatorDiscoveryOpen] = useState(false);
   const [sellerTab, setSellerTab] = useState<SellerNavKey>('inventory');
   const [creatorTab, setCreatorTab] = useState<CreatorTabKey>('studio');
   const [authenticatedSeller, setAuthenticatedSeller] = useState<SellerProfile | null>(null);
@@ -230,38 +229,36 @@ export default function App() {
                 }}
               />
             )
+          ) : creatorDiscoveryOpen ? (
+            <CreatorsStudioScreen
+              lang={lang}
+              mode="customer"
+              initialView="discover"
+              onClose={() => setCreatorDiscoveryOpen(false)}
+            />
           ) : (
             <>
               {activeTab === 'home' ? (
                 <HomeScreen
                   lang={lang}
                   onSelectListing={setSelectedItem}
-                  onOpenHii={() => setActiveTab('hii')}
-                  onOpenVisual={() => setActiveTab('visual')}
-                  onOpenCreators={() => setActiveTab('creators')}
+                  onOpenHii={() => {
+                    setTafutaMode('assistant');
+                    setActiveTab('tafuta');
+                  }}
+                  onOpenVisual={() => {
+                    setTafutaMode('scan');
+                    setActiveTab('tafuta');
+                  }}
+                  onOpenCreators={() => setCreatorDiscoveryOpen(true)}
                   onStartRequest={handleStartRequest}
                 />
               ) : null}
 
-              {activeTab === 'creators' ? (
-                <CreatorsStudioScreen
+              {activeTab === 'tafuta' ? (
+                <TafutaScreen
                   lang={lang}
-                  mode="customer"
-                  initialView="discover"
-                />
-              ) : null}
-
-              {activeTab === 'hii' ? (
-                <ItafuteHiiScreen
-                  lang={lang}
-                  onSelectListing={setSelectedItem}
-                  onStartRequest={handleStartRequest}
-                />
-              ) : null}
-
-              {activeTab === 'visual' ? (
-                <VisualSearchScreen
-                  lang={lang}
+                  initialMode={tafutaMode}
                   onSelectListing={setSelectedItem}
                   onStartRequest={handleStartRequest}
                 />
@@ -288,7 +285,7 @@ export default function App() {
         </View>
 
         {/* Quiet Bottom Navigation (Customer vs Signed-In Seller vs Signed-In Creator) */}
-        {role === 'customer' ||
+        {(role === 'customer' && !creatorDiscoveryOpen) ||
         (role === 'seller' && authenticatedSeller) ||
         (role === 'creator' && authenticatedCreator) ? (
         <View style={styles.tabBar}>
@@ -339,8 +336,8 @@ export default function App() {
             : TABS.map((tab) => {
                 const focused = activeTab === tab.key;
                 const tabLabel = tab.labelKey ? t[tab.labelKey] : sw ? (tab.labelSw ?? '') : (tab.labelEn ?? '');
-                const isCenterScan = tab.key === 'visual';
-                if (isCenterScan) {
+                const isTafuta = tab.key === 'tafuta';
+                if (isTafuta) {
                   return (
                     <TouchableOpacity
                       key={tab.key}
@@ -349,7 +346,7 @@ export default function App() {
                       activeOpacity={0.85}
                     >
                       <View style={styles.centerActionBtn}>
-                        <Ionicons name="scan-outline" size={20} color="#FFFFFF" />
+                        <Ionicons name="search-outline" size={20} color="#FFFFFF" />
                         <Text style={styles.centerActionLabel}>{tabLabel}</Text>
                       </View>
                     </TouchableOpacity>

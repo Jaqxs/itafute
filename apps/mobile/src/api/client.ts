@@ -255,6 +255,7 @@ export const itafuteApi = {
     recentCategories?: string[];
     recentQueries?: string[];
     recentBrands?: string[];
+    registeredOnly?: boolean;
   }): Promise<SearchResponse> {
     const query = new URLSearchParams();
     if (params.q?.trim()) query.set('q', params.q.trim());
@@ -262,6 +263,7 @@ export const itafuteApi = {
     if (params.category) query.set('category', params.category);
     if (params.maxPrice && params.maxPrice > 0) query.set('maxPrice', String(params.maxPrice));
     if (params.sort) query.set('sort', params.sort);
+    if (params.registeredOnly) query.set('registeredOnly', 'true');
     if (params.recentCategories?.length) query.set('recentCategories', params.recentCategories.join(','));
     if (params.recentQueries?.length) query.set('recentQueries', params.recentQueries.join(','));
     if (params.recentBrands?.length) query.set('recentBrands', params.recentBrands.join(','));

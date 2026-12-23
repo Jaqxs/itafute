@@ -126,9 +126,11 @@ export const creatorApi = {
     briefText: string;
     referenceVideoUrl?: string;
     referenceThumbUrl?: string;
+    referenceImages?: string[];
     keyInstructions?: string[];
     requiredHashtags?: string[];
     requiredDurationSec?: string;
+    campaignDurationDays?: number;
     deliverables?: CreatorServiceType[];
     targetLocation?: string;
     creatorsRequired: number;
@@ -138,6 +140,27 @@ export const creatorApi = {
     return reqJson('/api/v1/campaigns', {
       method: 'POST',
       body: JSON.stringify(payload),
+    });
+  },
+
+  uploadMedia(payload: {
+    base64Data: string;
+    mimeType: string;
+  }): Promise<{ url: string; path: string; mimeType: string; sizeBytes: number }> {
+    return reqJson('/api/v1/media/upload', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  disputeInvite(
+    campaignId: string,
+    inviteId: string,
+    reason: string,
+  ): Promise<{ invite: CampaignCreatorInvite }> {
+    return reqJson(`/api/v1/campaigns/${campaignId}/invites/${inviteId}/dispute`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
     });
   },
 
@@ -199,8 +222,16 @@ export const creatorApi = {
     startingPriceTzs?: number;
     categories?: CreatorCategory[];
     bio?: string;
+    instagramUrl?: string;
+    tiktokUrl?: string;
+    youtubeUrl?: string;
+    twitterUrl?: string;
+    facebookUrl?: string;
+    whatsappNumber?: string;
     payoutMethod?: PaymentMethod | 'bank';
     payoutAccount?: string;
+    payoutAccountName?: string;
+    payoutBankName?: string;
   }): Promise<{ creator: CreatorProfile; token: string }> {
     return reqJson('/api/v1/creator/auth/register', {
       method: 'POST',
@@ -230,12 +261,17 @@ export const creatorApi = {
         | 'instagramUrl'
         | 'tiktokUrl'
         | 'youtubeUrl'
+        | 'twitterUrl'
+        | 'facebookUrl'
+        | 'whatsappNumber'
         | 'sampleVideoUrl'
         | 'startingPriceTzs'
         | 'followersCount'
         | 'availability'
         | 'payoutMethod'
         | 'payoutAccount'
+        | 'payoutAccountName'
+        | 'payoutBankName'
         | 'categories'
         | 'servicesOffered'
       >

@@ -11,7 +11,13 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import type { CreatorCategory, CreatorProfile, LanguageCode } from '@itafute/shared';
+import {
+  TANZANIA_REGIONS,
+  type CreatorCategory,
+  type CreatorProfile,
+  type LanguageCode,
+  type PaymentMethod,
+} from '@itafute/shared';
 import { creatorApi } from '../api/creatorClient';
 
 interface CreatorAuthScreenProps {
@@ -55,6 +61,17 @@ export function CreatorAuthScreen({ lang, onAuthenticated }: CreatorAuthScreenPr
   const [startingPrice, setStartingPrice] = useState('150000');
   const [selectedCats, setSelectedCats] = useState<CreatorCategory[]>(['fashion', 'lifestyle']);
   const [bio, setBio] = useState('');
+  // All socials
+  const [instagramUrl, setInstagramUrl] = useState('');
+  const [tiktokUrl, setTiktokUrl] = useState('');
+  const [youtubeUrl, setYoutubeUrl] = useState('');
+  const [twitterUrl, setTwitterUrl] = useState('');
+  const [facebookUrl, setFacebookUrl] = useState('');
+  // Payout details
+  const [payoutMethod, setPayoutMethod] = useState<PaymentMethod | 'bank'>('mpesa');
+  const [payoutAccountName, setPayoutAccountName] = useState('');
+  const [payoutBankName, setPayoutBankName] = useState('');
+  const [payoutAccount, setPayoutAccount] = useState('');
 
   function toggleCategory(cat: CreatorCategory) {
     setSelectedCats((prev) =>
@@ -100,12 +117,21 @@ export function CreatorAuthScreen({ lang, onAuthenticated }: CreatorAuthScreenPr
         phone: phone.trim(),
         pin: pin.trim(),
         location: location.trim() || 'Dar es Salaam',
+        district: location.trim() || 'Dar es Salaam',
         followersCount: Number(followers.replace(/[^0-9]/g, '')) || 10000,
         startingPriceTzs: Number(startingPrice.replace(/[^0-9]/g, '')) || 150000,
         categories: selectedCats,
         bio: bio.trim(),
-        payoutMethod: 'mpesa',
-        payoutAccount: phone.trim(),
+        instagramUrl: instagramUrl.trim() || undefined,
+        tiktokUrl: tiktokUrl.trim() || undefined,
+        youtubeUrl: youtubeUrl.trim() || undefined,
+        twitterUrl: twitterUrl.trim() || undefined,
+        facebookUrl: facebookUrl.trim() || undefined,
+        whatsappNumber: phone.trim(),
+        payoutMethod,
+        payoutAccount: payoutAccount.trim() || phone.trim(),
+        payoutAccountName: payoutAccountName.trim() || displayName.trim(),
+        payoutBankName: payoutMethod === 'bank' ? payoutBankName.trim() || undefined : undefined,
       });
       onAuthenticated(res.creator);
     } catch (err) {
@@ -270,12 +296,92 @@ export function CreatorAuthScreen({ lang, onAuthenticated }: CreatorAuthScreenPr
               </View>
             </View>
 
-            <Text style={styles.label}>{sw ? 'Mji / Eneo' : 'Location'}</Text>
+            <Text style={styles.label}>{sw ? 'Mkoa (Region)' : 'Region (Mkoa)'}</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 4 }}>
+              {TANZANIA_REGIONS.map((reg) => {
+                const active = location === reg;
+                return (
+                  <TouchableOpacity
+                    key={reg}
+                    style={[styles.chip, active && styles.chipActive]}
+                    onPress={() => setLocation(reg)}
+                  >
+                    <Text style={[styles.chipText, active && styles.chipTextActive]}>{reg}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+
+            <Text style={styles.label}>{sw ? 'Mitandao Yako Yote (Social Links)' : 'All Your Social Accounts (So clients know who you are)'}</Text>
             <TextInput
               style={styles.input}
-              value={location}
-              onChangeText={setLocation}
-              placeholder="Dar es Salaam"
+              value={instagramUrl}
+              onChangeText={setInstagramUrl}
+              placeholder="Instagram (e.g. https://instagram.com/yourhandle)"
+              autoCapitalize="none"
+            />
+            <TextInput
+              style={styles.input}
+              value={tiktokUrl}
+              onChangeText={setTiktokUrl}
+              placeholder="TikTok (e.g. https://tiktok.com/@yourhandle)"
+              autoCapitalize="none"
+            />
+            <TextInput
+              style={styles.input}
+              value={youtubeUrl}
+              onChangeText={setYoutubeUrl}
+              placeholder="YouTube (optional)"
+              autoCapitalize="none"
+            />
+            <TextInput
+              style={styles.input}
+              value={twitterUrl}
+              onChangeText={setTwitterUrl}
+              placeholder="X / Twitter (optional)"
+              autoCapitalize="none"
+            />
+            <TextInput
+              style={styles.input}
+              value={facebookUrl}
+              onChangeText={setFacebookUrl}
+              placeholder="Facebook Page (optional)"
+              autoCapitalize="none"
+            />
+
+            <Text style={styles.label}>{sw ? 'Taarifa za Malipo (Payout)' : 'Payout Account Details'}</Text>
+            <View style={styles.chipWrap}>
+              {(['mpesa', 'tigopesa', 'airtel_money', 'bank'] as const).map((m) => (
+                <TouchableOpacity
+                  key={m}
+                  style={[styles.chip, payoutMethod === m && styles.chipActive]}
+                  onPress={() => setPayoutMethod(m)}
+                >
+                  <Text style={[styles.chipText, payoutMethod === m && styles.chipTextActive]}>
+                    {m === 'mpesa' ? 'M-Pesa' : m === 'tigopesa' ? 'Tigo Pesa' : m === 'airtel_money' ? 'Airtel Money' : 'Bank'}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+            <TextInput
+              style={styles.input}
+              value={payoutAccountName}
+              onChangeText={setPayoutAccountName}
+              placeholder={sw ? 'Jina la Akaunti (Mobile / Benki) *' : 'Account Holder Name (Mobile / Bank) *'}
+            />
+            {payoutMethod === 'bank' ? (
+              <TextInput
+                style={styles.input}
+                value={payoutBankName}
+                onChangeText={setPayoutBankName}
+                placeholder={sw ? 'Jina la Benki (mfano CRDB, NMB, NBC) *' : 'Bank Name (e.g. CRDB, NMB, NBC, Stanbic) *'}
+              />
+            ) : null}
+            <TextInput
+              style={styles.input}
+              value={payoutAccount}
+              onChangeText={setPayoutAccount}
+              placeholder={payoutMethod === 'bank' ? 'Bank Account Number' : 'Mobile Money Number (+255...)'}
             />
 
             <Text style={styles.label}>{sw ? 'Aina ya Maudhui' : 'Content Categories'}</Text>

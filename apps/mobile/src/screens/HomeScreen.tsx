@@ -179,6 +179,7 @@ export function HomeScreen({
             recentCategories,
             recentQueries,
             recentBrands,
+            registeredOnly: true,
           }),
           searchText.trim().length === 0 && !category
             ? itafuteApi
@@ -407,79 +408,70 @@ export function HomeScreen({
         </ScrollView>
       </View>
 
-      {/* Trending Creators & Creator Marketplace Entry (Screen 1 Inspiration) */}
-      {onOpenCreators && !searchText.trim() ? (
+      {/* Instagram-Style Creator Discovery Section (Real Joined Creators Only) */}
+      {onOpenCreators && !searchText.trim() && trendingCreators.length > 0 ? (
         <View style={styles.creatorsHomeWrap}>
-          <TouchableOpacity
-            style={styles.creatorsPromoBanner}
-            onPress={onOpenCreators}
-            activeOpacity={0.88}
-          >
-            <View style={{ flex: 1, gap: 4 }}>
-              <Text style={styles.creatorsPromoTitle}>
-                {lang === 'sw' ? 'Pata Creators · Kuza Biashara' : 'Find Creators · Grow Your Brand'}
+          <View style={styles.popCatHeader}>
+            <Text style={styles.popCatTitle}>
+              {lang === 'sw' ? 'Gundua Creators' : 'Discover Creators'}
+            </Text>
+            <TouchableOpacity onPress={onOpenCreators} activeOpacity={0.7}>
+              <Text style={{ fontSize: 13, fontWeight: '600', color: '#6D28D9' }}>
+                {lang === 'sw' ? 'Tazama Wote →' : 'Explore All →'}
               </Text>
-              <Text style={styles.creatorsPromoSub}>
-                {lang === 'sw'
-                  ? 'Fanya kazi na influencers wa Tanzania, tuma video brief na lipa salama kupitia ITAFUTE.'
-                  : 'Work with verified Tanzanian influencers & content creators on ITAFUTE.'}
-              </Text>
-              <View style={styles.creatorsPromoPill}>
-                <Text style={styles.creatorsPromoPillText}>
-                  {lang === 'sw' ? 'Gundua Creators →' : 'Discover Creators →'}
-                </Text>
-              </View>
-            </View>
-            <View style={styles.creatorsPromoIcon}>
-              <Ionicons name="videocam" size={26} color="#FFFFFF" />
-            </View>
-          </TouchableOpacity>
+            </TouchableOpacity>
+          </View>
 
-          {trendingCreators.length > 0 ? (
-            <View style={{ gap: 10 }}>
-              <View style={styles.popCatHeader}>
-                <Text style={styles.popCatTitle}>
-                  {lang === 'sw' ? 'Creators Maarufu' : 'Trending Creators'}
-                </Text>
-                <TouchableOpacity onPress={onOpenCreators} activeOpacity={0.7}>
-                  <Text style={{ fontSize: 13, fontWeight: '600', color: '#6D28D9' }}>
-                    {lang === 'sw' ? 'Tazama Wote' : 'See All'}
-                  </Text>
-                </TouchableOpacity>
-              </View>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.creatorsAvatarRow}
+          {/* Instagram-Style Story Rings */}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.creatorsAvatarRow}
+          >
+            {trendingCreators.map((c) => (
+              <TouchableOpacity
+                key={c.id}
+                style={styles.creatorAvatarTile}
+                onPress={onOpenCreators}
+                activeOpacity={0.8}
               >
-                {trendingCreators.map((c) => (
-                  <TouchableOpacity
-                    key={c.id}
-                    style={styles.creatorAvatarTile}
-                    onPress={onOpenCreators}
-                    activeOpacity={0.8}
-                  >
-                    <View style={styles.creatorAvatarRing}>
-                      <Image source={{ uri: c.avatarUrl }} style={styles.creatorAvatarImg} />
-                      {c.verificationStatus === 'verified' ? (
-                        <View style={styles.creatorVerifyDot}>
-                          <Ionicons name="checkmark" size={9} color="#FFFFFF" />
-                        </View>
-                      ) : null}
+                <View style={styles.creatorAvatarRing}>
+                  <Image source={{ uri: c.avatarUrl }} style={styles.creatorAvatarImg} />
+                  {c.verificationStatus === 'verified' ? (
+                    <View style={styles.creatorVerifyDot}>
+                      <Ionicons name="checkmark" size={9} color="#FFFFFF" />
                     </View>
-                    <Text style={styles.creatorTileHandle} numberOfLines={1}>
-                      {c.handle}
-                    </Text>
-                    <Text style={styles.creatorTileFollowers}>
-                      {c.followersCount >= 1000
-                        ? `${Math.round(c.followersCount / 1000)}K`
-                        : c.followersCount}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
-            </View>
-          ) : null}
+                  ) : null}
+                </View>
+                <Text style={styles.creatorTileHandle} numberOfLines={1}>
+                  {c.handle}
+                </Text>
+                <Text style={styles.creatorTileFollowers}>{c.location}</Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+
+          {/* Instagram-Style 3-Column Visual Discovery Grid */}
+          <View style={styles.igDiscoverGrid}>
+            {trendingCreators.slice(0, 6).map((c) => (
+              <TouchableOpacity
+                key={`grid-${c.id}`}
+                style={styles.igDiscoverTile}
+                onPress={onOpenCreators}
+                activeOpacity={0.85}
+              >
+                <Image
+                  source={{ uri: c.portfolio[0]?.thumbnailUrl ?? c.avatarUrl }}
+                  style={styles.igDiscoverImg}
+                />
+                <View style={styles.igDiscoverOverlay}>
+                  <Text style={styles.igDiscoverHandle} numberOfLines={1}>
+                    {c.handle}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            ))}
+          </View>
         </View>
       ) : null}
 
@@ -1341,5 +1333,36 @@ const styles = StyleSheet.create({
   creatorTileFollowers: {
     fontSize: 10,
     color: TOKENS.color.textSecondary,
+  },
+  igDiscoverGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  igDiscoverTile: {
+    width: '31.8%',
+    aspectRatio: 0.85,
+    borderRadius: 12,
+    overflow: 'hidden',
+    position: 'relative',
+    backgroundColor: '#E2E8F0',
+  },
+  igDiscoverImg: {
+    width: '100%',
+    height: '100%',
+  },
+  igDiscoverOverlay: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    paddingHorizontal: 6,
+    paddingVertical: 5,
+    backgroundColor: 'rgba(15,23,42,0.58)',
+  },
+  igDiscoverHandle: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
 });

@@ -1,12 +1,36 @@
 import type { LanguageCode } from './types.ts';
 
-export const DAR_ES_SALAAM_DISTRICTS = [
-  'Kinondoni',
-  'Ilala',
-  'Temeke',
-  'Ubungo',
-  'Kigamboni',
+export const TANZANIA_REGIONS = [
+  'Dar es Salaam',
+  'Arusha',
+  'Mwanza',
+  'Dodoma',
+  'Mbeya',
+  'Morogoro',
+  'Tanga',
+  'Zanzibar',
+  'Kilimanjaro',
+  'Mtwara',
+  'Iringa',
+  'Tabora',
+  'Kigoma',
+  'Shinyanga',
+  'Kagera',
+  'Mara',
+  'Ruvuma',
+  'Singida',
+  'Lindi',
+  'Pwani',
+  'Manyara',
+  'Geita',
+  'Njombe',
+  'Katavi',
+  'Rukwa',
+  'Simiyu',
+  'Songwe',
 ] as const;
+
+export const DAR_ES_SALAAM_DISTRICTS = TANZANIA_REGIONS;
 
 export const ITAFUTE_THEME = {
   colors: {
@@ -39,12 +63,13 @@ export const I18N_STRINGS: Record<LanguageCode, Record<string, string>> = {
     checkoutPhase2: 'In-app checkout (Phase 2)',
     // Navigation tabs
     tabHome: 'Explore',
+    tabTafuta: 'Tafuta',
     tabHii: 'Assistant',
     tabVisual: 'Scan',
     tabRequests: 'Requests',
     tabOrders: 'Orders',
     // Home & Search
-    allDistricts: 'All districts',
+    allDistricts: 'All Regions',
     allCategories: 'All',
     catBags: 'Bags',
     catShoes: 'Shoes',
@@ -96,7 +121,7 @@ export const I18N_STRINGS: Record<LanguageCode, Record<string, string>> = {
     newRequestTitle: 'New request',
     requestDescPlaceholder: 'Item, color, size, or brand',
     budgetPlaceholder: 'Max budget in TZS',
-    districtLabel: 'District',
+    districtLabel: 'Region (Mkoa)',
     deliveryNeeded: 'Delivery required',
     attachRefPhoto: 'Add photo',
     submitRequest: 'Send request',
@@ -168,12 +193,13 @@ export const I18N_STRINGS: Record<LanguageCode, Record<string, string>> = {
     checkoutPhase2: 'Malipo ndani ya app (Awamu ya 2)',
     // Navigation tabs
     tabHome: 'Gundua',
+    tabTafuta: 'Tafuta',
     tabHii: 'Msaidizi',
     tabVisual: 'Picha',
     tabRequests: 'Maombi',
     tabOrders: 'Maagizo',
     // Home & Search
-    allDistricts: 'Wilaya zote',
+    allDistricts: 'Mikoa yote',
     allCategories: 'Zote',
     catBags: 'Mikoba',
     catShoes: 'Viatu',
@@ -225,7 +251,7 @@ export const I18N_STRINGS: Record<LanguageCode, Record<string, string>> = {
     newRequestTitle: 'Ombi jipya',
     requestDescPlaceholder: 'Bidhaa, rangi, saizi au chapa',
     budgetPlaceholder: 'Bajeti ya juu kwa TZS',
-    districtLabel: 'Wilaya',
+    districtLabel: 'Mkoa',
     deliveryNeeded: 'Nahitaji usafiri',
     attachRefPhoto: 'Weka picha',
     submitRequest: 'Tuma ombi',

@@ -269,11 +269,14 @@ export interface CreatorProfile {
   handle: string; // e.g. @beautybyzara
   bio: string;
   avatarUrl: string;
-  location: string; // e.g. Dar es Salaam
-  district: string; // e.g. Kinondoni
+  location: string; // e.g. Dar es Salaam (Region / Mkoa)
+  district: string; // Legacy alias for region/area
   instagramUrl?: string;
   tiktokUrl?: string;
   youtubeUrl?: string;
+  twitterUrl?: string;
+  facebookUrl?: string;
+  whatsappNumber?: string;
   followersCount: number;
   engagementRate: number; // percentage e.g. 5.8
   statsSource: StatsVerificationSource;
@@ -292,6 +295,8 @@ export interface CreatorProfile {
   completedCampaigns: number;
   payoutMethod?: PaymentMethod | 'bank';
   payoutAccount?: string;
+  payoutAccountName?: string; // Registered name on Mobile Money or Bank account
+  payoutBankName?: string; // e.g. CRDB, NMB, NBC when payoutMethod === 'bank'
   createdAt: string;
 }
 
@@ -350,6 +355,7 @@ export interface CreatorCampaign {
   startDate: string;
   endDate: string;
   submissionDeadline: string;
+  campaignDurationDays?: number; // Number of days creator's published link must remain live before auto-payout
   isSponsored?: boolean;
   createdAt: string;
   updatedAt: string;
@@ -381,8 +387,12 @@ export interface CampaignCreatorInvite {
   submissionNotes?: string;
   publicationUrl?: string;
   revisionFeedback?: string;
-  payoutStatus: 'pending' | 'ready' | 'paid' | 'held';
+  payoutStatus: 'pending' | 'scheduled' | 'ready' | 'paid' | 'held';
   payoutRef?: string;
+  publishedAt?: string;
+  eligibleForPayoutAt?: string;
+  linkVerifiedActive?: boolean;
+  disputeReason?: string;
   metrics?: CampaignMetrics;
   createdAt: string;
   updatedAt: string;

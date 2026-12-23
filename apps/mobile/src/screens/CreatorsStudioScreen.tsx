@@ -3,8 +3,10 @@ import {
   ActivityIndicator,
   Alert,
   Image,
+  KeyboardAvoidingView,
   Linking,
   Modal,
+  Platform,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -13,14 +15,16 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
-import type {
-  CampaignCreatorInvite,
-  CreatorCategory,
-  CreatorProfile,
-  LanguageCode,
-  PaymentMethod,
-  SellerProfile,
+import {
+  TANZANIA_REGIONS,
+  type CampaignCreatorInvite,
+  type CreatorCategory,
+  type CreatorProfile,
+  type LanguageCode,
+  type PaymentMethod,
+  type SellerProfile,
 } from '@itafute/shared';
 import { creatorApi, type EnrichedCampaign } from '../api/creatorClient';
 import { formatTzs } from '../utils/format';
@@ -55,7 +59,12 @@ const CATEGORIES: { id: 'all' | CreatorCategory; label: string; icon: keyof type
   { id: 'travel', label: 'Travel', icon: 'airplane-outline' },
 ];
 
-const LOCATIONS = ['All Locations', 'Dar es Salaam', 'Kinondoni', 'Ilala', 'Ubungo'] as const;
+const LOCATIONS = ['All Regions', ...TANZANIA_REGIONS] as const;
+const DURATION_OPTIONS = [
+  { label: '7 Days', days: 7 },
+  { label: '14 Days', days: 14 },
+  { label: '30 Days', days: 30 },
+] as const;
 const FOLLOWER_FILTERS = [
   { label: 'Followers', min: 0 },
   { label: '50K+', min: 50000 },
@@ -130,17 +139,21 @@ export function CreatorsStudioScreen({
 
   // 4-Step Create Campaign Studio state
   const [createStep, setCreateStep] = useState<1 | 2 | 3 | 4>(1);
-  const [campTitle, setCampTitle] = useState('Glotuch Bright Glow Campaign');
+  const [campTitle, setCampTitle] = useState('');
   const [campCategory, setCampCategory] = useState<CreatorCategory>('beauty');
-  const [campBrief, setCampBrief] = useState(
-    'Promote our new GloSkin Bright Glow Cream and drive awareness and Dar es Salaam orders. Use your own natural voice and honest experience.',
-  );
-  const [campRefVideoUrl, setCampRefVideoUrl] = useState('https://www.instagram.com/reel/reference-demo');
+  const [campBrief, setCampBrief] = useState('');
+  const [campRefVideoUrl, setCampRefVideoUrl] = useState('');
+  const [campDurationDays, setCampDurationDays] = useState(7);
+  const [uploadingRefVideo, setUploadingRefVideo] = useState(false);
   const [checkedInstructions, setCheckedInstructions] = useState<string[]>(DEFAULT_INSTRUCTIONS);
-  const [campBudgetText, setCampBudgetText] = useState('1000000');
-  const [campCreatorsCount, setCampCreatorsCount] = useState(5);
+  const [campBudgetText, setCampBudgetText] = useState('500000');
+  const [campCreatorsCount, setCampCreatorsCount] = useState(3);
   const [campPaymentMethod, setCampPaymentMethod] = useState<PaymentMethod>('mpesa');
   const [createdCampaignId, setCreatedCampaignId] = useState<string | null>(null);
+
+  // Invite-to-specific-campaign picker modal (#7)
+  const [inviteCreatorTarget, setInviteCreatorTarget] = useState<CreatorProfile | null>(null);
+  const [inviteFeeText, setInviteFeeText] = useState('');
 
   // Tracking & Submissions state
   const [selectedCampaignId, setSelectedCampaignId] = useState<string | null>(null);
@@ -164,7 +177,7 @@ export function CreatorsStudioScreen({
         creatorApi.listCreators({
           q: searchQ.trim() || undefined,
           category: catFilter !== 'all' ? catFilter : undefined,
-          location: locFilter !== 'All Locations' ? locFilter : undefined,
+          location: locFilter !== 'All Regions' ? locFilter : undefined,
           minFollowers: minFollowers || undefined,
           sort: sortMode,
         }),
@@ -234,6 +247,97 @@ export function CreatorsStudioScreen({
     }
   }
 
+  async function handleUploadReferenceVideo() {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      Alert.alert('Permission needed', 'Allow photo & video library access to upload a reference video.');
+      return;
+    }
+    const picked = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['videos'],
+      quality: 0.8,
+      base64: true,
+    });
+    if (picked.canceled || !picked.assets?.[0]) return;
+    const asset = picked.assets[0];
+    setUploadingRefVideo(true);
+    try {
+      let base64Data = asset.base64 ?? '';
+      if (!base64Data && asset.uri) {
+        const resp = await fetch(asset.uri);
+        const blob = await resp.blob();
+        base64Data = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onloadend = () => resolve(String(reader.result ?? ''));
+          reader.onerror = reject;
+          reader.readAsDataURL(blob);
+        });
+      }
+      if (!base64Data) {
+        Alert.alert('Upload failed', 'Could not read video file. You can paste a reference video URL instead.');
+        return;
+      }
+      const uploaded = await creatorApi.uploadMedia({
+        base64Data,
+        mimeType: asset.mimeType ?? 'video/mp4',
+      });
+      setCampRefVideoUrl(uploaded.url);
+      Alert.alert('Reference Video Uploaded!', 'Creators will be able to watch your video brief.');
+    } catch (err) {
+      Alert.alert('Upload failed', err instanceof Error ? err.message : 'Could not upload video');
+    } finally {
+      setUploadingRefVideo(false);
+    }
+  }
+
+  async function handleInviteToExistingCampaign(campaignId: string) {
+    if (!inviteCreatorTarget) return;
+    setBusy(true);
+    try {
+      const fee = Number(inviteFeeText.replace(/[^0-9]/g, '')) || inviteCreatorTarget.startingPriceTzs;
+      await creatorApi.applyToCampaign(campaignId, inviteCreatorTarget.id, fee);
+      const targetHandle = inviteCreatorTarget.handle;
+      setInviteCreatorTarget(null);
+      await loadAll();
+      Alert.alert('Invitation Sent!', `${targetHandle} has been invited to your campaign.`);
+    } catch (err) {
+      Alert.alert('Error', err instanceof Error ? err.message : 'Could not invite creator');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDisputeLink(campaignId: string, inviteId: string, handle: string) {
+    Alert.alert(
+      'Flag Deleted Link',
+      `Report that ${handle} removed their campaign post early? This pauses automatic payout for Admin review.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Pause Payout & Flag',
+          style: 'destructive',
+          onPress: () => {
+            void (async () => {
+              setBusy(true);
+              try {
+                await creatorApi.disputeInvite(
+                  campaignId,
+                  inviteId,
+                  'Campaign link was removed before the agreed duration ended.',
+                );
+                await loadAll();
+              } catch (err) {
+                Alert.alert('Error', err instanceof Error ? err.message : 'Could not flag link');
+              } finally {
+                setBusy(false);
+              }
+            })();
+          },
+        },
+      ],
+    );
+  }
+
   async function handlePayAndLaunchCampaign() {
     setBusy(true);
     try {
@@ -245,6 +349,7 @@ export function CreatorsStudioScreen({
         briefText: campBrief.trim() || 'Create an authentic video showcasing our product.',
         referenceVideoUrl: campRefVideoUrl.trim() || undefined,
         keyInstructions: checkedInstructions,
+        campaignDurationDays: campDurationDays,
         creatorsRequired: campCreatorsCount,
         totalBudgetTzs: parsedBudget,
         creatorIds:
@@ -540,6 +645,15 @@ export function CreatorsStudioScreen({
 
               <Text style={styles.foundCount}>{creators.length} Creators Found</Text>
 
+              {creators.length === 0 ? (
+                <View style={styles.studioCard}>
+                  <Text style={styles.subSectionTitle}>No creators in this filter yet</Text>
+                  <Text style={styles.mutedText}>
+                    Only real registered Tanzanian creators appear here. Switch to Creator Studio from the top-right Account menu to register as a creator!
+                  </Text>
+                </View>
+              ) : null}
+
               {/* Rich Creator Cards (Exact Image 1 Left Layout) */}
               {creators.map((creator) => {
                 const isSelected = selectedCreatorIds.includes(creator.id);
@@ -602,6 +716,54 @@ export function CreatorsStudioScreen({
                           </View>
                         </View>
 
+                        {/* Clickable Social Links Row (#8) */}
+                        <View style={styles.compactFilterWrap}>
+                          {creator.instagramUrl ? (
+                            <TouchableOpacity
+                              style={styles.socialChip}
+                              onPress={() => openExternalVideo(creator.instagramUrl)}
+                            >
+                              <Ionicons name="logo-instagram" size={12} color={ACCENT} />
+                              <Text style={styles.socialChipText}>IG</Text>
+                            </TouchableOpacity>
+                          ) : null}
+                          {creator.tiktokUrl ? (
+                            <TouchableOpacity
+                              style={styles.socialChip}
+                              onPress={() => openExternalVideo(creator.tiktokUrl)}
+                            >
+                              <Ionicons name="musical-notes-outline" size={12} color={INK} />
+                              <Text style={styles.socialChipText}>TikTok</Text>
+                            </TouchableOpacity>
+                          ) : null}
+                          {creator.youtubeUrl ? (
+                            <TouchableOpacity
+                              style={styles.socialChip}
+                              onPress={() => openExternalVideo(creator.youtubeUrl)}
+                            >
+                              <Ionicons name="logo-youtube" size={12} color="#DC2626" />
+                              <Text style={styles.socialChipText}>YT</Text>
+                            </TouchableOpacity>
+                          ) : null}
+                          {creator.twitterUrl ? (
+                            <TouchableOpacity
+                              style={styles.socialChip}
+                              onPress={() => openExternalVideo(creator.twitterUrl)}
+                            >
+                              <Text style={styles.socialChipText}>X</Text>
+                            </TouchableOpacity>
+                          ) : null}
+                          {creator.facebookUrl ? (
+                            <TouchableOpacity
+                              style={styles.socialChip}
+                              onPress={() => openExternalVideo(creator.facebookUrl)}
+                            >
+                              <Ionicons name="logo-facebook" size={12} color="#1D4ED8" />
+                              <Text style={styles.socialChipText}>FB</Text>
+                            </TouchableOpacity>
+                          ) : null}
+                        </View>
+
                         {/* 3 Portfolio Thumbs + "+5" Overflow Tile */}
                         <View style={styles.miniPortfolioRow}>
                           {creator.portfolio.slice(0, 3).map((item) => (
@@ -621,7 +783,7 @@ export function CreatorsStudioScreen({
                       </View>
                     </View>
 
-                    {/* Dual CTA Row (View Profile + Invite to Campaign) */}
+                    {/* Dual CTA Row (View Profile + Invite to Specific Campaign #7) */}
                     <View style={styles.dualCtaRow}>
                       <TouchableOpacity
                         style={styles.viewProfileBtn}
@@ -631,16 +793,13 @@ export function CreatorsStudioScreen({
                       </TouchableOpacity>
                       <TouchableOpacity
                         style={[styles.inviteBtn, isSelected && styles.inviteBtnSelected]}
-                        onPress={() => toggleCreatorSelection(creator.id)}
+                        onPress={() => {
+                          setInviteCreatorTarget(creator);
+                          setInviteFeeText(String(creator.startingPriceTzs));
+                        }}
                       >
-                        <Ionicons
-                          name={isSelected ? 'checkmark-circle' : 'paper-plane-outline'}
-                          size={15}
-                          color="#FFFFFF"
-                        />
-                        <Text style={styles.inviteBtnText}>
-                          {isSelected ? 'Selected ✓' : 'Invite to Campaign'}
-                        </Text>
+                        <Ionicons name="paper-plane-outline" size={15} color="#FFFFFF" />
+                        <Text style={styles.inviteBtnText}>Invite to Campaign</Text>
                       </TouchableOpacity>
                     </View>
                   </View>
@@ -732,33 +891,42 @@ export function CreatorsStudioScreen({
                     maxLength={500}
                   />
 
-                  <Text style={styles.fieldLabel}>Reference Video & Product Material</Text>
-                  <View style={styles.refMediaRow}>
-                    <View style={styles.refMediaTile}>
-                      <Image
-                        source={{ uri: 'https://images.unsplash.com/photo-1596462502278-27bfdc403348?w=300' }}
-                        style={styles.refMediaImg}
-                      />
-                      <View style={styles.refVideoPill}>
-                        <Text style={styles.refVideoPillText}>Reference</Text>
-                      </View>
-                      <View style={styles.refDurationBadge}>
-                        <Text style={styles.refDurationText}>0:42</Text>
-                      </View>
-                    </View>
-                    <View style={styles.refMediaTile}>
-                      <Image
-                        source={{ uri: 'https://images.unsplash.com/photo-1620916566398-39f1143ab7be?w=300' }}
-                        style={styles.refMediaImg}
-                      />
-                    </View>
-                  </View>
+                  <Text style={styles.fieldLabel}>Reference Video (Upload from Phone or Paste Link) *</Text>
+                  <TouchableOpacity
+                    style={styles.recommendBtn}
+                    onPress={() => void handleUploadReferenceVideo()}
+                    disabled={uploadingRefVideo}
+                  >
+                    <Ionicons name="cloud-upload-outline" size={16} color={ACCENT} />
+                    <Text style={styles.recommendBtnText}>
+                      {uploadingRefVideo ? 'Uploading Reference Video...' : 'Upload Reference Video from Phone'}
+                    </Text>
+                  </TouchableOpacity>
                   <TextInput
                     style={styles.textInput}
                     value={campRefVideoUrl}
                     onChangeText={setCampRefVideoUrl}
-                    placeholder="Reference TikTok / Reel URL"
+                    placeholder="Or paste Reference TikTok / Reel URL"
+                    autoCapitalize="none"
                   />
+
+                  <Text style={styles.fieldLabel}>Campaign Duration (Days link must stay live for payout)</Text>
+                  <View style={styles.chipRow}>
+                    {DURATION_OPTIONS.map((opt) => {
+                      const active = campDurationDays === opt.days;
+                      return (
+                        <TouchableOpacity
+                          key={opt.days}
+                          style={[styles.catPill, active && styles.catPillActive]}
+                          onPress={() => setCampDurationDays(opt.days)}
+                        >
+                          <Text style={[styles.catPillText, active && styles.catPillTextActive]}>
+                            {opt.label}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
 
                   <Text style={styles.fieldLabel}>Script & Talking Points</Text>
                   <View style={styles.checklistWrap}>
@@ -1107,7 +1275,7 @@ export function CreatorsStudioScreen({
                           {/* Video Submission Thumbnail */}
                           <TouchableOpacity
                             style={styles.subVideoWrap}
-                            onPress={() => openExternalVideo(inv.submittedVideoUrl)}
+                            onPress={() => openExternalVideo(inv.publicationUrl ?? inv.submittedVideoUrl)}
                             activeOpacity={0.9}
                           >
                             <Image
@@ -1118,9 +1286,62 @@ export function CreatorsStudioScreen({
                               <Ionicons name="play" size={16} color="#FFFFFF" />
                             </View>
                             <View style={styles.subVideoDur}>
-                              <Text style={styles.refDurationText}>0:52</Text>
+                              <Text style={styles.refDurationText}>
+                                {inv.publicationUrl || inv.submittedVideoUrl ? 'Link Ready' : 'Waiting'}
+                              </Text>
                             </View>
                           </TouchableOpacity>
+
+                          {/* CLEARLY VISIBLE SUBMITTED LINKS (BEFORE & AFTER APPROVAL - #13) */}
+                          {(inv.publicationUrl || inv.submittedVideoUrl) ? (
+                            <View style={styles.submittedLinksBox}>
+                              {inv.publicationUrl ? (
+                                <TouchableOpacity
+                                  style={styles.submittedLinkRow}
+                                  onPress={() => openExternalVideo(inv.publicationUrl)}
+                                >
+                                  <Ionicons name="link-outline" size={14} color={ACCENT} />
+                                  <Text style={styles.submittedLinkText} numberOfLines={2}>
+                                    Published Post: {inv.publicationUrl}
+                                  </Text>
+                                </TouchableOpacity>
+                              ) : null}
+                              {inv.submittedVideoUrl && inv.submittedVideoUrl !== inv.publicationUrl ? (
+                                <TouchableOpacity
+                                  style={styles.submittedLinkRow}
+                                  onPress={() => openExternalVideo(inv.submittedVideoUrl)}
+                                >
+                                  <Ionicons name="videocam-outline" size={14} color={ACCENT} />
+                                  <Text style={styles.submittedLinkText} numberOfLines={2}>
+                                    Uploaded Video: {inv.submittedVideoUrl}
+                                  </Text>
+                                </TouchableOpacity>
+                              ) : null}
+                              {inv.submissionNotes ? (
+                                <Text style={styles.mutedText}>Notes: {inv.submissionNotes}</Text>
+                              ) : null}
+                            </View>
+                          ) : (
+                            <Text style={styles.mutedText}>
+                              Waiting for creator to submit their campaign video / link.
+                            </Text>
+                          )}
+
+                          {/* Duration-Locked Auto-Payout Banner + Dispute Link (#9 & #12) */}
+                          {inv.payoutStatus === 'scheduled' && inv.eligibleForPayoutAt ? (
+                            <View style={styles.scheduleBanner}>
+                              <Text style={styles.scheduleBannerText}>
+                                Auto-payout scheduled for {inv.eligibleForPayoutAt.slice(0, 10)} (if link stays live).
+                              </Text>
+                              <TouchableOpacity
+                                onPress={() =>
+                                  void handleDisputeLink(activeCampaign.campaign.id, inv.id, inv.creatorHandle)
+                                }
+                              >
+                                <Text style={styles.flagLinkText}>Flag Deleted Link</Text>
+                              </TouchableOpacity>
+                            </View>
+                          ) : null}
 
                           {inv.revisionFeedback ? (
                             <View style={styles.feedbackBox}>
@@ -1133,10 +1354,10 @@ export function CreatorsStudioScreen({
 
                           <TouchableOpacity
                             style={styles.viewVideoBtn}
-                            onPress={() => openExternalVideo(inv.submittedVideoUrl)}
+                            onPress={() => openExternalVideo(inv.publicationUrl ?? inv.submittedVideoUrl)}
                           >
                             <Ionicons name="play-circle-outline" size={16} color="#FFFFFF" />
-                            <Text style={styles.viewVideoBtnText}>View Video</Text>
+                            <Text style={styles.viewVideoBtnText}>Open Submitted Video / Link</Text>
                           </TouchableOpacity>
 
                           {inv.status !== 'approved' && inv.status !== 'completed' ? (
@@ -1169,10 +1390,11 @@ export function CreatorsStudioScreen({
                   </View>
                 ) : null}
 
-                {/* CREATORS TAB */}
+                {/* CREATORS TAB (Shows submitted link cleanly before & after approval #13) */}
                 {trackingTab === 'creators'
                   ? activeCampaign.invites.map((inv) => {
                       const st = inviteStatusStyle(inv.status);
+                      const link = inv.publicationUrl ?? inv.submittedVideoUrl;
                       return (
                         <View key={inv.id} style={styles.inviteRow}>
                           <Image source={{ uri: inv.creatorAvatarUrl }} style={styles.miniAvatar} />
@@ -1181,6 +1403,13 @@ export function CreatorsStudioScreen({
                             <Text style={styles.mutedText}>
                               {formatTzs(inv.negotiatedFeeTzs ?? inv.proposedFeeTzs)}
                             </Text>
+                            {link ? (
+                              <TouchableOpacity onPress={() => openExternalVideo(link)}>
+                                <Text style={styles.submittedLinkText} numberOfLines={1}>
+                                  🔗 {link}
+                                </Text>
+                              </TouchableOpacity>
+                            ) : null}
                           </View>
                           <View style={[styles.statusBadge, { backgroundColor: st.bg }]}>
                             <Ionicons name={st.icon} size={12} color={st.fg} />
@@ -1429,6 +1658,87 @@ export function CreatorsStudioScreen({
         ) : null}
       </Modal>
 
+      {/* SELECT CAMPAIGN TO INVITE CREATOR MODAL (#7) */}
+      <Modal
+        visible={inviteCreatorTarget !== null}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setInviteCreatorTarget(null)}
+      >
+        <KeyboardAvoidingView
+          style={styles.modalBackdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
+          <View style={styles.modalSheet}>
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={{ gap: 10, paddingBottom: 16 }}
+            >
+              <View style={styles.rowBetween}>
+                <Text style={styles.bigHeading}>
+                  Invite {inviteCreatorTarget?.handle}
+                </Text>
+                <TouchableOpacity onPress={() => setInviteCreatorTarget(null)}>
+                  <Ionicons name="close" size={22} color={INK} />
+                </TouchableOpacity>
+              </View>
+              <Text style={styles.mutedText}>
+                Choose which campaign to invite this creator to, or start a new campaign:
+              </Text>
+
+              <Text style={styles.fieldLabel}>Proposed Fee (TZS)</Text>
+              <TextInput
+                style={styles.textInput}
+                value={inviteFeeText}
+                onChangeText={setInviteFeeText}
+                keyboardType="numeric"
+              />
+
+              {campaigns.length > 0 ? (
+                <View style={{ gap: 8 }}>
+                  <Text style={styles.fieldLabel}>Your Existing Campaigns</Text>
+                  {campaigns.map(({ campaign }) => (
+                    <TouchableOpacity
+                      key={campaign.id}
+                      style={styles.miniCreatorRow}
+                      onPress={() => void handleInviteToExistingCampaign(campaign.id)}
+                      disabled={busy}
+                    >
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.miniHandle}>{campaign.title}</Text>
+                        <Text style={styles.mutedText}>
+                          Budget: {formatTzs(campaign.totalBudgetTzs)} · {campaign.campaignDurationDays ?? 7} days
+                        </Text>
+                      </View>
+                      <View style={styles.payoutBtn}>
+                        <Text style={styles.payoutBtnText}>Invite →</Text>
+                      </View>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              ) : (
+                <Text style={styles.mutedText}>You haven&apos;t created a campaign yet.</Text>
+              )}
+
+              <TouchableOpacity
+                style={styles.primaryCta}
+                onPress={() => {
+                  if (inviteCreatorTarget && !selectedCreatorIds.includes(inviteCreatorTarget.id)) {
+                    setSelectedCreatorIds((prev) => [...prev, inviteCreatorTarget.id]);
+                  }
+                  setInviteCreatorTarget(null);
+                  setCreateStep(1);
+                  setSubView('create');
+                }}
+              >
+                <Text style={styles.primaryCtaText}>+ Create New Campaign for This Creator</Text>
+              </TouchableOpacity>
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
       {/* REVISION FEEDBACK MODAL */}
       <Modal
         visible={revisionModalTarget !== null}
@@ -1436,7 +1746,10 @@ export function CreatorsStudioScreen({
         animationType="slide"
         onRequestClose={() => setRevisionModalTarget(null)}
       >
-        <View style={styles.modalBackdrop}>
+        <KeyboardAvoidingView
+          style={styles.modalBackdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
           <View style={styles.modalSheet}>
             <View style={styles.rowBetween}>
               <Text style={styles.bigHeading}>Request Revision</Text>
@@ -1461,7 +1774,7 @@ export function CreatorsStudioScreen({
               <Text style={styles.primaryCtaText}>Send Revision Feedback</Text>
             </TouchableOpacity>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* CAMPAIGN ANALYTICS MODAL */}
@@ -1837,4 +2150,36 @@ const styles = StyleSheet.create({
   kpiBox: { width: '47.5%', backgroundColor: ACCENT_SOFT, borderRadius: 14, padding: 12, alignItems: 'center' },
   kpiVal: { fontSize: 19, fontWeight: '800', color: ACCENT },
   kpiLbl: { fontSize: 11, color: MUTED, marginTop: 2 },
+  socialChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 8,
+    backgroundColor: SURFACE,
+    borderWidth: 1,
+    borderColor: BORDER,
+  },
+  socialChipText: { fontSize: 10, fontWeight: '700', color: INK },
+  submittedLinksBox: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    padding: 10,
+    gap: 6,
+    borderWidth: 1,
+    borderColor: ACCENT_BORDER,
+  },
+  submittedLinkRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  submittedLinkText: { flex: 1, fontSize: 12, fontWeight: '600', color: ACCENT, textDecorationLine: 'underline' },
+  scheduleBanner: {
+    backgroundColor: '#ECFDF5',
+    borderRadius: 10,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+    gap: 4,
+  },
+  scheduleBannerText: { fontSize: 11, fontWeight: '600', color: '#065F46' },
+  flagLinkText: { fontSize: 11, fontWeight: '700', color: '#B91C1C', textDecorationLine: 'underline' },
 });

@@ -225,10 +225,10 @@ export function createApiServer() {
         const queryFamily = q ? detectProductFamily(q) : null;
 
         const localMatched = listings
-          .filter((l) => l.status === 'active')
+          .filter((l) => l.status === 'active' && !l.sellerId.startsWith('idx-'))
           .map((l) => ({ listing: l, seller: sellers.find((s) => s.id === l.sellerId)! }))
           .map(({ listing, seller }) => {
-            if (!seller) return null;
+            if (!seller || seller.id.startsWith('idx-')) return null;
             if (category && listing.categoryId.toLowerCase() !== category.toLowerCase()) return null;
             if (maxPrice && listing.basePriceTzs > maxPrice) return null;
             if (
@@ -280,31 +280,22 @@ export function createApiServer() {
           })
           .filter((x): x is NonNullable<typeof x> => Boolean(x));
 
-        const liveQuery =
-          q ||
-          (category === 'bags'
-            ? 'handbag'
-            : category === 'shoes'
-              ? 'sneakers'
-              : category === 'fashion'
-                ? 'dress'
-                : category === 'beauty'
-                  ? 'skincare serum'
-                  : category === 'home'
-                    ? 'home decor lamp'
-                    : category === 'electronics'
-                      ? 'iphone'
-                      : 'handbag');
-
-        const liveBundle = await searchLiveDarVendorsBundle({
-          query: liveQuery,
-          matchAgainst: q || liveQuery,
-          maxPriceTzs: maxPrice,
-          district: district || undefined,
-          category: category || undefined,
-          limit: 48,
-        });
-        const liveMatched = liveBundle.matches;
+        // Explore (registeredOnly=true or empty query browse) shows ONLY products from registered ITAFUTE sellers.
+        const registeredOnly = url.searchParams.get('registeredOnly') === 'true';
+        let liveMatched: LiveVendorMatch[] = [];
+        let discoveredSocialAccounts: Awaited<ReturnType<typeof searchLiveDarVendorsBundle>>['discoveredSocialAccounts'] = [];
+        if (q && !registeredOnly) {
+          const liveBundle = await searchLiveDarVendorsBundle({
+            query: q,
+            matchAgainst: q,
+            maxPriceTzs: maxPrice,
+            district: district || undefined,
+            category: category || undefined,
+            limit: 48,
+          });
+          liveMatched = liveBundle.matches;
+          discoveredSocialAccounts = liveBundle.discoveredSocialAccounts;
+        }
 
         let matched = [...localMatched, ...liveMatched].filter((m) => {
           if (!q) return true;
@@ -339,12 +330,7 @@ export function createApiServer() {
           count: matched.length,
           results: matched,
           sourcesSearched: LIVE_SOURCES_LIST,
-          socialLinks: buildSocialSearchLinks(
-            q || liveQuery,
-            [],
-            [],
-            liveBundle.discoveredSocialAccounts,
-          ),
+          socialLinks: q ? buildSocialSearchLinks(q, [], [], discoveredSocialAccounts) : [],
         });
       }
 
@@ -887,10 +873,11 @@ export function createApiServer() {
             .map((c) => c.sellerId),
         );
 
+        // Strict: Discovery Feed on Explore ONLY shows products from registered ITAFUTE sellers
         const activeItems: DiscoveryListingItem[] = listings
-          .filter((l) => l.status === 'active')
+          .filter((l) => l.status === 'active' && !l.sellerId.startsWith('idx-'))
           .map((l) => {
-            const seller = sellers.find((s) => s.id === l.sellerId);
+            const seller = sellers.find((s) => s.id === l.sellerId && !s.id.startsWith('idx-'));
             return seller ? { listing: l, seller } : null;
           })
           .filter((x): x is DiscoveryListingItem => Boolean(x));
@@ -1689,9 +1676,23 @@ const isMain = process.argv[1] && import.meta.url === pathToFileURL(path.resolve
 if (isMain) {
   const port = Number(process.env.PORT ?? 4000);
   await initStore();
+  // Remove any previously auto-indexed external sample shops/listings so only joined shops remain
+  let purgedExternal = false;
+  for (let i = sellers.length - 1; i >= 0; i -= 1) {
+    if (sellers[i].id.startsWith('idx-')) {
+      sellers.splice(i, 1);
+      purgedExternal = true;
+    }
+  }
+  for (let i = listings.length - 1; i >= 0; i -= 1) {
+    if (listings[i].sellerId.startsWith('idx-')) {
+      listings.splice(i, 1);
+      purgedExternal = true;
+    }
+  }
+  if (purgedExternal) saveStore();
   createApiServer().listen(port, '0.0.0.0', () => {
     console.log(`ITAFUTE API listening on http://localhost:${port}`);
-    startBackgroundCatalogIndexer({ sellers, listings, onSave: saveStore });
     const nets = os.networkInterfaces();
     for (const iface of Object.values(nets)) {
       for (const info of iface ?? []) {
