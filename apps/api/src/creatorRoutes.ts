@@ -336,9 +336,7 @@ export async function handleCreatorRoutes(
       displayName,
       handle,
       bio: String(body.bio ?? '').trim() || 'Tanzanian content creator on ITAFUTE.',
-      avatarUrl:
-        String(body.avatarUrl ?? '').trim() ||
-        'https://images.unsplash.com/photo-1531746020798-e6953c6e8e04?w=400',
+      avatarUrl: String(body.avatarUrl ?? '').trim(),
       location: String(body.location ?? 'Dar es Salaam').trim(),
       district: String(body.district ?? 'Kinondoni').trim(),
       instagramUrl: body.instagramUrl ? String(body.instagramUrl).trim() : undefined,
@@ -430,6 +428,8 @@ export async function handleCreatorRoutes(
     const body = await readBody(req);
     if (typeof body.displayName === 'string' && body.displayName.trim()) creator.displayName = body.displayName.trim();
     if (typeof body.bio === 'string') creator.bio = body.bio.trim();
+    if (typeof body.avatarUrl === 'string') creator.avatarUrl = body.avatarUrl.trim();
+    if (Array.isArray(body.portfolio)) creator.portfolio = body.portfolio as CreatorProfile['portfolio'];
     if (typeof body.location === 'string' && body.location.trim()) creator.location = body.location.trim();
     if (typeof body.district === 'string' && body.district.trim()) creator.district = body.district.trim();
     if (typeof body.instagramUrl === 'string') creator.instagramUrl = body.instagramUrl.trim() || undefined;
@@ -605,9 +605,7 @@ export async function handleCreatorRoutes(
       displayName,
       handle,
       bio: String(body.bio ?? '').trim() || 'Tanzanian content creator on ITAFUTE.',
-      avatarUrl:
-        String(body.avatarUrl ?? '').trim() ||
-        'https://images.unsplash.com/photo-1531746020798-e6953c6e8e04?w=400',
+      avatarUrl: String(body.avatarUrl ?? '').trim(),
       location: String(body.location ?? 'Dar es Salaam').trim(),
       district: String(body.district ?? 'Kinondoni').trim(),
       instagramUrl: body.instagramUrl ? String(body.instagramUrl).trim() : undefined,

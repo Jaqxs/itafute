@@ -408,12 +408,12 @@ export function HomeScreen({
         </ScrollView>
       </View>
 
-      {/* Instagram-Style Creator Discovery Section (Real Joined Creators Only) */}
-      {onOpenCreators && !searchText.trim() && trendingCreators.length > 0 ? (
+      {/* Instagram-Style Creator & Reels Discovery Section (Real Joined Creators & Shops Only) */}
+      {onOpenCreators && !searchText.trim() ? (
         <View style={styles.creatorsHomeWrap}>
           <View style={styles.popCatHeader}>
             <Text style={styles.popCatTitle}>
-              {lang === 'sw' ? 'Gundua Creators' : 'Discover Creators'}
+              {lang === 'sw' ? 'Gundua Creators & Reels' : 'Discover Creators & Reels'}
             </Text>
             <TouchableOpacity onPress={onOpenCreators} activeOpacity={0.7}>
               <Text style={{ fontSize: 13, fontWeight: '600', color: '#6D28D9' }}>
@@ -422,56 +422,83 @@ export function HomeScreen({
             </TouchableOpacity>
           </View>
 
-          {/* Instagram-Style Story Rings */}
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.creatorsAvatarRow}
-          >
-            {trendingCreators.map((c) => (
-              <TouchableOpacity
-                key={c.id}
-                style={styles.creatorAvatarTile}
-                onPress={onOpenCreators}
-                activeOpacity={0.8}
+          {trendingCreators.length > 0 ? (
+            <>
+              {/* Instagram-Style Story Rings */}
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.creatorsAvatarRow}
               >
-                <View style={styles.creatorAvatarRing}>
-                  <Image source={{ uri: c.avatarUrl }} style={styles.creatorAvatarImg} />
-                  {c.verificationStatus === 'verified' ? (
-                    <View style={styles.creatorVerifyDot}>
-                      <Ionicons name="checkmark" size={9} color="#FFFFFF" />
+                {trendingCreators.map((c) => (
+                  <TouchableOpacity
+                    key={c.id}
+                    style={styles.creatorAvatarTile}
+                    onPress={onOpenCreators}
+                    activeOpacity={0.8}
+                  >
+                    <View style={styles.creatorAvatarRing}>
+                      <Image source={{ uri: c.avatarUrl }} style={styles.creatorAvatarImg} />
+                      {c.verificationStatus === 'verified' ? (
+                        <View style={styles.creatorVerifyDot}>
+                          <Ionicons name="checkmark" size={9} color="#FFFFFF" />
+                        </View>
+                      ) : null}
                     </View>
-                  ) : null}
-                </View>
-                <Text style={styles.creatorTileHandle} numberOfLines={1}>
-                  {c.handle}
-                </Text>
-                <Text style={styles.creatorTileFollowers}>{c.location}</Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
+                    <Text style={styles.creatorTileHandle} numberOfLines={1}>
+                      {c.handle}
+                    </Text>
+                    <Text style={styles.creatorTileFollowers}>{c.location}</Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
 
-          {/* Instagram-Style 3-Column Visual Discovery Grid */}
-          <View style={styles.igDiscoverGrid}>
-            {trendingCreators.slice(0, 6).map((c) => (
-              <TouchableOpacity
-                key={`grid-${c.id}`}
-                style={styles.igDiscoverTile}
-                onPress={onOpenCreators}
-                activeOpacity={0.85}
-              >
-                <Image
-                  source={{ uri: c.portfolio[0]?.thumbnailUrl ?? c.avatarUrl }}
-                  style={styles.igDiscoverImg}
-                />
-                <View style={styles.igDiscoverOverlay}>
-                  <Text style={styles.igDiscoverHandle} numberOfLines={1}>
-                    {c.handle}
-                  </Text>
-                </View>
-              </TouchableOpacity>
-            ))}
-          </View>
+              {/* Instagram-Style 3-Column Visual Discovery Grid */}
+              <View style={styles.igDiscoverGrid}>
+                {trendingCreators.slice(0, 6).map((c) => (
+                  <TouchableOpacity
+                    key={`grid-${c.id}`}
+                    style={styles.igDiscoverTile}
+                    onPress={onOpenCreators}
+                    activeOpacity={0.85}
+                  >
+                    <Image
+                      source={{ uri: c.portfolio[0]?.thumbnailUrl ?? c.avatarUrl }}
+                      style={styles.igDiscoverImg}
+                    />
+                    <View style={styles.igDiscoverOverlay}>
+                      <Text style={styles.igDiscoverHandle} numberOfLines={1}>
+                        {c.handle}
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </>
+          ) : (
+            <TouchableOpacity
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 10,
+                padding: 13,
+                borderRadius: 14,
+                backgroundColor: '#F8FAFC',
+                borderWidth: 1,
+                borderColor: '#E2E8F0',
+              }}
+              onPress={onOpenCreators}
+              activeOpacity={0.85}
+            >
+              <Ionicons name="play-circle-outline" size={22} color="#6D28D9" />
+              <Text style={{ flex: 1, fontSize: 13, fontWeight: '600', color: '#0F172A' }}>
+                {lang === 'sw'
+                  ? 'Tazama Reels za maduka, video za creators na bidhaa mpya'
+                  : 'Watch seller Reels, creator videos & shoppable finds'}
+              </Text>
+              <Ionicons name="chevron-forward" size={16} color="#64748B" />
+            </TouchableOpacity>
+          )}
         </View>
       ) : null}
 

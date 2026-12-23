@@ -256,6 +256,8 @@ export const creatorApi = {
         CreatorProfile,
         | 'displayName'
         | 'bio'
+        | 'avatarUrl'
+        | 'portfolio'
         | 'location'
         | 'district'
         | 'instagramUrl'

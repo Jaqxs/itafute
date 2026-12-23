@@ -106,6 +106,8 @@ export function CreatorWorkspaceScreen({
     invite?: CampaignCreatorInvite;
   } | null>(null);
   const [uploadingVideo, setUploadingVideo] = useState(false);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [uploadingPortfolio, setUploadingPortfolio] = useState(false);
 
   // Submit video modal
   const [submitTarget, setSubmitTarget] = useState<{
@@ -209,6 +211,128 @@ export function CreatorWorkspaceScreen({
       );
     } catch (err) {
       Alert.alert('Error', err instanceof Error ? err.message : 'Application failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handlePickProfilePhoto() {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      Alert.alert('Permission needed', 'Allow photo library access to upload your profile picture.');
+      return;
+    }
+    const picked = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: true,
+      aspect: [1, 1],
+      quality: 0.8,
+      base64: true,
+    });
+    if (picked.canceled || !picked.assets?.[0]) return;
+    const asset = picked.assets[0];
+    setUploadingAvatar(true);
+    try {
+      let base64Data = asset.base64 ?? '';
+      if (!base64Data && asset.uri) {
+        const resp = await fetch(asset.uri);
+        const blob = await resp.blob();
+        base64Data = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onloadend = () => resolve(String(reader.result ?? ''));
+          reader.onerror = reject;
+          reader.readAsDataURL(blob);
+        });
+      }
+      if (!base64Data) {
+        Alert.alert('Upload failed', 'Could not read image file.');
+        return;
+      }
+      const uploaded = await creatorApi.uploadMedia({
+        base64Data,
+        mimeType: asset.mimeType ?? 'image/jpeg',
+      });
+      const res = await creatorApi.updateCreatorProfile(creator.id, {
+        avatarUrl: uploaded.url,
+      });
+      setCreator(res.creator);
+      onProfileUpdated(res.creator);
+      Alert.alert(sw ? 'Picha Imehifadhiwa!' : 'Profile Picture Updated!');
+    } catch (err) {
+      Alert.alert('Upload error', err instanceof Error ? err.message : 'Profile photo upload failed');
+    } finally {
+      setUploadingAvatar(false);
+    }
+  }
+
+  async function handleAddPortfolioMedia() {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      Alert.alert('Permission needed', 'Allow photo & video access to add items to your portfolio.');
+      return;
+    }
+    const picked = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images', 'videos'],
+      quality: 0.8,
+      base64: true,
+    });
+    if (picked.canceled || !picked.assets?.[0]) return;
+    const asset = picked.assets[0];
+    setUploadingPortfolio(true);
+    try {
+      let base64Data = asset.base64 ?? '';
+      if (!base64Data && asset.uri) {
+        const resp = await fetch(asset.uri);
+        const blob = await resp.blob();
+        base64Data = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onloadend = () => resolve(String(reader.result ?? ''));
+          reader.onerror = reject;
+          reader.readAsDataURL(blob);
+        });
+      }
+      if (!base64Data) {
+        Alert.alert('Upload failed', 'Could not read selected file.');
+        return;
+      }
+      const isVid = asset.type === 'video' || (asset.mimeType ?? '').startsWith('video/');
+      const uploaded = await creatorApi.uploadMedia({
+        base64Data,
+        mimeType: asset.mimeType ?? (isVid ? 'video/mp4' : 'image/jpeg'),
+      });
+      const nextPortfolio = [
+        {
+          id: `pf-${Date.now()}`,
+          kind: (isVid ? 'video' : 'image') as 'video' | 'image',
+          thumbnailUrl: uploaded.url,
+          mediaUrl: uploaded.url,
+        },
+        ...(creator.portfolio ?? []),
+      ];
+      const res = await creatorApi.updateCreatorProfile(creator.id, {
+        portfolio: nextPortfolio,
+      });
+      setCreator(res.creator);
+      onProfileUpdated(res.creator);
+      Alert.alert(sw ? 'Imeongezwa!' : 'Added to Portfolio!');
+    } catch (err) {
+      Alert.alert('Upload error', err instanceof Error ? err.message : 'Portfolio upload failed');
+    } finally {
+      setUploadingPortfolio(false);
+    }
+  }
+
+  async function handleRemovePortfolioItem(itemId: string) {
+    setBusy(true);
+    try {
+      const nextPortfolio = (creator.portfolio ?? []).filter((p) => p.id !== itemId);
+      const res = await creatorApi.updateCreatorProfile(creator.id, {
+        portfolio: nextPortfolio,
+      });
+      setCreator(res.creator);
+      onProfileUpdated(res.creator);
+    } catch (err) {
+      Alert.alert('Error', err instanceof Error ? err.message : 'Could not remove item');
     } finally {
       setBusy(false);
     }
@@ -336,7 +460,15 @@ export function CreatorWorkspaceScreen({
     <View style={styles.root}>
       {/* Creator Identity Strip */}
       <View style={styles.topStrip}>
-        <Image source={{ uri: creator.avatarUrl }} style={styles.stripAvatar} />
+        {creator.avatarUrl ? (
+          <Image source={{ uri: creator.avatarUrl }} style={styles.stripAvatar} />
+        ) : (
+          <View style={[styles.stripAvatar, styles.avatarFallback]}>
+            <Text style={styles.avatarFallbackText}>
+              {creator.displayName.slice(0, 2).toUpperCase()}
+            </Text>
+          </View>
+        )}
         <View style={{ flex: 1 }}>
           <View style={styles.rowCenter}>
             <Text style={styles.stripHandle}>{creator.handle}</Text>
@@ -573,14 +705,73 @@ export function CreatorWorkspaceScreen({
         ) : null}
 
         {/* ============================================================= */}
-        {/* TAB 3: PORTFOLIO (Public Profile & Rates Editor)              */}
+        {/* TAB 3: PORTFOLIO (Public Profile, Avatar & Portfolio Upload)  */}
         {/* ============================================================= */}
         {activeTab === 'portfolio' ? (
           <View style={styles.card}>
             <Text style={styles.sectionTitle}>Public Creator Portfolio</Text>
             <Text style={styles.mutedText}>
-              Businesses see these details when discovering creators or launching campaigns.
+              Upload your own real profile photo and portfolio work so brands and shoppers know who you are.
             </Text>
+
+            {/* Real Profile Picture Uploader */}
+            <View style={styles.avatarUploadRow}>
+              {creator.avatarUrl ? (
+                <Image source={{ uri: creator.avatarUrl }} style={styles.profilePicLarge} />
+              ) : (
+                <View style={[styles.profilePicLarge, styles.avatarFallback]}>
+                  <Text style={[styles.avatarFallbackText, { fontSize: 22 }]}>
+                    {creator.displayName.slice(0, 2).toUpperCase()}
+                  </Text>
+                </View>
+              )}
+              <View style={{ flex: 1, gap: 6 }}>
+                <Text style={styles.cardTitle}>{creator.displayName}</Text>
+                <Text style={styles.mutedText}>{creator.handle}</Text>
+                <TouchableOpacity
+                  style={styles.applyBtn}
+                  onPress={() => void handlePickProfilePhoto()}
+                  disabled={uploadingAvatar}
+                >
+                  <Ionicons name="camera-outline" size={15} color={ACCENT} />
+                  <Text style={styles.applyBtnText}>
+                    {uploadingAvatar
+                      ? 'Uploading Photo...'
+                      : creator.avatarUrl
+                        ? 'Change Profile Photo'
+                        : 'Upload Profile Photo'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            {/* Portfolio Photos & Videos Uploader */}
+            <Text style={styles.label}>My Portfolio Photos & Videos ({creator.portfolio.length})</Text>
+            <TouchableOpacity
+              style={styles.applyBtn}
+              onPress={() => void handleAddPortfolioMedia()}
+              disabled={uploadingPortfolio}
+            >
+              <Ionicons name="add-circle-outline" size={16} color={ACCENT} />
+              <Text style={styles.applyBtnText}>
+                {uploadingPortfolio ? 'Uploading...' : '+ Add Photo or Video to Portfolio'}
+              </Text>
+            </TouchableOpacity>
+            {creator.portfolio.length > 0 ? (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingVertical: 4 }}>
+                {creator.portfolio.map((item) => (
+                  <View key={item.id} style={styles.pfThumbWrap}>
+                    <Image source={{ uri: item.thumbnailUrl }} style={styles.pfThumbImg} />
+                    <TouchableOpacity
+                      style={styles.pfRemoveBtn}
+                      onPress={() => void handleRemovePortfolioItem(item.id)}
+                    >
+                      <Ionicons name="close" size={12} color="#FFFFFF" />
+                    </TouchableOpacity>
+                  </View>
+                ))}
+              </ScrollView>
+            ) : null}
 
             <Text style={styles.label}>Bio & Content Style</Text>
             <TextInput
@@ -1044,6 +1235,36 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
   },
   stripAvatar: { width: 42, height: 42, borderRadius: 21, backgroundColor: '#E2E8F0' },
+  avatarFallback: {
+    backgroundColor: ACCENT,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarFallbackText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
+  avatarUploadRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: SURFACE,
+    borderWidth: 1,
+    borderColor: BORDER,
+  },
+  profilePicLarge: { width: 74, height: 74, borderRadius: 37, backgroundColor: '#E2E8F0' },
+  pfThumbWrap: { width: 84, height: 84, borderRadius: 12, overflow: 'hidden', position: 'relative' },
+  pfThumbImg: { width: 84, height: 84, backgroundColor: '#E2E8F0' },
+  pfRemoveBtn: {
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: 'rgba(15,23,42,0.75)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   rowCenter: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   stripHandle: { fontSize: 15, fontWeight: '800', color: INK },

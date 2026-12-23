@@ -13,6 +13,7 @@ import type { ListingWithSeller } from './src/api/client';
 import { CheckoutModal } from './src/components/CheckoutModal';
 import { ProductCompareModal } from './src/components/ProductCompareModal';
 import { CreatorAuthScreen } from './src/screens/CreatorAuthScreen';
+import { CreatorDiscoveryFeedScreen } from './src/screens/CreatorDiscoveryFeedScreen';
 import { CreatorsStudioScreen } from './src/screens/CreatorsStudioScreen';
 import { CreatorWorkspaceScreen, type CreatorTabKey } from './src/screens/CreatorWorkspaceScreen';
 import { HomeScreen } from './src/screens/HomeScreen';
@@ -230,10 +231,11 @@ export default function App() {
               />
             )
           ) : creatorDiscoveryOpen ? (
-            <CreatorsStudioScreen
+            <CreatorDiscoveryFeedScreen
               lang={lang}
-              mode="customer"
-              initialView="discover"
+              onSelectListing={(item) => {
+                setSelectedItem(item);
+              }}
               onClose={() => setCreatorDiscoveryOpen(false)}
             />
           ) : (
