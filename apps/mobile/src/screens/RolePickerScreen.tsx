@@ -1,5 +1,5 @@
 import React from 'react';
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Image, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { LanguageCode } from '@itafute/shared';
 import { TOKENS } from '../theme/tokens';
@@ -21,12 +21,13 @@ export function RolePickerScreen({ lang, onChangeLang, onSelectRole }: RolePicke
       contentContainerStyle={styles.content}
       showsVerticalScrollIndicator={false}
     >
-      {/* Top Row: Brand & Language */}
+      {/* Top Row: Official ITAFUTE Logo & Language */}
       <View style={styles.topRow}>
-        <View style={styles.brandRow}>
-          <View style={styles.brandDot} />
-          <Text style={styles.wordmark}>ITAFUTE</Text>
-        </View>
+        <Image
+          source={require('../../assets/logo.png')}
+          style={{ width: 132, height: 52 }}
+          resizeMode="contain"
+        />
         <View style={styles.langTrack}>
           <TouchableOpacity
             style={[styles.langCell, lang === 'en' && styles.langCellActive]}

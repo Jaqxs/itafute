@@ -226,37 +226,42 @@ export function CreatorWorkspaceScreen({
       mediaTypes: ['images'],
       allowsEditing: true,
       aspect: [1, 1],
-      quality: 0.8,
+      quality: 0.45,
       base64: true,
     });
     if (picked.canceled || !picked.assets?.[0]) return;
     const asset = picked.assets[0];
     setUploadingAvatar(true);
     try {
-      let base64Data = asset.base64 ?? '';
-      if (!base64Data && asset.uri) {
+      let dataUri = '';
+      if (asset.base64) {
+        const mime = asset.mimeType ?? 'image/jpeg';
+        dataUri = asset.base64.startsWith('data:')
+          ? asset.base64
+          : `data:${mime};base64,${asset.base64}`;
+      } else if (asset.uri) {
         const resp = await fetch(asset.uri);
         const blob = await resp.blob();
-        base64Data = await new Promise<string>((resolve, reject) => {
+        dataUri = await new Promise<string>((resolve, reject) => {
           const reader = new FileReader();
           reader.onloadend = () => resolve(String(reader.result ?? ''));
           reader.onerror = reject;
           reader.readAsDataURL(blob);
         });
       }
-      if (!base64Data) {
+      if (!dataUri) {
         Alert.alert('Upload failed', 'Could not read image file.');
         return;
       }
-      const uploaded = await creatorApi.uploadMedia({
-        base64Data,
-        mimeType: asset.mimeType ?? 'image/jpeg',
-      });
       const res = await creatorApi.updateCreatorProfile(creator.id, {
-        avatarUrl: uploaded.url,
+        avatarUrl: dataUri,
       });
-      setCreator(res.creator);
-      onProfileUpdated(res.creator);
+      const updatedCreator: CreatorProfile = {
+        ...res.creator,
+        avatarUrl: res.creator.avatarUrl || dataUri,
+      };
+      setCreator(updatedCreator);
+      onProfileUpdated(updatedCreator);
       Alert.alert(sw ? 'Picha Imehifadhiwa!' : 'Profile Picture Updated!');
     } catch (err) {
       Alert.alert('Upload error', err instanceof Error ? err.message : 'Profile photo upload failed');

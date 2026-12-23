@@ -65,23 +65,18 @@ export function PortalShell({ title, subtitle, actions, children }: PortalShellP
                 textDecoration: 'none',
                 color: colors.ink,
                 fontWeight: 600,
-                fontSize: 16,
-                letterSpacing: '0.04em',
+                fontSize: 15,
                 display: 'flex',
                 alignItems: 'center',
-                gap: 8,
+                gap: 10,
               }}
             >
-              <span
-                style={{
-                  width: 8,
-                  height: 8,
-                  borderRadius: 2,
-                  backgroundColor: colors.accent,
-                  display: 'inline-block',
-                }}
+              <img
+                src="/logo.png"
+                alt="ITAFUTE"
+                style={{ height: 34, width: 'auto', display: 'block' }}
               />
-              ITAFUTE Admin
+              <span style={{ fontSize: 12, fontWeight: 700, color: colors.inkSecondary }}>Admin</span>
             </Link>
             <nav style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
               {navItems.map((item) => {

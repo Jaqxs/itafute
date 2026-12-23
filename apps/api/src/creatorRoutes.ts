@@ -52,16 +52,20 @@ const UPLOADS_DIR = path.resolve(
 
 const LEGACY_SAMPLE_CREATOR_IDS = new Set(['crt-1', 'crt-2', 'crt-3', 'crt-4', 'crt-5', 'crt-6']);
 const LEGACY_SAMPLE_CAMPAIGN_IDS = new Set(['cmp-glotuch-1']);
+const LEGACY_DEMO_AVATAR = 'https://images.unsplash.com/photo-1531746020798-e6953c6e8e04?w=400';
 
 /**
- * Removes legacy hardcoded sample creators/campaigns so only real joined
- * creators, shops, and campaigns appear in production.
+ * Removes legacy hardcoded sample creators/campaigns and clears the old
+ * hardcoded demo avatar URL so only real creator photos appear.
  */
 function purgeLegacySampleRecords(): void {
   let changed = false;
   for (let i = creators.length - 1; i >= 0; i -= 1) {
     if (LEGACY_SAMPLE_CREATOR_IDS.has(creators[i].id)) {
       creators.splice(i, 1);
+      changed = true;
+    } else if (creators[i].avatarUrl === LEGACY_DEMO_AVATAR) {
+      creators[i].avatarUrl = '';
       changed = true;
     }
   }

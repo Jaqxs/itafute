@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Image, Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
@@ -124,20 +124,22 @@ export default function App() {
           <TouchableOpacity
             style={styles.brandBlock}
             onPress={() => {
-              if (role === 'customer') setActiveTab('home');
-              else setSellerTab('inventory');
+              if (role === 'customer') {
+                setCreatorDiscoveryOpen(false);
+                setActiveTab('home');
+              } else if (role === 'seller') {
+                setSellerTab('inventory');
+              } else {
+                setCreatorTab('studio');
+              }
             }}
             activeOpacity={0.75}
           >
-            <View style={styles.logoMark}>
-              <Ionicons name="bag-handle" size={18} color="#FFFFFF" />
-              <View style={styles.logoLens}>
-                <Ionicons name="search" size={9} color="#1D4ED8" />
-              </View>
-            </View>
-            <Text style={styles.wordmark}>
-              itafute<Text style={styles.wordmarkDot}>.</Text>
-            </Text>
+            <Image
+              source={require('./assets/logo.png')}
+              style={{ width: 112, height: 44 }}
+              resizeMode="contain"
+            />
           </TouchableOpacity>
 
           <View style={styles.headerIcons}>
