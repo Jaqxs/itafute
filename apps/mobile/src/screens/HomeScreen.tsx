@@ -170,7 +170,7 @@ export function HomeScreen({
         if (trimmedQ.length >= 3) {
           setRecentQueries((prev) => [trimmedQ, ...prev.filter((x) => x !== trimmedQ)].slice(0, 5));
         }
-        const [data, feed] = await Promise.all([
+        const [data, feed, crtRes] = await Promise.all([
           itafuteApi.searchListings({
             q: searchText,
             district: district || undefined,
@@ -191,9 +191,11 @@ export function HomeScreen({
                 })
                 .catch(() => null)
             : Promise.resolve(null),
+          creatorApi.listCreators({ sort: 'featured' }).catch(() => null),
         ]);
         setResults(data.results);
         if (feed) setDiscoveryFeed(feed);
+        if (crtRes) setTrendingCreators(crtRes.creators.slice(0, 6));
         setSourcesSearched(data.sourcesSearched ?? []);
       } catch {
         setOffline(true);
@@ -507,7 +509,20 @@ export function HomeScreen({
                     activeOpacity={0.8}
                   >
                     <View style={styles.creatorAvatarRing}>
-                      <Image source={{ uri: c.avatarUrl }} style={styles.creatorAvatarImg} />
+                      {c.avatarUrl ? (
+                        <Image source={{ uri: c.avatarUrl }} style={styles.creatorAvatarImg} />
+                      ) : (
+                        <View
+                          style={[
+                            styles.creatorAvatarImg,
+                            { backgroundColor: '#6D28D9', alignItems: 'center', justifyContent: 'center' },
+                          ]}
+                        >
+                          <Text style={{ color: '#FFFFFF', fontSize: 18, fontWeight: '800' }}>
+                            {c.displayName.slice(0, 2).toUpperCase()}
+                          </Text>
+                        </View>
+                      )}
                       {c.verificationStatus === 'verified' ? (
                         <View style={styles.creatorVerifyDot}>
                           <Ionicons name="checkmark" size={9} color="#FFFFFF" />

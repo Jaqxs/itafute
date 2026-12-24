@@ -46,9 +46,11 @@ export function ProductCompareModal({
   const [loading, setLoading] = useState(false);
   const [paymentInfo, setPaymentInfo] = useState<PaymentStatusResponse | null>(null);
   const [imgFailed, setImgFailed] = useState(false);
+  const [selectedImgIdx, setSelectedImgIdx] = useState(0);
 
   useEffect(() => {
     setImgFailed(false);
+    setSelectedImgIdx(0);
   }, [item?.listing.id]);
 
   useEffect(() => {
@@ -90,7 +92,8 @@ export function ProductCompareModal({
   if (!item) return null;
 
   const accent = getCategoryAccent(item.listing.categoryId);
-  const heroImage = item.listing.imageUrls[0];
+  const allImages = item.listing.imageUrls.filter(Boolean);
+  const heroImage = allImages[selectedImgIdx] ?? allImages[0];
   const lowestTotal = offers.reduce((min, o) => {
     const total = getTotalPriceTzs(o.listing.basePriceTzs, o.listing.deliveryFeeTzs);
     return total < min ? total : min;
@@ -117,7 +120,7 @@ export function ProductCompareModal({
         </View>
 
         <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-          {/* Unobstructed Product Photo */}
+          {/* Unobstructed Product Photo Gallery */}
           <View style={styles.mediaCard}>
             {heroImage && !imgFailed ? (
               <Image
@@ -136,6 +139,34 @@ export function ProductCompareModal({
               </View>
             )}
           </View>
+
+          {allImages.length > 1 ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 8, paddingVertical: 4 }}
+            >
+              {allImages.map((imgUri, idx) => (
+                <TouchableOpacity
+                  key={`${idx}-${imgUri.slice(0, 24)}`}
+                  onPress={() => {
+                    setImgFailed(false);
+                    setSelectedImgIdx(idx);
+                  }}
+                  style={{
+                    width: 64,
+                    height: 64,
+                    borderRadius: 10,
+                    overflow: 'hidden',
+                    borderWidth: 2,
+                    borderColor: selectedImgIdx === idx ? TOKENS.color.accent : '#E2E8F0',
+                  }}
+                >
+                  <Image source={{ uri: imgUri }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          ) : null}
 
           {/* Product Details */}
           <View style={styles.summaryBlock}>

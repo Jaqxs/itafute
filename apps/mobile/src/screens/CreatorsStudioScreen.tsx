@@ -1576,36 +1576,101 @@ export function CreatorsStudioScreen({
                 <Text style={styles.profileSectionTitle}>About</Text>
                 <Text style={styles.profileBio}>{activeProfile.bio}</Text>
 
-                {/* Services & Rates */}
-                <Text style={styles.profileSectionTitle}>Services & Rates</Text>
-                <View style={styles.ratesCard}>
+                {/* Services & Rates — Interactive Editorial Service Cards */}
+                <View style={styles.rowBetween}>
+                  <Text style={styles.profileSectionTitle}>Services & Rates</Text>
+                  <View style={styles.protectedPill}>
+                    <Ionicons name="shield-checkmark" size={12} color="#15803D" />
+                    <Text style={styles.protectedPillText}>ITAFUTE Protected</Text>
+                  </View>
+                </View>
+                <View style={{ gap: 10 }}>
                   {[
                     {
-                      icon: 'videocam-outline' as const,
-                      title: 'Reel / TikTok Video (15–60s)',
+                      icon: 'videocam' as const,
+                      iconBg: '#EDE9FE',
+                      iconColor: '#6D28D9',
+                      title: 'Reel / TikTok Video',
+                      subtitle: '15–60s vertical video · Original hook & edit',
+                      tag: 'Most Popular',
                       price: activeProfile.startingPriceTzs,
+                      featured: false,
                     },
                     {
-                      icon: 'play-circle-outline' as const,
-                      title: 'Instagram Story (1–3 frames)',
+                      icon: 'play-circle' as const,
+                      iconBg: '#EFF6FF',
+                      iconColor: '#1D4ED8',
+                      title: 'Instagram Story Set',
+                      subtitle: '1–3 frames · Product demo + clickable link',
+                      tag: null,
                       price: Math.round(activeProfile.startingPriceTzs * 0.45),
+                      featured: false,
                     },
                     {
-                      icon: 'image-outline' as const,
-                      title: 'Photo Post (with caption)',
+                      icon: 'images' as const,
+                      iconBg: '#FEF3C7',
+                      iconColor: '#B45309',
+                      title: 'Feed Photo Post',
+                      subtitle: 'High-res lifestyle shots · Brand tag & caption',
+                      tag: null,
                       price: Math.round(activeProfile.startingPriceTzs * 0.65),
+                      featured: false,
                     },
                     {
-                      icon: 'megaphone-outline' as const,
+                      icon: 'sparkles' as const,
+                      iconBg: '#6D28D9',
+                      iconColor: '#FFFFFF',
                       title: 'Full Campaign Package',
-                      price: Math.round(activeProfile.startingPriceTzs * 2.4),
+                      subtitle: '1 Reel + 2 Stories + Photo post · Best ROI',
+                      tag: 'Best Value',
+                      price: Math.round(activeProfile.startingPriceTzs * 2.2),
+                      featured: true,
                     },
                   ].map((srv) => (
-                    <View key={srv.title} style={styles.rateRow}>
-                      <Ionicons name={srv.icon} size={17} color={ACCENT} />
-                      <Text style={styles.rateRowTitle}>{srv.title}</Text>
-                      <Text style={styles.rateRowPrice}>From {formatTzs(srv.price)}</Text>
-                    </View>
+                    <TouchableOpacity
+                      key={srv.title}
+                      style={[styles.serviceCard, srv.featured && styles.serviceCardFeatured]}
+                      onPress={() => {
+                        const target = activeProfile;
+                        setActiveProfile(null);
+                        setInviteCreatorTarget(target);
+                        setInviteFeeText(String(srv.price));
+                      }}
+                      activeOpacity={0.85}
+                    >
+                      <View style={[styles.serviceIconBox, { backgroundColor: srv.iconBg }]}>
+                        <Ionicons name={srv.icon} size={20} color={srv.iconColor} />
+                      </View>
+                      <View style={{ flex: 1, gap: 2 }}>
+                        <View style={styles.rowCenter}>
+                          <Text style={styles.serviceTitle}>{srv.title}</Text>
+                          {srv.tag ? (
+                            <View
+                              style={[
+                                styles.serviceTag,
+                                srv.featured && { backgroundColor: '#6D28D9' },
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.serviceTagText,
+                                  srv.featured && { color: '#FFFFFF' },
+                                ]}
+                              >
+                                {srv.tag}
+                              </Text>
+                            </View>
+                          ) : null}
+                        </View>
+                        <Text style={styles.serviceSub}>{srv.subtitle}</Text>
+                      </View>
+                      <View style={styles.servicePriceCol}>
+                        <Text style={styles.serviceFrom}>From</Text>
+                        <Text style={[styles.servicePrice, srv.featured && { color: ACCENT }]}>
+                          {formatTzs(srv.price)}
+                        </Text>
+                      </View>
+                    </TouchableOpacity>
                   ))}
                 </View>
 
@@ -2128,12 +2193,57 @@ const styles = StyleSheet.create({
   statsBarCol: { flex: 1, alignItems: 'center' },
   statsBarVal: { fontSize: 14, fontWeight: '800', color: INK },
   statsBarLbl: { fontSize: 10, color: MUTED, marginTop: 2 },
-  profileSectionTitle: { fontSize: 15, fontWeight: '800', color: INK, marginTop: 4 },
+  profileSectionTitle: { fontSize: 16, fontWeight: '800', color: INK, marginTop: 6 },
   profileBio: { fontSize: 13, color: MUTED, lineHeight: 19 },
-  ratesCard: { backgroundColor: SURFACE, borderRadius: 14, padding: 12, gap: 10, borderWidth: 1, borderColor: BORDER },
-  rateRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  rateRowTitle: { flex: 1, fontSize: 12, fontWeight: '600', color: INK },
-  rateRowPrice: { fontSize: 12, fontWeight: '800', color: INK },
+  protectedPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#DCFCE7',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  protectedPillText: { fontSize: 10, fontWeight: '700', color: '#15803D' },
+  serviceCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 13,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 1,
+  },
+  serviceCardFeatured: {
+    backgroundColor: '#FAF5FF',
+    borderColor: '#C4B5FD',
+    borderWidth: 1.5,
+  },
+  serviceIconBox: {
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  serviceTitle: { fontSize: 14, fontWeight: '700', color: INK },
+  serviceSub: { fontSize: 11, color: MUTED, lineHeight: 15 },
+  serviceTag: {
+    backgroundColor: '#F3EEFF',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  serviceTagText: { fontSize: 9, fontWeight: '800', color: ACCENT },
+  servicePriceCol: { alignItems: 'flex-end', gap: 1 },
+  serviceFrom: { fontSize: 10, color: MUTED, fontWeight: '500' },
+  servicePrice: { fontSize: 13, fontWeight: '800', color: INK },
   workCard: { width: 106, height: 132, borderRadius: 12, overflow: 'hidden', position: 'relative' },
   workImg: { width: '100%', height: '100%', backgroundColor: '#E2E8F0' },
   workViewsPill: { position: 'absolute', left: 6, bottom: 6, flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: 'rgba(15,23,42,0.72)', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 999 },

@@ -107,8 +107,7 @@ export function SellerPortalScreen({
   const [prodStock, setProdStock] = useState('3');
   const [prodDeliveryFee, setProdDeliveryFee] = useState('5000');
   const [prodDesc, setProdDesc] = useState('');
-  const [prodPhotoUri, setProdPhotoUri] = useState<string | null>(null);
-  const [prodPhotoBase64, setProdPhotoBase64] = useState<string | null>(null);
+  const [prodPhotos, setProdPhotos] = useState<Array<{ uri: string; dataUri: string; base64?: string }>>([]);
 
   // Send offer fields
   const [offerReqId, setOfferReqId] = useState<string | null>(null);
@@ -317,21 +316,55 @@ export function SellerPortalScreen({
       return;
     }
     const result = fromCamera
-      ? await ImagePicker.launchCameraAsync({ quality: 0.65, base64: true })
-      : await ImagePicker.launchImageLibraryAsync({ quality: 0.65, base64: true });
+      ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.45, base64: true })
+      : await ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ['images'],
+          allowsMultipleSelection: true,
+          selectionLimit: 6,
+          quality: 0.45,
+          base64: true,
+        });
 
-    if (!result.canceled && result.assets[0]) {
-      setProdPhotoUri(result.assets[0].uri);
-      setProdPhotoBase64(result.assets[0].base64 ?? null);
+    if (!result.canceled && result.assets?.length) {
+      const added: Array<{ uri: string; dataUri: string; base64?: string }> = [];
+      for (const asset of result.assets) {
+        let dataUri = '';
+        if (asset.base64) {
+          const mime = asset.mimeType ?? 'image/jpeg';
+          dataUri = asset.base64.startsWith('data:')
+            ? asset.base64
+            : `data:${mime};base64,${asset.base64}`;
+        } else if (asset.uri) {
+          try {
+            const resp = await fetch(asset.uri);
+            const blob = await resp.blob();
+            dataUri = await new Promise<string>((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onloadend = () => resolve(String(reader.result ?? ''));
+              reader.onerror = reject;
+              reader.readAsDataURL(blob);
+            });
+          } catch {
+            dataUri = asset.uri;
+          }
+        }
+        if (dataUri) {
+          added.push({ uri: asset.uri, dataUri, base64: asset.base64 ?? undefined });
+        }
+      }
+      if (added.length > 0) {
+        setProdPhotos((prev) => [...prev, ...added].slice(0, 6));
+      }
     }
   }
 
   async function handleAiFillFromPhoto() {
-    if (!prodPhotoBase64) return;
+    const firstBase64 = prodPhotos[0]?.base64;
+    if (!firstBase64) return;
     setAiScanning(true);
     setNotice(null);
     try {
-      const res = await sellerApi.analyzeProductPhoto(prodPhotoBase64);
+      const res = await sellerApi.analyzeProductPhoto(firstBase64);
       if (res.brief) {
         setProdTitle(res.brief.itemName || prodTitle);
         if (res.brief.brand) setProdBrand(res.brief.brand);
@@ -369,14 +402,13 @@ export function SellerPortalScreen({
         stockQty: Math.max(1, Number(prodStock) || 1),
         deliveryFeeTzs: Math.max(0, Number(prodDeliveryFee) || 0),
         description: prodDesc.trim(),
-        imageUrls: prodPhotoUri ? [prodPhotoUri] : [],
+        imageUrls: prodPhotos.map((p) => p.dataUri),
       });
       setProdTitle('');
       setProdBrand('');
       setProdPrice('');
       setProdDesc('');
-      setProdPhotoUri(null);
-      setProdPhotoBase64(null);
+      setProdPhotos([]);
       setShowAddModal(false);
       await loadWorkspace(selectedSellerId);
       setNotice({ kind: 'info', text: sw ? 'Bidhaa imepakiwa hewani.' : 'Product published live to ITAFUTE.' });
@@ -1453,36 +1485,50 @@ export function SellerPortalScreen({
                 onPress={() => pickProductPhoto(false)}
               >
                 <Ionicons name="images-outline" size={16} color={TOKENS.color.textPrimary} />
-                <Text style={styles.outlineBtnText}>{sw ? 'Picha' : 'Gallery'}</Text>
+                <Text style={styles.outlineBtnText}>
+                  {sw ? `Chagua Picha (${prodPhotos.length}/6)` : `Add Photos (${prodPhotos.length}/6)`}
+                </Text>
               </TouchableOpacity>
             </View>
 
-            {prodPhotoUri && (
-              <View style={styles.photoPreviewRow}>
-                <Image source={{ uri: prodPhotoUri }} style={styles.photoThumb} />
-                <View style={{ flex: 1, gap: 6 }}>
+            {prodPhotos.length > 0 && (
+              <View style={{ marginBottom: 14, gap: 10 }}>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+                  {prodPhotos.map((photo, idx) => (
+                    <View key={`${photo.uri}-${idx}`} style={{ position: 'relative' }}>
+                      <Image source={{ uri: photo.dataUri }} style={styles.photoThumb} />
+                      <TouchableOpacity
+                        style={{
+                          position: 'absolute',
+                          top: 4,
+                          right: 4,
+                          width: 22,
+                          height: 22,
+                          borderRadius: 11,
+                          backgroundColor: 'rgba(15,23,42,0.78)',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                        onPress={() => setProdPhotos((prev) => prev.filter((_, i) => i !== idx))}
+                      >
+                        <Ionicons name="close" size={13} color="#FFFFFF" />
+                      </TouchableOpacity>
+                    </View>
+                  ))}
+                </ScrollView>
+                {prodPhotos[0]?.base64 ? (
                   <TouchableOpacity
                     style={styles.outlineBtn}
-                    disabled={aiScanning || !prodPhotoBase64}
+                    disabled={aiScanning}
                     onPress={handleAiFillFromPhoto}
                   >
                     <Text style={[styles.outlineBtnText, { color: TOKENS.color.accent, textAlign: 'center' }]}>
                       {aiScanning
                         ? sw ? 'AI inachambua...' : 'Scanning with AI...'
-                        : sw ? 'Jaza Taarifa kwa AI' : 'AI Fill from Photo'}
+                        : sw ? 'Jaza Taarifa kwa AI' : 'AI Fill from First Photo'}
                     </Text>
                   </TouchableOpacity>
-                  <TouchableOpacity
-                    onPress={() => {
-                      setProdPhotoUri(null);
-                      setProdPhotoBase64(null);
-                    }}
-                  >
-                    <Text style={{ fontSize: 12, color: TOKENS.color.negative, textAlign: 'center' }}>
-                      {sw ? 'Ondoa picha' : 'Remove photo'}
-                    </Text>
-                  </TouchableOpacity>
-                </View>
+                ) : null}
               </View>
             )}
 

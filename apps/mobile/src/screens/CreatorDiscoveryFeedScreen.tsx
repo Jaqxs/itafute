@@ -465,94 +465,317 @@ export function CreatorDiscoveryFeedScreen({
         ) : null}
       </Modal>
 
-      {/* CREATOR VIDEO & PROFILE BOTTOM SHEET */}
+      {/* FULL-SCREEN CREATOR PROFILE PAGE */}
       <Modal
         visible={activeCreator !== null}
-        transparent
         animationType="slide"
         onRequestClose={() => setActiveCreator(null)}
       >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalSheet}>
-            {activeCreator ? (
-              <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
-                <View style={styles.rowBetween}>
-                  <View style={styles.rowCenter}>
-                    <Image source={{ uri: activeCreator.avatarUrl }} style={styles.creatorAvatar} />
-                    <View>
-                      <Text style={styles.creatorHandle}>{activeCreator.handle}</Text>
-                      <Text style={styles.creatorSub}>
-                        {activeCreator.location} · {formatCount(activeCreator.followersCount)} followers
-                      </Text>
-                    </View>
+        {activeCreator ? (
+          <View style={styles.fullProfileRoot}>
+            {/* Top Bar */}
+            <View style={styles.profileTopBar}>
+              <TouchableOpacity onPress={() => setActiveCreator(null)} style={styles.profileIconBtn}>
+                <Ionicons name="chevron-back" size={22} color={INK} />
+              </TouchableOpacity>
+              <Text style={styles.profileTopTitle}>Creator Profile</Text>
+              <View style={{ width: 36 }} />
+            </View>
+
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 38 }}>
+              {/* Cover Banner */}
+              {activeCreator.portfolio[0]?.thumbnailUrl || activeCreator.avatarUrl ? (
+                <Image
+                  source={{ uri: activeCreator.portfolio[0]?.thumbnailUrl || activeCreator.avatarUrl }}
+                  style={styles.coverBanner}
+                />
+              ) : (
+                <View style={[styles.coverBanner, { backgroundColor: '#EDE9FE' }]} />
+              )}
+
+              <View style={styles.profileBody}>
+                {/* Overlapping Avatar + Name + Handle + Location */}
+                <View style={styles.profileHeaderRow}>
+                  <View style={styles.profileAvatarRing}>
+                    {activeCreator.avatarUrl ? (
+                      <Image source={{ uri: activeCreator.avatarUrl }} style={styles.profileAvatarImg} />
+                    ) : (
+                      <View style={[styles.profileAvatarImg, styles.avatarFallback]}>
+                        <Text style={styles.avatarFallbackText}>
+                          {activeCreator.displayName.slice(0, 2).toUpperCase()}
+                        </Text>
+                      </View>
+                    )}
+                    {activeCreator.verificationStatus === 'verified' ? (
+                      <View style={styles.profileVerifyBadge}>
+                        <Ionicons name="checkmark" size={11} color="#FFFFFF" />
+                      </View>
+                    ) : null}
                   </View>
-                  <TouchableOpacity onPress={() => setActiveCreator(null)}>
-                    <Ionicons name="close" size={22} color={INK} />
-                  </TouchableOpacity>
+
+                  <View style={{ flex: 1, marginTop: 12 }}>
+                    <View style={styles.rowCenter}>
+                      <Text style={styles.profileName} numberOfLines={1}>
+                        {activeCreator.displayName}
+                      </Text>
+                      {activeCreator.verificationStatus === 'verified' ? (
+                        <Ionicons name="checkmark-circle" size={16} color={ACCENT} />
+                      ) : null}
+                    </View>
+                    <Text style={styles.creatorSub}>
+                      {activeCreator.handle} · {activeCreator.categories.map((c) => c[0].toUpperCase() + c.slice(1)).join(' · ')}
+                    </Text>
+                    <Text style={styles.creatorSub}>{activeCreator.location}, Tanzania</Text>
+                  </View>
                 </View>
 
+                {/* 4-Column Stats Bar */}
+                <View style={styles.statsBarCard}>
+                  <View style={styles.statsBarCol}>
+                    <Text style={styles.statsBarVal}>{formatCount(activeCreator.followersCount)}</Text>
+                    <Text style={styles.statsBarLbl}>Followers</Text>
+                  </View>
+                  <View style={styles.statsBarCol}>
+                    <Text style={styles.statsBarVal}>{activeCreator.engagementRate}%</Text>
+                    <Text style={styles.statsBarLbl}>Engagement</Text>
+                  </View>
+                  <View style={styles.statsBarCol}>
+                    <Text style={styles.statsBarVal}>{activeCreator.ratingAvg} ★</Text>
+                    <Text style={styles.statsBarLbl}>Rating</Text>
+                  </View>
+                  <View style={styles.statsBarCol}>
+                    <Text style={styles.statsBarVal}>{activeCreator.completedCampaigns}</Text>
+                    <Text style={styles.statsBarLbl}>Campaigns</Text>
+                  </View>
+                </View>
+
+                {/* About */}
+                <Text style={styles.profileSectionTitle}>About</Text>
                 <Text style={styles.creatorBio}>{activeCreator.bio}</Text>
 
+                {/* Watch Sample Video CTA */}
                 {activeCreator.sampleVideoUrl ? (
                   <TouchableOpacity
                     style={styles.watchBtn}
                     onPress={() => openExternal(activeCreator.sampleVideoUrl)}
                   >
                     <Ionicons name="play-circle" size={18} color="#FFFFFF" />
-                    <Text style={styles.watchBtnText}>Watch Creator Video</Text>
+                    <Text style={styles.watchBtnText}>Watch Creator Sample Video</Text>
                   </TouchableOpacity>
                 ) : null}
 
-                <View style={styles.socialRow}>
-                  {activeCreator.instagramUrl ? (
-                    <TouchableOpacity
-                      style={styles.socialBtn}
-                      onPress={() => openExternal(activeCreator.instagramUrl)}
-                    >
-                      <Ionicons name="logo-instagram" size={14} color={ACCENT} />
-                      <Text style={styles.socialBtnText}>Instagram</Text>
-                    </TouchableOpacity>
-                  ) : null}
-                  {activeCreator.tiktokUrl ? (
-                    <TouchableOpacity
-                      style={styles.socialBtn}
-                      onPress={() => openExternal(activeCreator.tiktokUrl)}
-                    >
-                      <Ionicons name="musical-notes-outline" size={14} color={INK} />
-                      <Text style={styles.socialBtnText}>TikTok</Text>
-                    </TouchableOpacity>
-                  ) : null}
-                  {activeCreator.youtubeUrl ? (
-                    <TouchableOpacity
-                      style={styles.socialBtn}
-                      onPress={() => openExternal(activeCreator.youtubeUrl)}
-                    >
-                      <Ionicons name="logo-youtube" size={14} color="#DC2626" />
-                      <Text style={styles.socialBtnText}>YouTube</Text>
-                    </TouchableOpacity>
-                  ) : null}
-                  {activeCreator.twitterUrl ? (
-                    <TouchableOpacity
-                      style={styles.socialBtn}
-                      onPress={() => openExternal(activeCreator.twitterUrl)}
-                    >
-                      <Text style={styles.socialBtnText}>X / Twitter</Text>
-                    </TouchableOpacity>
-                  ) : null}
-                  {activeCreator.facebookUrl ? (
-                    <TouchableOpacity
-                      style={styles.socialBtn}
-                      onPress={() => openExternal(activeCreator.facebookUrl)}
-                    >
-                      <Ionicons name="logo-facebook" size={14} color={BLUE} />
-                      <Text style={styles.socialBtnText}>Facebook</Text>
-                    </TouchableOpacity>
-                  ) : null}
+                {/* All Social Accounts */}
+                {(activeCreator.instagramUrl ||
+                  activeCreator.tiktokUrl ||
+                  activeCreator.youtubeUrl ||
+                  activeCreator.twitterUrl ||
+                  activeCreator.facebookUrl) ? (
+                  <>
+                    <Text style={styles.profileSectionTitle}>Social Media Accounts</Text>
+                    <View style={styles.socialRow}>
+                      {activeCreator.instagramUrl ? (
+                        <TouchableOpacity
+                          style={styles.socialBtn}
+                          onPress={() => openExternal(activeCreator.instagramUrl)}
+                        >
+                          <Ionicons name="logo-instagram" size={14} color={ACCENT} />
+                          <Text style={styles.socialBtnText}>Instagram</Text>
+                        </TouchableOpacity>
+                      ) : null}
+                      {activeCreator.tiktokUrl ? (
+                        <TouchableOpacity
+                          style={styles.socialBtn}
+                          onPress={() => openExternal(activeCreator.tiktokUrl)}
+                        >
+                          <Ionicons name="musical-notes-outline" size={14} color={INK} />
+                          <Text style={styles.socialBtnText}>TikTok</Text>
+                        </TouchableOpacity>
+                      ) : null}
+                      {activeCreator.youtubeUrl ? (
+                        <TouchableOpacity
+                          style={styles.socialBtn}
+                          onPress={() => openExternal(activeCreator.youtubeUrl)}
+                        >
+                          <Ionicons name="logo-youtube" size={14} color="#DC2626" />
+                          <Text style={styles.socialBtnText}>YouTube</Text>
+                        </TouchableOpacity>
+                      ) : null}
+                      {activeCreator.twitterUrl ? (
+                        <TouchableOpacity
+                          style={styles.socialBtn}
+                          onPress={() => openExternal(activeCreator.twitterUrl)}
+                        >
+                          <Text style={styles.socialBtnText}>X / Twitter</Text>
+                        </TouchableOpacity>
+                      ) : null}
+                      {activeCreator.facebookUrl ? (
+                        <TouchableOpacity
+                          style={styles.socialBtn}
+                          onPress={() => openExternal(activeCreator.facebookUrl)}
+                        >
+                          <Ionicons name="logo-facebook" size={14} color={BLUE} />
+                          <Text style={styles.socialBtnText}>Facebook</Text>
+                        </TouchableOpacity>
+                      ) : null}
+                    </View>
+                  </>
+                ) : null}
+
+                {/* Services & Rates — Elevated Editorial Cards */}
+                <View style={styles.sectionHeaderRow}>
+                  <Text style={styles.profileSectionTitle}>Services & Rates</Text>
+                  <View style={styles.protectedPill}>
+                    <Ionicons name="shield-checkmark" size={12} color="#15803D" />
+                    <Text style={styles.protectedPillText}>ITAFUTE Protected</Text>
+                  </View>
                 </View>
-              </ScrollView>
-            ) : null}
+                <View style={styles.servicesList}>
+                  {[
+                    {
+                      icon: 'videocam' as const,
+                      iconBg: '#EDE9FE',
+                      iconColor: '#6D28D9',
+                      title: 'Reel / TikTok Video',
+                      subtitle: '15–60s vertical video · Original hook & edit',
+                      tag: 'Most Popular',
+                      price: activeCreator.startingPriceTzs,
+                      featured: false,
+                    },
+                    {
+                      icon: 'play-circle' as const,
+                      iconBg: '#EFF6FF',
+                      iconColor: '#1D4ED8',
+                      title: 'Instagram Story Set',
+                      subtitle: '1–3 frames · Product demo + clickable link',
+                      tag: null,
+                      price: Math.round(activeCreator.startingPriceTzs * 0.45),
+                      featured: false,
+                    },
+                    {
+                      icon: 'images' as const,
+                      iconBg: '#FEF3C7',
+                      iconColor: '#B45309',
+                      title: 'Feed Photo Post',
+                      subtitle: 'High-res lifestyle shots · Brand tag & caption',
+                      tag: null,
+                      price: Math.round(activeCreator.startingPriceTzs * 0.65),
+                      featured: false,
+                    },
+                    {
+                      icon: 'sparkles' as const,
+                      iconBg: '#6D28D9',
+                      iconColor: '#FFFFFF',
+                      title: 'Full Campaign Package',
+                      subtitle: '1 Reel + 2 Stories + Photo post · Best ROI',
+                      tag: 'Best Value',
+                      price: Math.round(activeCreator.startingPriceTzs * 2.2),
+                      featured: true,
+                    },
+                  ].map((srv) => (
+                    <View
+                      key={srv.title}
+                      style={[styles.serviceCard, srv.featured && styles.serviceCardFeatured]}
+                    >
+                      <View style={[styles.serviceIconBox, { backgroundColor: srv.iconBg }]}>
+                        <Ionicons name={srv.icon} size={20} color={srv.iconColor} />
+                      </View>
+                      <View style={{ flex: 1, gap: 2 }}>
+                        <View style={styles.rowCenter}>
+                          <Text style={styles.serviceTitle}>{srv.title}</Text>
+                          {srv.tag ? (
+                            <View
+                              style={[
+                                styles.serviceTag,
+                                srv.featured && { backgroundColor: '#6D28D9' },
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.serviceTagText,
+                                  srv.featured && { color: '#FFFFFF' },
+                                ]}
+                              >
+                                {srv.tag}
+                              </Text>
+                            </View>
+                          ) : null}
+                        </View>
+                        <Text style={styles.serviceSub}>{srv.subtitle}</Text>
+                      </View>
+                      <View style={styles.servicePriceCol}>
+                        <Text style={styles.serviceFrom}>From</Text>
+                        <Text
+                          style={[
+                            styles.servicePrice,
+                            srv.featured && { color: ACCENT },
+                          ]}
+                        >
+                          {formatTzs(srv.price)}
+                        </Text>
+                      </View>
+                    </View>
+                  ))}
+                </View>
+
+                {/* Portfolio (Recent Work) */}
+                {activeCreator.portfolio.length > 0 ? (
+                  <>
+                    <Text style={styles.profileSectionTitle}>
+                      Portfolio ({activeCreator.portfolio.length})
+                    </Text>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+                      {activeCreator.portfolio.map((item) => (
+                        <TouchableOpacity
+                          key={item.id}
+                          style={styles.workCard}
+                          onPress={() => openExternal(item.mediaUrl ?? item.thumbnailUrl)}
+                        >
+                          <Image source={{ uri: item.thumbnailUrl }} style={styles.workImg} />
+                          {item.kind === 'video' ? (
+                            <View style={styles.workViewsPill}>
+                              <Ionicons name="play" size={11} color="#FFFFFF" />
+                            </View>
+                          ) : null}
+                        </TouchableOpacity>
+                      ))}
+                    </ScrollView>
+                  </>
+                ) : null}
+
+                {/* Audience Insights */}
+                <Text style={styles.profileSectionTitle}>Audience Insights</Text>
+                <View style={styles.insightsGrid}>
+                  <View style={styles.insightTile}>
+                    <Ionicons name="location-outline" size={18} color={ACCENT} />
+                    <Text style={styles.insightVal}>{activeCreator.location}</Text>
+                    <Text style={styles.insightLbl}>Top Region</Text>
+                  </View>
+                  <View style={styles.insightTile}>
+                    <Ionicons name="bar-chart-outline" size={18} color={ACCENT} />
+                    <Text style={styles.insightVal} numberOfLines={1}>
+                      {activeCreator.categories[0]?.toUpperCase() ?? 'LIFESTYLE'}
+                    </Text>
+                    <Text style={styles.insightLbl}>Top Niche</Text>
+                  </View>
+                  <View style={styles.insightTile}>
+                    <Ionicons name="shield-checkmark-outline" size={18} color={ACCENT} />
+                    <Text style={styles.insightVal}>
+                      {activeCreator.statsSource === 'verified_api' ? 'Verified' : 'Self-Reported'}
+                    </Text>
+                    <Text style={styles.insightLbl}>Stats Source</Text>
+                  </View>
+                  <View style={styles.insightTile}>
+                    <Ionicons name="checkmark-done-outline" size={18} color={ACCENT} />
+                    <Text style={styles.insightVal}>
+                      {activeCreator.availability === 'available' ? 'Available' : 'Busy'}
+                    </Text>
+                    <Text style={styles.insightLbl}>Booking Status</Text>
+                  </View>
+                </View>
+              </View>
+            </ScrollView>
           </View>
-        </View>
+        ) : null}
       </Modal>
     </View>
   );
@@ -693,20 +916,90 @@ const styles = StyleSheet.create({
   reelProductTitle: { fontSize: 12, fontWeight: '700', color: INK, flexShrink: 1 },
   reelProductPrice: { fontSize: 12, fontWeight: '800', color: BLUE },
 
-  // Creator Sheet
-  modalBackdrop: { flex: 1, backgroundColor: 'rgba(15,23,42,0.45)', justifyContent: 'flex-end' },
-  modalSheet: {
-    backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 22,
-    borderTopRightRadius: 22,
-    padding: 18,
-    maxHeight: '72%',
+  // Full-Screen Creator Profile Page
+  fullProfileRoot: { flex: 1, backgroundColor: '#FFFFFF', paddingTop: 44 },
+  profileTopBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingBottom: 10 },
+  profileIconBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: SURFACE, alignItems: 'center', justifyContent: 'center' },
+  profileTopTitle: { fontSize: 16, fontWeight: '800', color: INK },
+  coverBanner: { width: '100%', height: 150, backgroundColor: '#E2E8F0' },
+  profileBody: { paddingHorizontal: 16, gap: 12 },
+  profileHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: -28 },
+  profileAvatarRing: { width: 78, height: 78, borderRadius: 39, borderWidth: 3, borderColor: '#FFFFFF', position: 'relative', backgroundColor: '#E2E8F0' },
+  profileAvatarImg: { width: '100%', height: '100%', borderRadius: 36 },
+  avatarFallback: { backgroundColor: ACCENT, alignItems: 'center', justifyContent: 'center' },
+  avatarFallbackText: { color: '#FFFFFF', fontSize: 22, fontWeight: '800' },
+  profileVerifyBadge: { position: 'absolute', right: 0, bottom: 2, width: 22, height: 22, borderRadius: 11, backgroundColor: ACCENT, borderWidth: 2, borderColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
+  profileName: { fontSize: 18, fontWeight: '800', color: INK },
+  statsBarCard: { flexDirection: 'row', backgroundColor: '#F8FAFC', borderRadius: 14, paddingVertical: 12, borderWidth: 1, borderColor: '#E2E8F0' },
+  statsBarCol: { flex: 1, alignItems: 'center' },
+  statsBarVal: { fontSize: 14, fontWeight: '800', color: INK },
+  statsBarLbl: { fontSize: 10, color: MUTED, marginTop: 2 },
+  profileSectionTitle: { fontSize: 16, fontWeight: '800', color: INK, marginTop: 4 },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 6,
   },
-  rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  rowCenter: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  creatorAvatar: { width: 46, height: 46, borderRadius: 23, backgroundColor: '#E2E8F0' },
-  creatorHandle: { fontSize: 16, fontWeight: '800', color: INK },
-  creatorSub: { fontSize: 12, color: MUTED },
+  protectedPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#DCFCE7',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  protectedPillText: { fontSize: 10, fontWeight: '700', color: '#15803D' },
+  servicesList: { gap: 10 },
+  serviceCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 13,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 1,
+  },
+  serviceCardFeatured: {
+    backgroundColor: '#FAF5FF',
+    borderColor: '#C4B5FD',
+    borderWidth: 1.5,
+  },
+  serviceIconBox: {
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  serviceTitle: { fontSize: 14, fontWeight: '700', color: INK },
+  serviceSub: { fontSize: 11, color: MUTED, lineHeight: 15 },
+  serviceTag: {
+    backgroundColor: '#F3EEFF',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  serviceTagText: { fontSize: 9, fontWeight: '800', color: ACCENT },
+  servicePriceCol: { alignItems: 'flex-end', gap: 1 },
+  serviceFrom: { fontSize: 10, color: MUTED, fontWeight: '500' },
+  servicePrice: { fontSize: 13, fontWeight: '800', color: INK },
+  workCard: { width: 106, height: 132, borderRadius: 12, overflow: 'hidden', position: 'relative' },
+  workImg: { width: '100%', height: '100%', backgroundColor: '#E2E8F0' },
+  workViewsPill: { position: 'absolute', left: 6, bottom: 6, width: 22, height: 22, borderRadius: 11, backgroundColor: 'rgba(15,23,42,0.72)', alignItems: 'center', justifyContent: 'center' },
+  insightsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  insightTile: { width: '48%', backgroundColor: '#F3EEFF', borderRadius: 14, padding: 12, alignItems: 'center', gap: 3 },
+  insightVal: { fontSize: 14, fontWeight: '800', color: INK },
+  insightLbl: { fontSize: 11, color: MUTED },
+  rowCenter: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  creatorSub: { fontSize: 12, color: MUTED, marginTop: 1 },
   creatorBio: { fontSize: 13, color: INK, lineHeight: 19 },
   watchBtn: {
     flexDirection: 'row',
@@ -718,7 +1011,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
   },
   watchBtnText: { fontSize: 13, fontWeight: '700', color: '#FFFFFF' },
-  socialRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
+  socialRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 2 },
   socialBtn: {
     flexDirection: 'row',
     alignItems: 'center',

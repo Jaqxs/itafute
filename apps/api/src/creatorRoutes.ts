@@ -432,7 +432,14 @@ export async function handleCreatorRoutes(
     const body = await readBody(req);
     if (typeof body.displayName === 'string' && body.displayName.trim()) creator.displayName = body.displayName.trim();
     if (typeof body.bio === 'string') creator.bio = body.bio.trim();
-    if (typeof body.avatarUrl === 'string') creator.avatarUrl = body.avatarUrl.trim();
+    if (typeof body.avatarUrl === 'string') {
+      creator.avatarUrl = body.avatarUrl.trim();
+      for (const inv of campaignInvites) {
+        if (inv.creatorId === creator.id) {
+          inv.creatorAvatarUrl = creator.avatarUrl;
+        }
+      }
+    }
     if (Array.isArray(body.portfolio)) creator.portfolio = body.portfolio as CreatorProfile['portfolio'];
     if (typeof body.location === 'string' && body.location.trim()) creator.location = body.location.trim();
     if (typeof body.district === 'string' && body.district.trim()) creator.district = body.district.trim();
