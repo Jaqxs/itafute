@@ -13,7 +13,7 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { I18N_STRINGS, type LanguageCode } from '@itafute/shared';
+import { getCategoryLabel, I18N_STRINGS, type LanguageCode } from '@itafute/shared';
 import { itafuteApi, type ListingWithSeller, type PaymentStatusResponse } from '../api/client';
 import { TOKENS } from '../theme/tokens';
 import {
@@ -91,6 +91,7 @@ export function ProductCompareModal({
 
   if (!item) return null;
 
+  const isServiceItem = item.listing.vertical === 'service';
   const accent = getCategoryAccent(item.listing.categoryId);
   const allImages = item.listing.imageUrls.filter(Boolean);
   const heroImage = allImages[selectedImgIdx] ?? allImages[0];
@@ -113,7 +114,11 @@ export function ProductCompareModal({
       <SafeAreaView style={styles.container}>
         {/* Quiet Modal Header */}
         <View style={styles.header}>
-          <Text style={styles.headerTitle}>{t.productDetailTitle}</Text>
+          <Text style={styles.headerTitle}>
+            {isServiceItem
+              ? lang === 'sw' ? 'Maelezo ya Huduma' : 'Service Provider Details'
+              : t.productDetailTitle}
+          </Text>
           <TouchableOpacity onPress={onClose} style={styles.closeBtn} activeOpacity={0.75}>
             <Ionicons name="close" size={20} color={TOKENS.color.textPrimary} />
           </TouchableOpacity>
@@ -227,12 +232,18 @@ export function ProductCompareModal({
             ) : null}
           </View>
 
-          {/* Price Comparison Ledger */}
+          {/* Price Comparison Ledger / Service Booking Card */}
           <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>{t.comparePrices}</Text>
-            <Text style={styles.sectionCount}>
-              {offers.length} {t.offersCount}
+            <Text style={styles.sectionTitle}>
+              {isServiceItem
+                ? lang === 'sw' ? 'Jinsi ya Kuwasiliana & Kuweka Miadi' : 'Provider Contact & Booking'
+                : t.comparePrices}
             </Text>
+            {!isServiceItem ? (
+              <Text style={styles.sectionCount}>
+                {offers.length} {t.offersCount}
+              </Text>
+            ) : null}
           </View>
 
           {loading ? (
@@ -245,6 +256,109 @@ export function ProductCompareModal({
                 const waMsg = buildSellerInquiryMessage(lang, offer.listing.title, offer.listing.basePriceTzs);
                 const waUrl = buildWhatsAppUrl(offer.seller.whatsappNumber, waMsg);
                 const igUrl = buildInstagramUrl(offer.seller.instagramHandle);
+
+                if (isServiceItem) {
+                  return (
+                    <View key={offer.listing.id} style={styles.offerCard}>
+                      <View style={styles.shopHeader}>
+                        <View style={styles.shopNameRow}>
+                          {offer.seller.verificationStatus === 'verified' ? (
+                            <View style={[styles.verifiedDot, { backgroundColor: TOKENS.color.positive }]} />
+                          ) : null}
+                          <Text style={styles.shopName} numberOfLines={1}>
+                            {offer.seller.shopName}
+                          </Text>
+                        </View>
+                        <Text style={[styles.lowestLabel, { color: '#64748B' }]}>
+                          {getCategoryLabel(offer.listing.categoryId, lang)}
+                        </Text>
+                      </View>
+
+                      <Text style={styles.shopMeta}>
+                        {offer.seller.ward ? `${offer.seller.ward}, ` : ''}
+                        {offer.seller.district} · ★ {offer.seller.ratingAvg.toFixed(1)}
+                        {offer.listing.serviceDuration ? ` · ${offer.listing.serviceDuration}` : ''}
+                      </Text>
+
+                      <View style={styles.priceGrid}>
+                        <View style={styles.priceCol}>
+                          <Text style={styles.colLabel}>{lang === 'sw' ? 'Gharama ya Huduma' : 'Service Rate'}</Text>
+                          <Text style={styles.colTotal}>
+                            {offer.listing.basePriceTzs > 0
+                              ? formatTzs(offer.listing.basePriceTzs)
+                              : lang === 'sw' ? 'Wasiliana kwa makadirio' : 'Request custom quote'}
+                          </Text>
+                        </View>
+                        {offer.listing.availabilityNote ? (
+                          <View style={[styles.priceCol, styles.priceColRight]}>
+                            <Text style={styles.colLabel}>{lang === 'sw' ? 'Saa za Kazi' : 'Hours'}</Text>
+                            <Text style={styles.colFigure}>{offer.listing.availabilityNote}</Text>
+                          </View>
+                        ) : null}
+                      </View>
+
+                      <View style={styles.actionsBlock}>
+                        {offer.seller.whatsappNumber ? (
+                          <View style={styles.actionRow}>
+                            <TouchableOpacity
+                              style={[styles.secondaryBtn, { flex: 1 }]}
+                              onPress={() => openUrl(`tel:${offer.seller.whatsappNumber}`)}
+                              activeOpacity={0.8}
+                            >
+                              <Ionicons name="call-outline" size={16} color={TOKENS.color.textPrimary} />
+                              <Text style={styles.secondaryBtnText}>{lang === 'sw' ? 'Piga Simu' : 'Call'}</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              style={[styles.secondaryBtn, { flex: 1 }]}
+                              onPress={() => openUrl(waUrl)}
+                              activeOpacity={0.8}
+                            >
+                              <Ionicons name="logo-whatsapp" size={16} color="#059669" />
+                              <Text style={styles.secondaryBtnText}>WhatsApp</Text>
+                            </TouchableOpacity>
+                          </View>
+                        ) : null}
+
+                        {offer.listing.sourceUrl ? (
+                          <TouchableOpacity
+                            style={styles.buyBtn}
+                            onPress={() => openUrl(offer.listing.sourceUrl ?? null)}
+                            activeOpacity={0.8}
+                          >
+                            <Text style={styles.buyBtnText}>
+                              {offer.listing.sourcePlatform === 'instagram'
+                                ? lang === 'sw' ? 'Fungua Wasifu wa Instagram' : 'Open Instagram Profile'
+                                : offer.listing.sourceUrl.includes('google.com/maps')
+                                  ? lang === 'sw' ? 'Fungua Ramani & Maelekezo' : 'Open Map & Directions'
+                                  : lang === 'sw' ? 'Fungua Tovuti ya Mtoa Huduma' : 'Visit Provider Website'}
+                            </Text>
+                          </TouchableOpacity>
+                        ) : offer.listing.basePriceTzs > 0 ? (
+                          <TouchableOpacity
+                            style={styles.buyBtn}
+                            onPress={() => onCheckoutOffer(offer)}
+                            activeOpacity={0.8}
+                          >
+                            <Text style={styles.buyBtnText}>
+                              {lang === 'sw' ? 'Weka Miadi Sasa' : 'Book Service'} · {formatTzs(offer.listing.basePriceTzs)}
+                            </Text>
+                          </TouchableOpacity>
+                        ) : null}
+
+                        {igUrl && offer.listing.sourcePlatform !== 'instagram' ? (
+                          <TouchableOpacity
+                            style={styles.secondaryBtn}
+                            onPress={() => openUrl(igUrl)}
+                            activeOpacity={0.8}
+                          >
+                            <Ionicons name="logo-instagram" size={16} color={TOKENS.color.textPrimary} />
+                            <Text style={styles.secondaryBtnText}>{t.instagramBtn}</Text>
+                          </TouchableOpacity>
+                        ) : null}
+                      </View>
+                    </View>
+                  );
+                }
 
                 return (
                   <View

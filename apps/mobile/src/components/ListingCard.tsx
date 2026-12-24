@@ -9,6 +9,7 @@ import {
 import type { ListingWithSeller } from '../api/client';
 import { TOKENS } from '../theme/tokens';
 import { formatTzs, getCategoryAccent } from '../utils/format';
+import { ServiceProviderCard } from './ServiceProviderCard';
 
 interface ListingCardProps {
   listing: ListingWithSeller['listing'];
@@ -22,6 +23,17 @@ interface ListingCardProps {
 }
 
 export function ListingCard({ listing, seller, lang, matchBadge, onPress }: ListingCardProps) {
+  if (listing.vertical === 'service') {
+    return (
+      <ServiceProviderCard
+        listing={listing}
+        seller={seller}
+        lang={lang}
+        onPress={onPress}
+      />
+    );
+  }
+
   const t = I18N_STRINGS[lang];
   const accent = getCategoryAccent(listing.categoryId);
   const isVerified = seller.verificationStatus === 'verified';

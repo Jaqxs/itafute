@@ -19,6 +19,7 @@ import {
   type PriceSummary,
 } from '../api/client';
 import { ListingCard } from '../components/ListingCard';
+import { ServiceProviderCard } from '../components/ServiceProviderCard';
 import { TOKENS } from '../theme/tokens';
 import { formatTzs } from '../utils/format';
 
@@ -283,110 +284,36 @@ export function ItafuteHiiScreen({ lang, onSelectListing, onStartRequest }: Itaf
         </View>
       ) : null}
 
-      {/* Live Service Providers Section (ITAFUTE Registered + Real-Time Google Maps / Instagram / TZ Web) */}
+      {/* Live Service Providers Section (Google Websites + Instagram TZ + Verified Maps + ITAFUTE Studios) */}
       {brief?.vertical === 'service' ? (
-        <View style={styles.briefCard}>
+        <View style={{ gap: 12 }}>
           <View style={styles.compareHeader}>
-            <Text style={[styles.metaLabel, { color: '#6D28D9' }]}>
+            <Text style={[styles.metaLabel, { color: '#0F172A', fontSize: 13, fontWeight: '700' }]}>
               {lang === 'sw'
                 ? `Watoa Huduma Wanaopatikana (${matches.length})`
-                : `Available Service Providers (${matches.length} live)`}
+                : `Recommended Service Providers (${matches.length})`}
             </Text>
           </View>
           {matches.length === 0 ? (
-            <Text style={styles.hubWhy}>
-              {lang === 'sw'
-                ? 'Hakuna mtoa huduma aliyepatikana moja kwa moja. Tumia kitufe cha "Tuma Ombi la Huduma" hapo juu ili watoa huduma wakutumie ofa, au kagua maeneo sahihi hapa chini.'
-                : 'No live provider matched right now. Tap "Post Service Request" above to receive provider quotes, or check the recommended local areas below.'}
-            </Text>
+            <View style={styles.briefCard}>
+              <Text style={styles.hubWhy}>
+                {lang === 'sw'
+                  ? 'Hakuna mtoa huduma aliyepatikana moja kwa moja. Tumia kitufe cha "Tuma Ombi la Huduma" hapo juu ili watoa huduma wakutumie ofa, au kagua maeneo sahihi hapa chini.'
+                  : 'No live provider matched right now. Tap "Post Service Request" above to receive provider quotes, or check the recommended local areas below.'}
+              </Text>
+            </View>
           ) : (
             <View style={{ gap: 12 }}>
-              {matches.map((item) => {
-                const phone = item.seller.whatsappNumber?.trim();
-                const sourceUrl = item.listing.sourceUrl;
-                const sourceLabel = item.listing.sourceLabel || 'ITAFUTE Verified';
-                return (
-                  <View key={item.listing.id} style={styles.serviceProviderCard}>
-                    <TouchableOpacity
-                      onPress={() => onSelectListing(item)}
-                      activeOpacity={0.8}
-                      style={{ gap: 4 }}
-                    >
-                      <View style={styles.svcProviderTop}>
-                        <Text style={styles.svcProviderName} numberOfLines={2}>
-                          {item.seller.shopName}
-                        </Text>
-                        <View style={styles.svcSourcePill}>
-                          <Text style={styles.svcSourcePillText}>{sourceLabel}</Text>
-                        </View>
-                      </View>
-                      <Text style={styles.svcProviderTitle} numberOfLines={2}>
-                        {item.listing.title}
-                      </Text>
-                      <Text style={styles.hubDistrict} numberOfLines={2}>
-                        {item.seller.ward ? `${item.seller.ward}, ` : ''}
-                        {item.seller.district}
-                        {item.listing.basePriceTzs > 0
-                          ? ` · ${formatTzs(item.listing.basePriceTzs)}`
-                          : lang === 'sw'
-                            ? ' · Wasiliana kwa bei'
-                            : ' · Contact for rate'}
-                      </Text>
-                      {item.listing.description ? (
-                        <Text style={styles.hubWhy} numberOfLines={2}>
-                          {item.listing.description}
-                        </Text>
-                      ) : null}
-                    </TouchableOpacity>
-
-                    {/* Direct Access Buttons: Call, WhatsApp, or Open Website/Maps/Instagram */}
-                    <View style={styles.svcActionRow}>
-                      {phone ? (
-                        <>
-                          <TouchableOpacity
-                            style={styles.svcActionBtnPrimary}
-                            onPress={() => Linking.openURL(`tel:${phone}`).catch(() => {})}
-                            activeOpacity={0.8}
-                          >
-                            <Ionicons name="call-outline" size={14} color="#FFFFFF" />
-                            <Text style={styles.svcActionBtnPrimaryText}>
-                              {lang === 'sw' ? 'Piga Simu' : 'Call'}
-                            </Text>
-                          </TouchableOpacity>
-                          <TouchableOpacity
-                            style={styles.svcActionBtnOutline}
-                            onPress={() => {
-                              const digits = phone.replace(/[^\d]/g, '');
-                              const msg = encodeURIComponent(`Habari! I found your service on ITAFUTE regarding: ${query.trim()}`);
-                              Linking.openURL(`https://wa.me/${digits}?text=${msg}`).catch(() => {});
-                            }}
-                            activeOpacity={0.8}
-                          >
-                            <Ionicons name="logo-whatsapp" size={14} color="#059669" />
-                            <Text style={[styles.svcActionBtnOutlineText, { color: '#059669' }]}>WhatsApp</Text>
-                          </TouchableOpacity>
-                        </>
-                      ) : null}
-                      {sourceUrl ? (
-                        <TouchableOpacity
-                          style={styles.svcActionBtnOutline}
-                          onPress={() => Linking.openURL(sourceUrl).catch(() => {})}
-                          activeOpacity={0.8}
-                        >
-                          <Ionicons name="open-outline" size={14} color="#6D28D9" />
-                          <Text style={[styles.svcActionBtnOutlineText, { color: '#6D28D9' }]}>
-                            {sourceLabel === 'Google Maps'
-                              ? lang === 'sw' ? 'Ramani / Maelezo' : 'Maps / Directions'
-                              : sourceLabel === 'Instagram TZ'
-                                ? 'Instagram'
-                                : lang === 'sw' ? 'Fungua Tovuti' : 'Visit Site'}
-                          </Text>
-                        </TouchableOpacity>
-                      ) : null}
-                    </View>
-                  </View>
-                );
-              })}
+              {matches.map((item) => (
+                <ServiceProviderCard
+                  key={item.listing.id}
+                  listing={item.listing}
+                  seller={item.seller}
+                  lang={lang}
+                  inquiryContext={query}
+                  onPress={() => onSelectListing(item)}
+                />
+              ))}
             </View>
           )}
         </View>

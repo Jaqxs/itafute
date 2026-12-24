@@ -180,17 +180,19 @@ export function isServiceCategory(category?: string): boolean {
   return Boolean(category && SERVICE_CATEGORY_IDS.has(category.toLowerCase()));
 }
 
+const PRODUCT_BUY_MODIFIERS = /\b(buy|price of|bei ya|kit|bottle|serum|lotion|cream|lipstick|palette|perfume|machine|equipment|spare|parts|mashine|vifaa)\b/i;
+
 const SERVICE_PHRASE_MAP: [RegExp, string][] = [
-  [/\b(makeup artist|bridal makeup|hair stylist|hair braid\w*|braiding|nail tech|beauty salon|hair salon|barber shop|saluni ya|kusuka|kinyozi|massage|spa|pedicure|manicure)\b/i, 'beauty_salon'],
-  [/\b(fundi cherehani|kushona|ushonaji|tailor\w*|seamstress|alteration|suit maker)\b/i, 'tailoring'],
-  [/\b(wedding decor|event planner|event decor|send-?off|harusi|sherehe|mapambo ya|mc wa|dj wa|sound system hire)\b/i, 'events'],
-  [/\b(photo ?shoot|video ?shoot|photographer|photography|videographer|mpiga picha|kupiga picha|camera man|cameraman|drone video)\b/i, 'photography'],
-  [/\b(repair\w*|fix(?:ed|ing)?|broken|cracked screen|screen replacement|car wash|auto mechanic|mechanic|plumber|plumbing|electrician|carpenter|painter|welder|fundi|kutengeneza|matengenezo|service my|install(?:ation|ing)?)\b/i, 'repairs'],
-  [/\b(house cleaning|home cleaning|deep cleaning|office cleaning|carpet cleaning|sofa cleaning|dry clean\w*|laundry|dobi|usafi|kufua|fumigation|pest control)\b/i, 'cleaning'],
-  [/\b(catering|caterer|pilau|mapishi|mpishi|cake baker|event food|buffet service)\b/i, 'catering'],
-  [/\b(moving truck|house moving|movers|kuhama|usafirishaji|delivery service|courier)\b/i, 'logistics'],
-  [/\b(home tutor|private tutor|tuition|tutoring|mwalimu|masomo|driving school|language class|music lessons|training course)\b/i, 'tutoring'],
-  [/\b(web design|website developer|logo design|graphic design|app developer|it support|social media manager|digital marketing|ubunifu)\b/i, 'design_tech'],
+  [/\b(makeup artist|bridal makeup|makeup studio|makeup saloon|makeup salon|hair stylist|hair braid\w*|braids|braiding|nail tech|nails salon|beauty salon|beauty saloon|hair salon|barber\w*|saluni|kusuka|kinyozi|massage|spa|pedicure|manicure|waxing|facial|wig install\w*|lashes)\b/i, 'beauty_salon'],
+  [/\b(fundi cherehani|cherehani|kushona|ushonaji|tailor\w*|seamstress|alteration|suit maker|dressmaker)\b/i, 'tailoring'],
+  [/\b(catering|caterer\w*|pilau|mapishi|mpishi|cake baker|wedding cake|event food|buffet|chakula cha sherehe)\b/i, 'catering'],
+  [/\b(wedding decor\w*|event planner|wedding planner|event decor\w*|decorator|mapambo|mpambaji|send-?off|harusi|sherehe|mc wa|dj wa|tent hire|mahema|sound system hire|pa system)\b/i, 'events'],
+  [/\b(photo ?shoot|video ?shoot|photographer\w*|photography|videographer\w*|videography|photo studio|mpiga picha|kupiga picha|camera ?man|drone video|drone shoot)\b/i, 'photography'],
+  [/\b(repair\w*|fix(?:ed|ing)?|broken|cracked screen|screen replacement|car wash|auto mechanic|mechanic\w*|gereji|garage|plumber\w*|plumbing|bomba|electrician\w*|umeme|carpenter\w*|seremala|painter|kupaka rangi|welder\w*|uchomeleaji|fundi|kutengeneza|matengenezo|service my|ac service|aircon|cctv install\w*|solar install\w*|dstv)\b/i, 'repairs'],
+  [/\b(house cleaning|home cleaning|deep cleaning|office cleaning|carpet cleaning|sofa cleaning|cleaning service\w*|cleaner\w*|dry clean\w*|laundry|dobi|usafi|kufua|fumigation|pest control)\b/i, 'cleaning'],
+  [/\b(moving truck|house moving|movers|relocation|kuhama|usafirishaji|delivery service|courier|clearing and forwarding|car rental|car hire|kukodisha gari|truck hire|shuttle)\b/i, 'logistics'],
+  [/\b(home tutor|private tutor|tutor\w*|tuition|mwalimu|masomo|mafunzo|driving school|language class|music lessons|training course|coaching)\b/i, 'tutoring'],
+  [/\b(web design\w*|website developer|website design\w*|logo design\w*|graphic design\w*|app developer|software developer|printing|print shop|branding|signage|mabango|it support|social media manager|digital marketing|ubunifu)\b/i, 'design_tech'],
 ];
 
 /**
@@ -198,12 +200,23 @@ const SERVICE_PHRASE_MAP: [RegExp, string][] = [
  * and returns the matched Tanzania service category if detected.
  */
 export function detectServiceIntent(rawQuery: string): { isService: boolean; category?: string } {
-  const lower = rawQuery.toLowerCase();
+  const lower = rawQuery.toLowerCase().trim();
+  if (!lower) return { isService: false };
+
   for (const [pattern, cat] of SERVICE_PHRASE_MAP) {
     if (pattern.test(lower)) {
       return { isService: true, category: cat };
     }
   }
+
+  // Standalone "makeup" or "decor" without explicit product-buying words defaults to service when phrased as booking/artist/dar
+  if (/\bmakeup\b/i.test(lower) && !PRODUCT_BUY_MODIFIERS.test(lower) && /\b(in|near|dar|arusha|mwanza|kinondoni|sinza|mikocheni|book|hire|good|best)\b/i.test(lower)) {
+    return { isService: true, category: 'beauty_salon' };
+  }
+  if (/\bdecor\b/i.test(lower) && !PRODUCT_BUY_MODIFIERS.test(lower) && /\b(event|party|wedding|birthday|hall|sherehe|ukumbi|hire|book)\b/i.test(lower)) {
+    return { isService: true, category: 'events' };
+  }
+
   const tokens = lower.replace(/[,!?]/g, ' ').split(/\s+/).filter(Boolean);
   for (const token of tokens) {
     const mapped = CATEGORY_MAP[token];
@@ -211,7 +224,7 @@ export function detectServiceIntent(rawQuery: string): { isService: boolean; cat
       return { isService: true, category: mapped };
     }
   }
-  if (/\b(service|services|huduma|hire a|book a|need someone to|how to get .* service|where can i get .* done)\b/i.test(lower)) {
+  if (/\b(service|services|huduma|hire a|book a|need someone to|how to get .* service|where can i get .* done|dalali)\b/i.test(lower)) {
     return { isService: true };
   }
   return { isService: false };

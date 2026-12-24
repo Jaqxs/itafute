@@ -289,25 +289,40 @@ export function createApiServer() {
           })
           .filter((x): x is NonNullable<typeof x> => Boolean(x));
 
-        // Explore (registeredOnly=true or empty query browse) shows ONLY products from registered ITAFUTE sellers.
+        // Browsing Explore (!q && !serviceCategory) shows ONLY listings from registered ITAFUTE sellers/providers.
+        // Actively searching (q is non-empty) OR tapping a Service Category pill also queries live Tanzania Services
+        // (for service queries/categories) or live Tanzania Vendors (for product queries) so real-time results always appear.
         const registeredOnly = url.searchParams.get('registeredOnly') === 'true';
+        const svcIntent = q ? detectServiceIntent(q) : { isService: false };
+        const isServiceSearch =
+          vertical === 'service' || svcIntent.isService || isServiceCategory(category);
         let liveMatched: LiveVendorMatch[] = [];
         let discoveredSocialAccounts: Awaited<ReturnType<typeof searchLiveDarVendorsBundle>>['discoveredSocialAccounts'] = [];
-        if (q && !registeredOnly) {
-          const liveBundle = await searchLiveDarVendorsBundle({
-            query: q,
-            matchAgainst: q,
-            maxPriceTzs: maxPrice,
-            district: district || undefined,
-            category: category || undefined,
-            limit: 48,
-          });
+        if ((q || isServiceCategory(category)) && (isServiceSearch || !registeredOnly || localMatched.length === 0)) {
+          const resolvedSvcCat =
+            svcIntent.category || (isServiceCategory(category) ? category : undefined);
+          const liveBundle = isServiceSearch
+            ? await searchLiveTanzaniaServices({
+                query: q || resolvedSvcCat?.replace(/_/g, ' ') || 'services',
+                category: resolvedSvcCat,
+                district: district || undefined,
+                limit: 24,
+              })
+            : await searchLiveDarVendorsBundle({
+                query: q,
+                matchAgainst: q,
+                maxPriceTzs: maxPrice,
+                district: district || undefined,
+                category: category || undefined,
+                limit: 48,
+              });
           liveMatched = liveBundle.matches;
           discoveredSocialAccounts = liveBundle.discoveredSocialAccounts;
         }
 
         let matched = [...localMatched, ...liveMatched].filter((m) => {
           if (!q) return true;
+          if (isServiceSearch) return (m.listing.vertical ?? 'product') === 'service';
           const rel = 'relevanceScore' in m.listing ? (m.listing.relevanceScore ?? 0.8) : 0.8;
           return rel >= 0.6;
         });
@@ -404,8 +419,8 @@ export function createApiServer() {
 
         let bundle = isServiceSearch
           ? await searchLiveTanzaniaServices({
-              query: searchTerm,
-              altQuery: englishAlt,
+              query: rawQuery,
+              altQuery: englishAlt || searchTerm,
               category: parsed.category,
               district: brief?.district || parsed.district,
               limit: 20,

@@ -136,7 +136,7 @@ export function HomeScreen({
             recentCategories,
             recentQueries,
             recentBrands,
-            registeredOnly: true,
+            registeredOnly: searchText.trim().length === 0,
           }),
           searchText.trim().length === 0 && !category
             ? itafuteApi
