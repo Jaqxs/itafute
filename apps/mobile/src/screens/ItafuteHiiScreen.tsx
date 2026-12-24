@@ -240,13 +240,17 @@ export function ItafuteHiiScreen({ lang, onSelectListing, onStartRequest }: Itaf
             <View style={styles.priceLedger}>
               <View style={styles.priceCol}>
                 <Text style={styles.metaLabel}>
-                  {lang === 'sw' ? 'Bei ya chini' : 'Market low'}
+                  {brief.vertical === 'service'
+                    ? lang === 'sw' ? 'Gharama ya chini' : 'Typical low rate'
+                    : lang === 'sw' ? 'Bei ya chini' : 'Market low'}
                 </Text>
                 <Text style={styles.priceFigure}>{formatTzs(brief.priceMinTzs)}</Text>
               </View>
               <View style={styles.priceCol}>
                 <Text style={styles.metaLabel}>
-                  {lang === 'sw' ? 'Bei ya juu' : 'Market high'}
+                  {brief.vertical === 'service'
+                    ? lang === 'sw' ? 'Gharama ya juu' : 'Typical high rate'
+                    : lang === 'sw' ? 'Bei ya juu' : 'Market high'}
                 </Text>
                 <Text style={styles.priceFigure}>{formatTzs(brief.priceMaxTzs)}</Text>
               </View>
@@ -263,8 +267,8 @@ export function ItafuteHiiScreen({ lang, onSelectListing, onStartRequest }: Itaf
         </View>
       ) : null}
 
-      {/* Extracted Filters */}
-      {parsed && parsedChips.length > 0 ? (
+      {/* Extracted Filters (Products only — Service Guide already displays structured context) */}
+      {parsed && parsedChips.length > 0 && brief?.vertical !== 'service' ? (
         <View style={styles.parsedGroup}>
           <Text style={styles.metaLabel}>{t.hiiParsedTitle}</Text>
           <View style={styles.parsedRow}>
@@ -278,8 +282,40 @@ export function ItafuteHiiScreen({ lang, onSelectListing, onStartRequest }: Itaf
         </View>
       ) : null}
 
-      {/* Interactive Live Vendor Price & Authenticity Comparison Matrix */}
-      {priceSummary ? (
+      {/* Registered Service Providers Section (Service queries only — no retail comparison matrix) */}
+      {brief?.vertical === 'service' ? (
+        <View style={styles.briefCard}>
+          <View style={styles.compareHeader}>
+            <Text style={[styles.metaLabel, { color: '#6D28D9' }]}>
+              {lang === 'sw'
+                ? `Watoa Huduma Waliosajiliwa (${matches.length})`
+                : `Registered ITAFUTE Service Providers (${matches.length})`}
+            </Text>
+          </View>
+          {matches.length === 0 ? (
+            <Text style={styles.hubWhy}>
+              {lang === 'sw'
+                ? 'Hakuna mtoa huduma aliyesajiliwa bado kwa kategoria hii. Tumia kitufe cha "Tuma Ombi la Huduma" hapo juu au kagua maeneo sahihi hapa chini.'
+                : 'No registered provider matched this exact service yet. Use "Post Service Request" above to receive quotes, or check the recommended local areas below.'}
+            </Text>
+          ) : (
+            <View style={{ gap: 10 }}>
+              {matches.map((item) => (
+                <ListingCard
+                  key={item.listing.id}
+                  listing={item.listing}
+                  seller={item.seller}
+                  lang={lang}
+                  onPress={() => onSelectListing(item)}
+                />
+              ))}
+            </View>
+          )}
+        </View>
+      ) : null}
+
+      {/* Interactive Live Vendor Price & Authenticity Comparison Matrix (Products only) */}
+      {priceSummary && brief?.vertical !== 'service' ? (
         <View style={styles.briefCard}>
           <View style={styles.compareHeader}>
             <Text style={styles.metaLabel}>
@@ -425,8 +461,8 @@ export function ItafuteHiiScreen({ lang, onSelectListing, onStartRequest }: Itaf
         </View>
       ) : null}
 
-      {/* Live Shop Matches */}
-      {sortedMatches.length > 0 ? (
+      {/* Live Shop Matches (Products only — Service providers render in the dedicated Service section above) */}
+      {sortedMatches.length > 0 && brief?.vertical !== 'service' ? (
         <View style={styles.resultsList}>
           {sortedMatches.map((item) => (
             <ListingCard
@@ -440,8 +476,8 @@ export function ItafuteHiiScreen({ lang, onSelectListing, onStartRequest }: Itaf
         </View>
       ) : null}
 
-      {/* Seller-Ready Request Broadcast CTA */}
-      {parsed && (suggestRequest || matches.length === 0) ? (
+      {/* Seller-Ready Request Broadcast CTA (Products only — Service guide has its own Post Service Request CTA) */}
+      {parsed && brief?.vertical !== 'service' && (suggestRequest || matches.length === 0) ? (
         <View style={styles.requestCard}>
           <Text style={styles.requestCopy}>
             {brief?.requestDraft?.descriptionText ?? t.hiiNoMatchCta}
@@ -467,13 +503,15 @@ export function ItafuteHiiScreen({ lang, onSelectListing, onStartRequest }: Itaf
         </View>
       ) : null}
 
-      {/* Dar es Salaam Market Hubs & Inspection Guide (at bottom, below product matches) */}
+      {/* Market Hubs / Service Areas & Checklist */}
       {brief && (brief.marketHubs.length > 0 || brief.qualityChecks.length > 0) ? (
         <View style={styles.briefCard}>
           {brief.marketHubs.length > 0 ? (
             <View style={styles.sectionBlock}>
               <Text style={styles.metaLabel}>
-                {lang === 'sw' ? 'Maeneo sahihi Dar es Salaam' : 'Dar es Salaam market hubs'}
+                {brief.vertical === 'service'
+                  ? lang === 'sw' ? 'Maeneo ya kupata watoa huduma' : 'Where to find providers in Tanzania'
+                  : lang === 'sw' ? 'Maeneo sahihi Dar es Salaam' : 'Dar es Salaam market hubs'}
               </Text>
               <View style={styles.hubList}>
                 {brief.marketHubs.map((hub, idx) => (
@@ -492,7 +530,9 @@ export function ItafuteHiiScreen({ lang, onSelectListing, onStartRequest }: Itaf
           {brief.qualityChecks.length > 0 ? (
             <View style={styles.sectionBlock}>
               <Text style={styles.metaLabel}>
-                {lang === 'sw' ? 'Kagua kabla ya kulipa' : 'Inspect before paying'}
+                {brief.vertical === 'service'
+                  ? lang === 'sw' ? 'Hakikisha kabla ya kuweka miadi' : 'Before you book (checklist)'
+                  : lang === 'sw' ? 'Kagua kabla ya kulipa' : 'Inspect before paying'}
               </Text>
               {brief.qualityChecks.map((check) => (
                 <View key={check} style={styles.checkRow}>

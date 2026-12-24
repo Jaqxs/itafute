@@ -14,7 +14,6 @@ import { Ionicons } from '@expo/vector-icons';
 import {
   I18N_STRINGS,
   POPULAR_EXPLORE_CATEGORIES,
-  SERVICE_CATEGORIES,
   TANZANIA_REGIONS,
   type CreatorProfile,
   type DiscoveryFeedResponse,
@@ -50,7 +49,6 @@ export function HomeScreen({
 }: HomeScreenProps) {
   const t = I18N_STRINGS[lang];
   const [searchText, setSearchText] = useState('');
-  const [vertical, setVertical] = useState<'product' | 'service'>('product');
   const [district, setDistrict] = useState<string>('');
   const [category, setCategory] = useState<string>('');
   const [bannerIdx, setBannerIdx] = useState(0);
@@ -134,14 +132,13 @@ export function HomeScreen({
             q: searchText,
             district: district || undefined,
             category: category || undefined,
-            vertical,
             sort,
             recentCategories,
             recentQueries,
             recentBrands,
             registeredOnly: true,
           }),
-          searchText.trim().length === 0 && !category && vertical === 'product'
+          searchText.trim().length === 0 && !category
             ? itafuteApi
                 .getDiscoveryFeed({
                   district: district || undefined,
@@ -164,7 +161,7 @@ export function HomeScreen({
         setRefreshing(false);
       }
     },
-    [searchText, vertical, district, category, sort, recentCategories, recentQueries, recentBrands],
+    [searchText, district, category, sort, recentCategories, recentQueries, recentBrands],
   );
 
   useEffect(() => {
@@ -228,48 +225,6 @@ export function HomeScreen({
             </TouchableOpacity>
           )}
         </View>
-      </View>
-
-      {/* Products | Services Vertical Switcher */}
-      <View style={styles.verticalSwitchTrack}>
-        <TouchableOpacity
-          style={[styles.verticalSwitchBtn, vertical === 'product' && styles.verticalSwitchBtnProduct]}
-          onPress={() => {
-            if (vertical !== 'product') {
-              setVertical('product');
-              setCategory('');
-            }
-          }}
-          activeOpacity={0.8}
-        >
-          <Ionicons
-            name="bag-handle-outline"
-            size={15}
-            color={vertical === 'product' ? '#FFFFFF' : '#475569'}
-          />
-          <Text style={[styles.verticalSwitchText, vertical === 'product' && styles.verticalSwitchTextActive]}>
-            {lang === 'sw' ? 'Bidhaa (Products)' : 'Products'}
-          </Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.verticalSwitchBtn, vertical === 'service' && styles.verticalSwitchBtnService]}
-          onPress={() => {
-            if (vertical !== 'service') {
-              setVertical('service');
-              setCategory('');
-            }
-          }}
-          activeOpacity={0.8}
-        >
-          <Ionicons
-            name="briefcase-outline"
-            size={15}
-            color={vertical === 'service' ? '#FFFFFF' : '#475569'}
-          />
-          <Text style={[styles.verticalSwitchText, vertical === 'service' && styles.verticalSwitchTextActive]}>
-            {lang === 'sw' ? 'Huduma (Services)' : 'Services'}
-          </Text>
-        </TouchableOpacity>
       </View>
 
       {/* Dynamic Auto-Sliding Spotlight Banner (Live Registered Shop Products + Dynamic Fallback Carousel) */}
@@ -411,13 +366,11 @@ export function HomeScreen({
         )}
       </View>
 
-      {/* Popular Categories Visual Strip (Same glossy 3D icon card design for Products & Tanzania Services) */}
+      {/* Popular Categories Visual Strip (Products & Tanzania Services unified in one section) */}
       <View style={styles.filtersGroup}>
         <View style={styles.popCatHeader}>
           <Text style={styles.popCatTitle}>
-            {vertical === 'service'
-              ? lang === 'sw' ? 'Kategoria za Huduma' : 'Service Categories'
-              : lang === 'sw' ? 'Kategoria Maarufu' : 'Popular Categories'}
+            {lang === 'sw' ? 'Kategoria Maarufu' : 'Popular Categories'}
           </Text>
           {category ? (
             <TouchableOpacity onPress={() => setCategory('')} activeOpacity={0.75}>
@@ -427,8 +380,8 @@ export function HomeScreen({
         </View>
 
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.popCatRow}>
-          {(vertical === 'service' ? SERVICE_CATEGORIES : POPULAR_EXPLORE_CATEGORIES).map((c) => {
-            const active = category === c.id && vertical === c.vertical;
+          {POPULAR_EXPLORE_CATEGORIES.map((c) => {
+            const active = category === c.id;
             const isSvc = c.vertical === 'service';
             return (
               <TouchableOpacity
@@ -439,23 +392,17 @@ export function HomeScreen({
                   active && (isSvc ? styles.popCatCardServiceActive : styles.popCatCardActive),
                 ]}
                 onPress={() => {
-                  if (active) {
-                    setCategory('');
-                    return;
-                  }
-                  if (c.vertical !== vertical) {
-                    setVertical(c.vertical);
-                  }
-                  setCategory(c.id);
-                  if (!isSvc) {
+                  const next = active ? '' : c.id;
+                  setCategory(next);
+                  if (next && !isSvc) {
                     setRecentCategories((prev) =>
-                      prev.includes(c.id) ? prev : [c.id, ...prev].slice(0, 4),
+                      prev.includes(next) ? prev : [next, ...prev].slice(0, 4),
                     );
                   }
                 }}
                 activeOpacity={0.82}
               >
-                {isSvc && vertical === 'product' ? (
+                {isSvc ? (
                   <View style={styles.popCatSvcPill}>
                     <Text style={styles.popCatSvcPillText}>
                       {lang === 'sw' ? 'Huduma' : 'Service'}

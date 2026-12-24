@@ -12,7 +12,7 @@ import {
   VISION_RESPONSE_SCHEMA,
   VISION_SYSTEM_INSTRUCTION,
 } from './aiPromptSpec.ts';
-import { isServiceCategory, parseHiiQuery } from './hiiParser.ts';
+import { detectServiceIntent, isServiceCategory, parseHiiQuery } from './hiiParser.ts';
 
 export interface MarketHubAdvice {
   area: string;
@@ -449,9 +449,8 @@ export async function analyzeHiiQueryWithAI(
   allSellers: SellerProfile[] = [],
 ): Promise<HiiAiResult> {
   const fallback = parseHiiQuery(rawQuery);
-  const serviceQueryDetected =
-    isServiceCategory(fallback.category) ||
-    /\b(service|services|huduma|fundi|book|booking|miadi|hire|kutengeneza|kushona|kusuka)\b/i.test(rawQuery);
+  const serviceIntent = detectServiceIntent(rawQuery);
+  const serviceQueryDetected = serviceIntent.isService || isServiceCategory(fallback.category);
 
   if (!isAiEnabled()) {
     if (serviceQueryDetected) {
@@ -513,7 +512,16 @@ export async function analyzeHiiQueryWithAI(
   }
 
   const normalizedDistrict = brief.district && brief.district !== 'none' ? brief.district : '';
-  const normalizedCategory = brief.category && brief.category !== 'other' ? brief.category : fallback.category;
+  const isFinalService =
+    serviceQueryDetected || brief.vertical === 'service' || isServiceCategory(brief.category);
+  const normalizedCategory = isFinalService
+    ? (isServiceCategory(brief.category)
+        ? brief.category
+        : serviceIntent.category ?? (isServiceCategory(fallback.category) ? fallback.category : 'repairs'))
+    : brief.category && brief.category !== 'other'
+      ? brief.category
+      : fallback.category;
+
   const parsed: HiiParsedQuery = {
     rawQuery,
     category: normalizedCategory,
@@ -524,11 +532,21 @@ export async function analyzeHiiQueryWithAI(
     keywords: brief.keywords?.length > 0 ? brief.keywords : fallback.keywords,
   };
 
+  // Guarantee rich howToAccess steps for every service query even if Gemini returned an empty array
+  let finalHowToAccess = Array.isArray(brief.howToAccess) ? brief.howToAccess.filter(Boolean) : [];
+  if (isFinalService && finalHowToAccess.length < 2) {
+    const fallbackGuide = buildFallbackServiceBrief(rawQuery, parsed, []);
+    finalHowToAccess = fallbackGuide.howToAccess ?? [];
+  }
+
   return {
     parsed,
     brief: {
       ...brief,
+      vertical: isFinalService ? 'service' : 'product',
+      category: normalizedCategory ?? brief.category,
       district: normalizedDistrict,
+      howToAccess: finalHowToAccess,
       marketHubs: brief.marketHubs.slice(0, 3),
       qualityChecks: brief.qualityChecks.slice(0, 2),
     },

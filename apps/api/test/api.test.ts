@@ -1069,5 +1069,18 @@ describe('ITAFUTE API v1 Endpoints', () => {
     assert.equal(hiiSvc.brief?.category, 'beauty_salon');
     assert.ok(Array.isArray(hiiSvc.brief?.howToAccess) && hiiSvc.brief.howToAccess.length >= 3);
     assert.ok(hiiSvc.matches.some((m: { listing: { id: string } }) => m.listing.id === svcList.listing.id));
+
+    // Phrase-level service disambiguation: "phone repair" must route to repairs service, NOT electronics product
+    const phoneRepairRes = await fetch(`${baseUrl}/api/v1/hii/query`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: 'Where can I get my phone screen repaired in Kinondoni?' }),
+    });
+    assert.equal(phoneRepairRes.status, 200);
+    const phoneRepair = await phoneRepairRes.json();
+    assert.equal(phoneRepair.brief?.vertical, 'service');
+    assert.equal(phoneRepair.brief?.category, 'repairs');
+    assert.ok(Array.isArray(phoneRepair.brief?.howToAccess) && phoneRepair.brief.howToAccess.length >= 3);
+    assert.ok(phoneRepair.matches.every((m: { listing: { vertical?: string } }) => m.listing.vertical === 'service'));
   });
 });

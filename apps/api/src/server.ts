@@ -16,7 +16,7 @@ import {
   runTanzaniaCatalogIndexPass,
   startBackgroundCatalogIndexer,
 } from './catalogIndexer.ts';
-import { isServiceCategory, parseHiiQuery } from './hiiParser.ts';
+import { detectServiceIntent, isServiceCategory, parseHiiQuery } from './hiiParser.ts';
 import {
   buildSocialSearchLinks,
   computeRelevanceAndTier,
@@ -349,7 +349,10 @@ export function createApiServer() {
         const { parsed, brief } = ai;
 
         const semanticIds = new Set(ai.matchedListingIds);
-        const isServiceSearch = brief?.vertical === 'service' || isServiceCategory(parsed.category);
+        const isServiceSearch =
+          brief?.vertical === 'service' ||
+          isServiceCategory(parsed.category) ||
+          detectServiceIntent(rawQuery).isService;
         const hiiQueryFamily = detectProductFamily(rawQuery);
         const hiiIsBroad = isBroadCategoryQuery(rawQuery);
         const localMatches = activeListings

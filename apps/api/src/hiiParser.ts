@@ -180,11 +180,48 @@ export function isServiceCategory(category?: string): boolean {
   return Boolean(category && SERVICE_CATEGORY_IDS.has(category.toLowerCase()));
 }
 
+const SERVICE_PHRASE_MAP: [RegExp, string][] = [
+  [/\b(makeup artist|bridal makeup|hair stylist|hair braid\w*|braiding|nail tech|beauty salon|hair salon|barber shop|saluni ya|kusuka|kinyozi|massage|spa|pedicure|manicure)\b/i, 'beauty_salon'],
+  [/\b(fundi cherehani|kushona|ushonaji|tailor\w*|seamstress|alteration|suit maker)\b/i, 'tailoring'],
+  [/\b(wedding decor|event planner|event decor|send-?off|harusi|sherehe|mapambo ya|mc wa|dj wa|sound system hire)\b/i, 'events'],
+  [/\b(photo ?shoot|video ?shoot|photographer|photography|videographer|mpiga picha|kupiga picha|camera man|cameraman|drone video)\b/i, 'photography'],
+  [/\b(repair\w*|fix(?:ed|ing)?|broken|cracked screen|screen replacement|car wash|auto mechanic|mechanic|plumber|plumbing|electrician|carpenter|painter|welder|fundi|kutengeneza|matengenezo|service my|install(?:ation|ing)?)\b/i, 'repairs'],
+  [/\b(house cleaning|home cleaning|deep cleaning|office cleaning|carpet cleaning|sofa cleaning|dry clean\w*|laundry|dobi|usafi|kufua|fumigation|pest control)\b/i, 'cleaning'],
+  [/\b(catering|caterer|pilau|mapishi|mpishi|cake baker|event food|buffet service)\b/i, 'catering'],
+  [/\b(moving truck|house moving|movers|kuhama|usafirishaji|delivery service|courier)\b/i, 'logistics'],
+  [/\b(home tutor|private tutor|tuition|tutoring|mwalimu|masomo|driving school|language class|music lessons|training course)\b/i, 'tutoring'],
+  [/\b(web design|website developer|logo design|graphic design|app developer|it support|social media manager|digital marketing|ubunifu)\b/i, 'design_tech'],
+];
+
+/**
+ * Detects whether a user query is asking for a SERVICE (rather than buying a physical product)
+ * and returns the matched Tanzania service category if detected.
+ */
+export function detectServiceIntent(rawQuery: string): { isService: boolean; category?: string } {
+  const lower = rawQuery.toLowerCase();
+  for (const [pattern, cat] of SERVICE_PHRASE_MAP) {
+    if (pattern.test(lower)) {
+      return { isService: true, category: cat };
+    }
+  }
+  const tokens = lower.replace(/[,!?]/g, ' ').split(/\s+/).filter(Boolean);
+  for (const token of tokens) {
+    const mapped = CATEGORY_MAP[token];
+    if (mapped && SERVICE_CATEGORY_IDS.has(mapped)) {
+      return { isService: true, category: mapped };
+    }
+  }
+  if (/\b(service|services|huduma|hire a|book a|need someone to|how to get .* service|where can i get .* done)\b/i.test(lower)) {
+    return { isService: true };
+  }
+  return { isService: false };
+}
+
 const MATERIAL_KEYWORDS = ['leather', 'ngozi', 'canvas', 'cotton', 'denim', 'suede'];
 const DISTRICTS = ['kinondoni', 'ilala', 'temeke', 'ubungo', 'kigamboni', 'sinza', 'kariakoo', 'masaki'];
 
 /**
- * Parses natural-language English or Swahili ITAFUTE HII shopping queries
+ * Parses natural-language English or Swahili ITAFUTE HII shopping & service queries
  * into structured filters for hybrid search.
  */
 export function parseHiiQuery(rawQuery: string): HiiParsedQuery {
@@ -197,8 +234,9 @@ export function parseHiiQuery(rawQuery: string): HiiParsedQuery {
     maxPriceTzs = Number(priceMatch[1].replace(/,/g, ''));
   }
 
+  const serviceCheck = detectServiceIntent(rawQuery);
   let color: string | undefined;
-  let category: string | undefined;
+  let category: string | undefined = serviceCheck.category;
   let material: string | undefined;
   let district: string | undefined;
 
