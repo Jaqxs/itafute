@@ -25,6 +25,7 @@ import {
   LIVE_SOURCES_LIST,
   searchLiveDarVendors,
   searchLiveDarVendorsBundle,
+  searchLiveTanzaniaServices,
   type LiveVendorMatch,
 } from './liveSearch.ts';
 import {
@@ -400,7 +401,13 @@ export function createApiServer() {
             .join(' ') || undefined;
 
         let bundle = isServiceSearch
-          ? { matches: [] as LiveVendorMatch[], discoveredSocialAccounts: [] }
+          ? await searchLiveTanzaniaServices({
+              query: searchTerm,
+              altQuery: englishAlt,
+              category: parsed.category,
+              district: brief?.district || parsed.district,
+              limit: 20,
+            })
           : await searchLiveDarVendorsBundle({
               query: searchTerm,
               altQuery: englishAlt,
@@ -429,8 +436,10 @@ export function createApiServer() {
           });
         }
 
-        // Run Gemini's trained Precision Verifier to eliminate random/unrelated items
-        const verifiedLive = isServiceSearch ? [] : await applyGeminiPrecisionFilter(rawQuery, bundle.matches);
+        // For services, keep live Google Maps / Instagram / TZ Web service providers directly; for products, run Gemini precision filter
+        const verifiedLive = isServiceSearch
+          ? bundle.matches
+          : await applyGeminiPrecisionFilter(rawQuery, bundle.matches);
 
         const matches = [...localMatches, ...verifiedLive].sort((a, b) => {
           const tierA = 'matchTier' in a.listing && a.listing.matchTier === 'close' ? 1 : 0;

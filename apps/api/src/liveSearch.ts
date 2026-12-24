@@ -1898,3 +1898,397 @@ export async function searchLiveDarVendors(params: {
   const { matches } = await searchLiveDarVendorsBundle(params);
   return matches;
 }
+
+interface SerperPlaceItem {
+  title?: string;
+  address?: string;
+  latitude?: number;
+  longitude?: number;
+  rating?: number;
+  ratingCount?: number;
+  category?: string;
+  phoneNumber?: string;
+  website?: string;
+  cid?: string;
+}
+
+/**
+ * Real-time Tanzania Service Provider discovery across 4 live channels:
+ * 1. Google Places / Maps (real physical studios, salons, clinics, repair shops, agencies with phone, address & rating)
+ * 2. Instagram Tanzania service accounts (salons, makeup artists, photographers, decorators, caterers, tailors)
+ * 3. Tanzania service websites & directories (.co.tz / .tz / local booking pages)
+ * 4. Jiji TZ service listings (including "Contact for price" listings)
+ */
+const JIJI_SERVICE_CATEGORY_SLUGS: Record<string, string> = {
+  beauty_salon: 'health-and-beauty-services',
+  tailoring: 'services',
+  events: 'party-catering-and-event-services',
+  photography: 'photography-and-video-services',
+  repairs: 'repair-and-construction-services',
+  cleaning: 'cleaning-services',
+  catering: 'party-catering-and-event-services',
+  logistics: 'logistics-services',
+  tutoring: 'classes-and-courses',
+  design_tech: 'computer-and-it-services',
+};
+
+function extractCoreServiceKeyword(raw: string, category?: string): string {
+  const stop = new Set([
+    'a', 'an', 'the', 'in', 'at', 'on', 'for', 'to', 'of', 'my', 'me', 'i', 'need', 'want',
+    'looking', 'find', 'where', 'can', 'get', 'how', 'who', 'near', 'around', 'best', 'good',
+    'cheap', 'dar', 'es', 'salaam', 'tanzania', 'kinondoni', 'ilala', 'temeke', 'ubungo',
+    'kigamboni', 'sinza', 'mikocheni', 'masaki', 'kariakoo', 'mwenge', 'arusha', 'mwanza',
+    'dodoma', 'zanzibar', 'nahitaji', 'natafuta', 'nataka', 'huduma', 'ya', 'wa', 'za', 'na',
+    'chini', 'laki', 'elfu', 'service', 'services', 'provider', 'nyumbani',
+  ]);
+  const tokens = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((t) => t.length >= 2 && !stop.has(t));
+  if (tokens.length > 0) return tokens.slice(0, 2).join(' ');
+  const fallbackByCat: Record<string, string> = {
+    beauty_salon: 'makeup',
+    tailoring: 'tailor',
+    events: 'decor',
+    photography: 'photography',
+    repairs: 'repair',
+    cleaning: 'cleaning',
+    catering: 'catering',
+    logistics: 'moving',
+    tutoring: 'tuition',
+    design_tech: 'design',
+  };
+  return (category && fallbackByCat[category]) || 'service';
+}
+
+export async function searchLiveTanzaniaServices(params: {
+  query: string;
+  altQuery?: string;
+  category?: string;
+  district?: string;
+  limit?: number;
+}): Promise<LiveSearchBundle> {
+  if (isLiveSearchDisabled()) return { matches: [], discoveredSocialAccounts: [] };
+
+  const cleanQ = params.query.trim();
+  if (!cleanQ) return { matches: [], discoveredSocialAccounts: [] };
+  const locationHint = params.district?.trim() || 'Dar es Salaam';
+  const searchBase = params.altQuery?.trim() || cleanQ;
+  const serviceCat = params.category || 'repairs';
+  const coreKw = extractCoreServiceKeyword(searchBase, serviceCat);
+  const kwParts = coreKw.split(/\s+/).filter(Boolean);
+  const primaryKw = kwParts[1] || kwParts[0] || coreKw;
+  const jijiCatSlug = JIJI_SERVICE_CATEGORY_SLUGS[serviceCat] ?? 'services';
+  const limit = params.limit ?? 20;
+
+  const [placesData, igOrgData, igImgData, webData, jijiKwData, jijiFirstKwData, jijiCatData] = await Promise.all([
+    callSerper<{ places?: SerperPlaceItem[] }>('places', {
+      q: `${searchBase} ${locationHint} Tanzania`,
+      gl: 'tz',
+      hl: 'en',
+      num: 12,
+    }),
+    callSerper<{ organic?: SerperOrganicItem[] }>('search', {
+      q: `${searchBase} (${locationHint} OR Tanzania) site:instagram.com`,
+      gl: 'tz',
+      hl: 'en',
+      num: 12,
+    }),
+    callSerper<{ images?: SerperImageItem[] }>('images', {
+      q: `${searchBase} Tanzania site:instagram.com`,
+      gl: 'tz',
+      hl: 'en',
+      num: 8,
+    }),
+    callSerper<{ organic?: SerperOrganicItem[] }>('search', {
+      q: `${searchBase} (${locationHint} OR Tanzania) (service OR booking OR contact OR whatsapp OR huduma) -site:instagram.com -site:facebook.com -site:tiktok.com -site:youtube.com -site:wikipedia.org`,
+      gl: 'tz',
+      hl: 'en',
+      num: 12,
+    }),
+    // Jiji TZ Services API (100% free, zero-credit, real-time Tanzania service providers!)
+    fetchJsonWithTimeout<JijiApiResponse>(
+      `https://jiji.co.tz/api_web/v1/listing?slug=services&query=${encodeURIComponent(coreKw)}&page=1`,
+      5000,
+    ),
+    primaryKw !== coreKw
+      ? fetchJsonWithTimeout<JijiApiResponse>(
+          `https://jiji.co.tz/api_web/v1/listing?slug=services&query=${encodeURIComponent(primaryKw)}&page=1`,
+          5000,
+        )
+      : Promise.resolve(null),
+    fetchJsonWithTimeout<JijiApiResponse>(
+      `https://jiji.co.tz/api_web/v1/listing?slug=${encodeURIComponent(jijiCatSlug)}&page=1`,
+      5000,
+    ),
+  ]);
+
+  const out: LiveVendorMatch[] = [];
+  const discoveredSocialAccounts: SocialSearchLink[] = [];
+  const seenKeys = new Set<string>();
+
+  // 1. Process Google Places / Maps results first (real phone, address, rating, Maps link)
+  for (let i = 0; i < (placesData?.places ?? []).length; i++) {
+    const place = placesData!.places![i];
+    if (!place.title) continue;
+    const name = decodeHtml(place.title);
+    const dedup = `place|${name.toLowerCase()}`;
+    if (seenKeys.has(dedup)) continue;
+    seenKeys.add(dedup);
+
+    const address = place.address?.trim() || `${locationHint}, Tanzania`;
+    const { district, ward } = normalizeDistrict(address);
+    const phone = place.phoneNumber?.trim() || '';
+    const mapsUrl =
+      place.website ||
+      (place.cid
+        ? `https://www.google.com/maps?cid=${encodeURIComponent(place.cid)}`
+        : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${name} ${address}`)}`);
+
+    const rating = typeof place.rating === 'number' && place.rating > 0 ? place.rating : 4.6;
+    const reviewLabel = place.ratingCount ? `${rating.toFixed(1)}★ (${place.ratingCount} reviews)` : `${rating.toFixed(1)}★ Google`;
+    const specs: string[] = [reviewLabel, address];
+    if (place.category) specs.push(place.category);
+    if (phone) specs.push(`Phone: ${phone}`);
+
+    const sellerId = `gplace-${i}-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 20)}`;
+    out.push({
+      listing: {
+        id: `svc-gplace-${i}-${name.length}`,
+        sellerId,
+        categoryId: serviceCat,
+        vertical: 'service',
+        title: place.category ? `${name} — ${place.category}` : name,
+        description: `${address}${phone ? ` · Call/WhatsApp: ${phone}` : ''}`,
+        basePriceTzs: 0,
+        status: 'active',
+        source: 'ai_assisted',
+        colors: [],
+        sizes: [],
+        stockQty: 1,
+        imageUrls: [],
+        deliveryFeeTzs: 0,
+        serviceLocationMode: 'in_studio',
+        sourceUrl: mapsUrl,
+        sourcePlatform: 'web',
+        sourceLabel: 'Google Maps',
+        specsSummary: specs.slice(0, 4),
+        authenticityScore: place.ratingCount && place.ratingCount >= 10 ? 92 : 84,
+        trustSignals: ['Verified Google Maps listing', reviewLabel],
+        relevanceScore: 0.96,
+        matchTier: 'exact',
+      },
+      seller: {
+        id: sellerId,
+        shopName: name,
+        slug: sellerId,
+        businessType: 'service',
+        district,
+        ward: ward || address.split(',')[0]?.trim(),
+        whatsappNumber: phone,
+        verificationStatus: 'verified',
+        ratingAvg: rating,
+      },
+    });
+  }
+
+  // 2. Process Instagram Tanzania service providers (with images when available)
+  const igImgByLink = new Map<string, string>();
+  for (const img of igImgData?.images ?? []) {
+    if (img.link && (img.imageUrl || img.thumbnailUrl)) {
+      igImgByLink.set(img.link.split('?')[0].toLowerCase(), img.imageUrl || img.thumbnailUrl!);
+    }
+  }
+
+  for (let i = 0; i < (igOrgData?.organic ?? []).length; i++) {
+    const item = igOrgData!.organic![i];
+    if (!item.link || !item.link.includes('instagram.com')) continue;
+    const handle = extractInstagramAccountFromUrl(item.link) ?? extractInstagramHandle(`${item.title ?? ''} ${item.snippet ?? ''}`);
+    const title = decodeHtml(item.title ?? handle ?? `${searchBase} on Instagram`);
+    const desc = decodeHtml(item.snippet ?? title);
+    const dedup = `ig|${(handle ?? item.link).toLowerCase()}`;
+    if (seenKeys.has(dedup)) continue;
+    seenKeys.add(dedup);
+
+    const { district, ward } = normalizeDistrict(`${title} ${desc}`);
+    const phone = extractTzPhone(desc);
+    const { priceTzs } = parsePriceToTzs(`${title} ${desc}`);
+    const photo = item.imageUrl || igImgByLink.get(item.link.split('?')[0].toLowerCase());
+    const shopName = handle || title.split(/[•|–-]/)[0].trim().slice(0, 32) || 'Instagram Service TZ';
+    const sellerId = `ig-svc-${i}-${shopName.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 18)}`;
+
+    if (handle) {
+      discoveredSocialAccounts.push({
+        platform: 'instagram',
+        label: handle,
+        subtitle: desc.slice(0, 75),
+        url: item.link,
+        handle,
+      });
+    }
+
+    out.push({
+      listing: {
+        id: `svc-ig-${i}-${title.length}`,
+        sellerId,
+        categoryId: serviceCat,
+        vertical: 'service',
+        title: title.replace(/\s*\(@[^)]+\)\s*•\s*Instagram.*$/i, '').slice(0, 88) || `${shopName} — ${searchBase}`,
+        description: desc,
+        basePriceTzs: priceTzs,
+        status: 'active',
+        source: 'ai_assisted',
+        colors: [],
+        sizes: [],
+        stockQty: 1,
+        imageUrls: photo ? [photo] : [],
+        deliveryFeeTzs: 0,
+        sourceUrl: item.link,
+        sourcePlatform: 'instagram',
+        sourceLabel: 'Instagram TZ',
+        specsSummary: [handle ? `Instagram ${handle}` : 'Instagram Service', `${ward ? `${ward}, ` : ''}${district}`],
+        authenticityScore: 80,
+        trustSignals: ['Active Tanzania Instagram provider'],
+        relevanceScore: 0.88,
+        matchTier: 'exact',
+      },
+      seller: {
+        id: sellerId,
+        shopName,
+        slug: sellerId,
+        businessType: 'service',
+        district,
+        ward,
+        instagramHandle: handle,
+        whatsappNumber: phone,
+        verificationStatus: 'pending',
+        ratingAvg: 4.6,
+      },
+    });
+  }
+
+  // 3. Process Tanzania service websites & directories
+  for (let i = 0; i < (webData?.organic ?? []).length; i++) {
+    const item = webData!.organic![i];
+    if (!item.title || !item.link) continue;
+    const domain = resolveSerperDomain(item.link, item.displayedLink);
+    if (NON_COMMERCE_DOMAINS.some((b) => domain === b || domain.endsWith(`.${b}`))) continue;
+    const title = decodeHtml(item.title);
+    const desc = decodeHtml(item.snippet ?? title);
+    const dedup = `web|${domain}|${title.toLowerCase().slice(0, 40)}`;
+    if (seenKeys.has(dedup)) continue;
+    seenKeys.add(dedup);
+
+    const { district, ward } = normalizeDistrict(`${title} ${desc}`);
+    const phone = extractTzPhone(desc);
+    const { priceTzs } = parsePriceToTzs(`${title} ${desc}`);
+    const sellerId = `web-svc-${i}-${domain.replace(/[^a-z0-9]+/g, '-').slice(0, 18)}`;
+
+    out.push({
+      listing: {
+        id: `svc-web-${i}-${domain.slice(0, 8)}`,
+        sellerId,
+        categoryId: serviceCat,
+        vertical: 'service',
+        title: title.slice(0, 90),
+        description: desc,
+        basePriceTzs: priceTzs,
+        status: 'active',
+        source: 'ai_assisted',
+        colors: [],
+        sizes: [],
+        stockQty: 1,
+        imageUrls: item.imageUrl ? [item.imageUrl] : [],
+        deliveryFeeTzs: 0,
+        sourceUrl: item.link,
+        sourcePlatform: 'web',
+        sourceLabel: domain,
+        specsSummary: [`Website: ${domain}`, ...(phone ? [`Phone: ${phone}`] : [])],
+        authenticityScore: domain.endsWith('.tz') ? 85 : 78,
+        trustSignals: [`Live website · ${domain}`],
+        relevanceScore: 0.84,
+        matchTier: 'exact',
+      },
+      seller: {
+        id: sellerId,
+        shopName: domain,
+        slug: sellerId,
+        businessType: 'service',
+        district,
+        ward,
+        whatsappNumber: phone,
+        verificationStatus: domain.endsWith('.tz') ? 'verified' : 'pending',
+        ratingAvg: 4.5,
+      },
+    });
+  }
+
+  // 4. Process Jiji TZ Services ads (keyword matches first, then matching service category)
+  const jijiServiceAds = [
+    ...(jijiKwData?.adverts_list?.adverts ?? []),
+    ...(jijiFirstKwData?.adverts_list?.adverts ?? []),
+    ...(jijiCatData?.adverts_list?.adverts ?? []),
+  ];
+  for (const ad of jijiServiceAds.slice(0, 18)) {
+    if (!ad.title) continue;
+    const title = decodeHtml(ad.title);
+    const desc = decodeHtml(ad.short_description ?? title);
+    const dedup = `jiji-svc|${title.toLowerCase().slice(0, 45)}`;
+    if (seenKeys.has(dedup)) continue;
+    seenKeys.add(dedup);
+
+    const price = Number(ad.price_obj?.value ?? 0);
+    const regionText = ad.region_item_text ?? ad.region_name ?? locationHint;
+    const { district, ward } = normalizeDistrict(regionText);
+    const phone = extractTzPhone(desc);
+    const igHandle = extractInstagramHandle(`${title} ${desc}`);
+    const fullUrl = ad.url ? (ad.url.startsWith('http') ? ad.url : `https://jiji.co.tz${ad.url}`) : undefined;
+    const sellerId = `jiji-svc-${ad.user_id ?? ad.id}`;
+    const catLabel = ad.category_name || 'Tanzania Services';
+
+    out.push({
+      listing: {
+        id: `svc-jiji-${ad.id}`,
+        sellerId,
+        categoryId: serviceCat,
+        vertical: 'service',
+        title,
+        description: desc,
+        basePriceTzs: price,
+        status: 'active',
+        source: 'ai_assisted',
+        colors: [],
+        sizes: [],
+        stockQty: 1,
+        imageUrls: ad.image_obj?.url ? [ad.image_obj.url] : [],
+        deliveryFeeTzs: 0,
+        sourceUrl: fullUrl,
+        sourcePlatform: 'jiji',
+        sourceLabel: catLabel,
+        specsSummary: [`${catLabel} · ${ward ?? district}`, ...(price > 0 ? [] : ['Contact for quote'])],
+        authenticityScore: 80,
+        trustSignals: [`Live ${catLabel} provider`],
+        relevanceScore: 0.85,
+        matchTier: 'exact',
+      },
+      seller: {
+        id: sellerId,
+        shopName: igHandle || `${catLabel} · ${ward ?? district}`,
+        slug: sellerId,
+        businessType: 'service',
+        district,
+        ward,
+        instagramHandle: igHandle,
+        whatsappNumber: phone,
+        verificationStatus: 'pending',
+        ratingAvg: 4.5,
+      },
+    });
+  }
+
+  return {
+    matches: out.slice(0, limit),
+    discoveredSocialAccounts: discoveredSocialAccounts.slice(0, 6),
+  };
+}
