@@ -1,17 +1,22 @@
 services:
   searxng:
     image: searxng/searxng:latest
+    container_name: itafute-searxng
     restart: unless-stopped
-    ports:
-      - "8080:8080"
     environment:
-      - SEARXNG_BASE_URL=http://searxng:8080/
+      - SEARXNG_BASE_URL=http://itafute-searxng:8080/
       - SEARXNG_SECRET=itafute-searxng-2026-secret-key-change-me
     volumes:
       - ./settings.yml:/etc/searxng/settings.yml:ro
+    networks:
+      - dokploy-network
     cap_drop:
       - ALL
     cap_add:
       - CHOWN
       - SETGID
       - SETUID
+
+networks:
+  dokploy-network:
+    external: true
