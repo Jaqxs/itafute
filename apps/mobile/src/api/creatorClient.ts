@@ -63,6 +63,8 @@ export const creatorApi = {
     displayName: string;
     handle: string;
     bio?: string;
+    avatarUrl?: string;
+    coverImageUrl?: string;
     location?: string;
     district?: string;
     instagramUrl?: string;
@@ -216,6 +218,8 @@ export const creatorApi = {
     handle: string;
     phone: string;
     pin: string;
+    avatarUrl?: string;
+    coverImageUrl?: string;
     location?: string;
     district?: string;
     followersCount?: number;
@@ -257,6 +261,7 @@ export const creatorApi = {
         | 'displayName'
         | 'bio'
         | 'avatarUrl'
+        | 'coverImageUrl'
         | 'portfolio'
         | 'location'
         | 'district'
@@ -268,6 +273,7 @@ export const creatorApi = {
         | 'whatsappNumber'
         | 'sampleVideoUrl'
         | 'startingPriceTzs'
+        | 'serviceRates'
         | 'followersCount'
         | 'availability'
         | 'payoutMethod'

@@ -342,6 +342,7 @@ export async function handleCreatorRoutes(
       handle,
       bio: String(body.bio ?? '').trim() || 'Tanzanian content creator on ITAFUTE.',
       avatarUrl: String(body.avatarUrl ?? '').trim(),
+      coverImageUrl: typeof body.coverImageUrl === 'string' && body.coverImageUrl.trim() ? body.coverImageUrl.trim() : undefined,
       location: String(body.location ?? 'Dar es Salaam').trim(),
       district: String(body.district ?? 'Kinondoni').trim(),
       instagramUrl: body.instagramUrl ? String(body.instagramUrl).trim() : undefined,
@@ -362,6 +363,10 @@ export async function handleCreatorRoutes(
         ? (body.servicesOffered as CreatorServiceType[])
         : ['reel', 'tiktok', 'story'],
       startingPriceTzs: Math.max(10000, Number(body.startingPriceTzs ?? 150000)),
+      serviceRates:
+        body.serviceRates && typeof body.serviceRates === 'object'
+          ? (body.serviceRates as CreatorProfile['serviceRates'])
+          : undefined,
       availability: 'available',
       sampleVideoUrl: body.sampleVideoUrl ? String(body.sampleVideoUrl).trim() : undefined,
       portfolio: [],
@@ -440,6 +445,15 @@ export async function handleCreatorRoutes(
           inv.creatorAvatarUrl = creator.avatarUrl;
         }
       }
+    }
+    if (typeof body.coverImageUrl === 'string') {
+      creator.coverImageUrl = body.coverImageUrl.trim() || undefined;
+    }
+    if (body.serviceRates && typeof body.serviceRates === 'object') {
+      creator.serviceRates = {
+        ...(creator.serviceRates ?? {}),
+        ...(body.serviceRates as CreatorProfile['serviceRates']),
+      };
     }
     if (Array.isArray(body.portfolio)) creator.portfolio = body.portfolio as CreatorProfile['portfolio'];
     if (typeof body.location === 'string' && body.location.trim()) creator.location = body.location.trim();
@@ -618,6 +632,7 @@ export async function handleCreatorRoutes(
       handle,
       bio: String(body.bio ?? '').trim() || 'Tanzanian content creator on ITAFUTE.',
       avatarUrl: String(body.avatarUrl ?? '').trim(),
+      coverImageUrl: typeof body.coverImageUrl === 'string' && body.coverImageUrl.trim() ? body.coverImageUrl.trim() : undefined,
       location: String(body.location ?? 'Dar es Salaam').trim(),
       district: String(body.district ?? 'Kinondoni').trim(),
       instagramUrl: body.instagramUrl ? String(body.instagramUrl).trim() : undefined,
@@ -635,6 +650,10 @@ export async function handleCreatorRoutes(
         ? (body.servicesOffered as CreatorServiceType[])
         : ['reel', 'tiktok', 'story'],
       startingPriceTzs: Math.max(10000, Number(body.startingPriceTzs ?? 150000)),
+      serviceRates:
+        body.serviceRates && typeof body.serviceRates === 'object'
+          ? (body.serviceRates as CreatorProfile['serviceRates'])
+          : undefined,
       availability: 'available',
       sampleVideoUrl: body.sampleVideoUrl ? String(body.sampleVideoUrl).trim() : undefined,
       portfolio: Array.isArray(body.portfolio)

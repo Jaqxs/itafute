@@ -1266,4 +1266,92 @@ describe('ITAFUTE API v1 Endpoints', () => {
     const afterRead = await afterReadRes.json();
     assert.equal(afterRead.unreadCount, 0);
   });
+
+  it('persists creator cover photo & custom service rates and updates product images on edit', async () => {
+    const suffix = Date.now().toString().slice(-6);
+    const crtRes = await fetch(`${baseUrl}/api/v1/creator/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        displayName: 'Zahara Studio',
+        handle: `@zahara_${suffix}`,
+        phone: `0768${suffix}`,
+        pin: '4321',
+        avatarUrl: 'data:image/jpeg;base64,AVATAR123',
+        coverImageUrl: 'data:image/jpeg;base64,COVER16X9',
+        startingPriceTzs: 200000,
+      }),
+    });
+    assert.equal(crtRes.status, 201);
+    const crtBody = await crtRes.json();
+    assert.equal(crtBody.creator.coverImageUrl, 'data:image/jpeg;base64,COVER16X9');
+
+    // Update cover photo & custom service rates
+    const patchCrtRes = await fetch(`${baseUrl}/api/v1/creators/${crtBody.creator.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        coverImageUrl: 'data:image/jpeg;base64,NEW_COVER_16X9',
+        serviceRates: {
+          reel: 220000,
+          story: 95000,
+          photoshoot: 140000,
+          package: 480000,
+        },
+      }),
+    });
+    assert.equal(patchCrtRes.status, 200);
+    const patchedCrt = await patchCrtRes.json();
+    assert.equal(patchedCrt.creator.coverImageUrl, 'data:image/jpeg;base64,NEW_COVER_16X9');
+    assert.equal(patchedCrt.creator.serviceRates.reel, 220000);
+    assert.equal(patchedCrt.creator.serviceRates.package, 480000);
+
+    // Create a product and replace its images during product edit
+    const sellerRes = await fetch(`${baseUrl}/api/v1/sellers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        shopName: `Kariakoo Gear ${suffix}`,
+        businessType: 'product',
+        district: 'Dar es Salaam',
+        whatsappNumber: `+255719${suffix}`,
+      }),
+    });
+    assert.equal(sellerRes.status, 201);
+    const sellerBody = await sellerRes.json();
+
+    const createProdRes = await fetch(`${baseUrl}/api/v1/listings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sellerId: sellerBody.seller.id,
+        title: 'Sony WH-1000XM5 Headphones',
+        categoryId: 'electronics',
+        basePriceTzs: 850000,
+        stockQty: 4,
+        imageUrls: ['data:image/jpeg;base64,OLD_PHOTO'],
+      }),
+    });
+    assert.equal(createProdRes.status, 201);
+    const prodBody = await createProdRes.json();
+    assert.deepEqual(prodBody.listing.imageUrls, ['data:image/jpeg;base64,OLD_PHOTO']);
+
+    const editProdRes = await fetch(`${baseUrl}/api/v1/listings/${prodBody.listing.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Sony WH-1000XM5 Wireless ANC Headphones',
+        basePriceTzs: 820000,
+        imageUrls: ['data:image/jpeg;base64,NEW_MAIN_PHOTO', 'data:image/jpeg;base64,SECOND_ANGLE'],
+      }),
+    });
+    assert.equal(editProdRes.status, 200);
+    const editedProd = await editProdRes.json();
+    assert.equal(editedProd.listing.title, 'Sony WH-1000XM5 Wireless ANC Headphones');
+    assert.equal(editedProd.listing.basePriceTzs, 820000);
+    assert.deepEqual(editedProd.listing.imageUrls, [
+      'data:image/jpeg;base64,NEW_MAIN_PHOTO',
+      'data:image/jpeg;base64,SECOND_ANGLE',
+    ]);
+  });
 });

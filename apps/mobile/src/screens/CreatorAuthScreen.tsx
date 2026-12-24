@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
+  Image,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -10,6 +12,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
 import {
   TANZANIA_REGIONS,
@@ -54,6 +57,8 @@ export function CreatorAuthScreen({ lang, onAuthenticated }: CreatorAuthScreenPr
   // Register fields
   const [displayName, setDisplayName] = useState('');
   const [handle, setHandle] = useState('');
+  const [avatarDataUri, setAvatarDataUri] = useState('');
+  const [coverDataUri, setCoverDataUri] = useState('');
   const [phone, setPhone] = useState('');
   const [pin, setPin] = useState('');
   const [location, setLocation] = useState('Dar es Salaam');
@@ -77,6 +82,34 @@ export function CreatorAuthScreen({ lang, onAuthenticated }: CreatorAuthScreenPr
     setSelectedCats((prev) =>
       prev.includes(cat) ? (prev.length > 1 ? prev.filter((c) => c !== cat) : prev) : [...prev, cat],
     );
+  }
+
+  async function pickCreatorImage(kind: 'avatar' | 'cover') {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      Alert.alert(
+        sw ? 'Ruhusa inahitajika' : 'Permission needed',
+        sw ? 'Ruhusu picha ili kupakia picha yako.' : 'Allow photo library access to pick your image.',
+      );
+      return;
+    }
+    const picked = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: true,
+      aspect: kind === 'cover' ? [16, 9] : [1, 1],
+      quality: kind === 'cover' ? 0.55 : 0.45,
+      base64: true,
+    });
+    if (picked.canceled || !picked.assets?.[0]) return;
+    const asset = picked.assets[0];
+    if (asset.base64) {
+      const mime = asset.mimeType ?? 'image/jpeg';
+      const uri = asset.base64.startsWith('data:')
+        ? asset.base64
+        : `data:${mime};base64,${asset.base64}`;
+      if (kind === 'cover') setCoverDataUri(uri);
+      else setAvatarDataUri(uri);
+    }
   }
 
   async function handleLogin() {
@@ -116,6 +149,8 @@ export function CreatorAuthScreen({ lang, onAuthenticated }: CreatorAuthScreenPr
         handle: handle.trim(),
         phone: phone.trim(),
         pin: pin.trim(),
+        avatarUrl: avatarDataUri || undefined,
+        coverImageUrl: coverDataUri || undefined,
         location: location.trim() || 'Dar es Salaam',
         district: location.trim() || 'Dar es Salaam',
         followersCount: Number(followers.replace(/[^0-9]/g, '')) || 10000,
@@ -233,6 +268,51 @@ export function CreatorAuthScreen({ lang, onAuthenticated }: CreatorAuthScreenPr
           </View>
         ) : (
           <View style={styles.card}>
+            {/* Optional Cover Banner (16:9) + Profile Photo Picker */}
+            <View style={styles.regCoverCard}>
+              <TouchableOpacity
+                style={styles.regCoverBanner}
+                onPress={() => void pickCreatorImage('cover')}
+                activeOpacity={0.85}
+              >
+                {coverDataUri ? (
+                  <Image source={{ uri: coverDataUri }} style={styles.regCoverImg} resizeMode="cover" />
+                ) : (
+                  <View style={styles.regCoverPlaceholder}>
+                    <Ionicons name="image-outline" size={20} color="rgba(255,255,255,0.88)" />
+                    <Text style={styles.regCoverPlaceholderText}>
+                      {sw ? 'Ongeza Picha ya Cover (16:9)' : 'Add Cover Photo (16:9)'}
+                    </Text>
+                  </View>
+                )}
+              </TouchableOpacity>
+              <View style={styles.regAvatarRow}>
+                <TouchableOpacity
+                  style={styles.regAvatarBtn}
+                  onPress={() => void pickCreatorImage('avatar')}
+                  activeOpacity={0.85}
+                >
+                  {avatarDataUri ? (
+                    <Image source={{ uri: avatarDataUri }} style={styles.regAvatarImg} />
+                  ) : (
+                    <View style={styles.regAvatarEmpty}>
+                      <Ionicons name="camera-outline" size={20} color={ACCENT} />
+                    </View>
+                  )}
+                </TouchableOpacity>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 12.5, fontWeight: '700', color: INK }}>
+                    {sw ? 'Picha ya Wasifu & Cover' : 'Profile & Cover Photos'}
+                  </Text>
+                  <Text style={{ fontSize: 11.5, color: MUTED }}>
+                    {sw
+                      ? 'Gusa juu kuweka cover na duara kuweka picha ya wasifu'
+                      : 'Tap banner for 16:9 cover · tap circle for profile photo'}
+                  </Text>
+                </View>
+              </View>
+            </View>
+
             <Text style={styles.label}>{sw ? 'Jina Kamili *' : 'Full Name *'}</Text>
             <TextInput
               style={styles.input}
@@ -507,4 +587,58 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   primaryBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
+  regCoverCard: {
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: BORDER,
+    backgroundColor: SURFACE,
+    overflow: 'hidden',
+    paddingBottom: 10,
+  },
+  regCoverBanner: {
+    width: '100%',
+    height: 116,
+    backgroundColor: '#1E1B4B',
+  },
+  regCoverImg: {
+    width: '100%',
+    height: '100%',
+  },
+  regCoverPlaceholder: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+  },
+  regCoverPlaceholderText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: 'rgba(255,255,255,0.9)',
+  },
+  regAvatarRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 12,
+    marginTop: 6,
+  },
+  regAvatarBtn: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    marginTop: -28,
+    borderWidth: 3,
+    borderColor: '#FFFFFF',
+    backgroundColor: ACCENT_SOFT,
+    overflow: 'hidden',
+  },
+  regAvatarImg: {
+    width: '100%',
+    height: '100%',
+  },
+  regAvatarEmpty: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 });

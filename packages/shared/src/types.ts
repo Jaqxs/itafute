@@ -276,12 +276,22 @@ export interface CreatorPortfolioItem {
   durationSec?: number;
 }
 
+export interface CreatorServiceRates {
+  reel?: number;
+  story?: number;
+  photoshoot?: number;
+  review?: number;
+  event?: number;
+  package?: number;
+}
+
 export interface CreatorProfile {
   id: string;
   displayName: string;
   handle: string; // e.g. @beautybyzara
   bio: string;
   avatarUrl: string;
+  coverImageUrl?: string;
   location: string; // e.g. Dar es Salaam (Region / Mkoa)
   district: string; // Legacy alias for region/area
   instagramUrl?: string;
@@ -298,6 +308,7 @@ export interface CreatorProfile {
   categories: CreatorCategory[];
   servicesOffered: CreatorServiceType[];
   startingPriceTzs: number;
+  serviceRates?: CreatorServiceRates;
   availability: 'available' | 'busy';
   sampleVideoUrl?: string;
   portfolio: CreatorPortfolioItem[];

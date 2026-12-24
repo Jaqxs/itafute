@@ -27,6 +27,7 @@ import {
   type SellerProfile,
 } from '@itafute/shared';
 import { creatorApi, type EnrichedCampaign } from '../api/creatorClient';
+import { CreatorProfileModal } from '../components/CreatorProfileModal';
 import { formatTzs } from '../utils/format';
 
 export type CreatorsMode = 'business' | 'creator' | 'customer';
@@ -666,7 +667,23 @@ export function CreatorsStudioScreen({
                         onPress={() => setActiveProfile(creator)}
                         activeOpacity={0.85}
                       >
-                        <Image source={{ uri: creator.avatarUrl }} style={styles.portraitImg} />
+                        {creator.avatarUrl || creator.coverImageUrl ? (
+                          <Image
+                            source={{ uri: creator.avatarUrl || creator.coverImageUrl }}
+                            style={styles.portraitImg}
+                          />
+                        ) : (
+                          <View
+                            style={[
+                              styles.portraitImg,
+                              { backgroundColor: ACCENT, alignItems: 'center', justifyContent: 'center' },
+                            ]}
+                          >
+                            <Text style={{ color: '#FFFFFF', fontSize: 22, fontWeight: '800' }}>
+                              {creator.displayName.slice(0, 2).toUpperCase()}
+                            </Text>
+                          </View>
+                        )}
                         <View style={styles.portraitPlay}>
                           <Ionicons name="play" size={13} color="#FFFFFF" />
                         </View>
@@ -764,22 +781,28 @@ export function CreatorsStudioScreen({
                           ) : null}
                         </View>
 
-                        {/* 3 Portfolio Thumbs + "+5" Overflow Tile */}
-                        <View style={styles.miniPortfolioRow}>
-                          {creator.portfolio.slice(0, 3).map((item) => (
-                            <Image
-                              key={item.id}
-                              source={{ uri: item.thumbnailUrl }}
-                              style={styles.miniPortfolioImg}
-                            />
-                          ))}
-                          <TouchableOpacity
-                            style={styles.morePortfolioTile}
-                            onPress={() => setActiveProfile(creator)}
-                          >
-                            <Text style={styles.morePortfolioText}>+5</Text>
-                          </TouchableOpacity>
-                        </View>
+                        {/* Portfolio Thumbs */}
+                        {creator.portfolio.length > 0 ? (
+                          <View style={styles.miniPortfolioRow}>
+                            {creator.portfolio.slice(0, 3).map((item) => (
+                              <Image
+                                key={item.id}
+                                source={{ uri: item.thumbnailUrl }}
+                                style={styles.miniPortfolioImg}
+                              />
+                            ))}
+                            {creator.portfolio.length > 3 ? (
+                              <TouchableOpacity
+                                style={styles.morePortfolioTile}
+                                onPress={() => setActiveProfile(creator)}
+                              >
+                                <Text style={styles.morePortfolioText}>
+                                  +{creator.portfolio.length - 3}
+                                </Text>
+                              </TouchableOpacity>
+                            ) : null}
+                          </View>
+                        ) : null}
                       </View>
                     </View>
 
@@ -1474,254 +1497,28 @@ export function CreatorsStudioScreen({
       )}
 
       {/* ================================================================= */}
-      {/* FULL CREATOR PROFILE MODAL (Exact Image 1 Right Screen)           */}
+      {/* REDESIGNED FULL CREATOR PROFILE MODAL                             */}
       {/* ================================================================= */}
-      <Modal
+      <CreatorProfileModal
         visible={activeProfile !== null}
-        animationType="slide"
-        onRequestClose={() => setActiveProfile(null)}
-      >
-        {activeProfile ? (
-          <View style={styles.fullProfileRoot}>
-            {/* Top Bar */}
-            <View style={styles.profileTopBar}>
-              <TouchableOpacity onPress={() => setActiveProfile(null)} style={styles.profileIconBtn}>
-                <Ionicons name="chevron-back" size={22} color={INK} />
-              </TouchableOpacity>
-              <Text style={styles.profileTopTitle}>Creator Profile</Text>
-              <TouchableOpacity
-                onPress={() => toggleFavorite(activeProfile.id)}
-                style={styles.profileIconBtn}
-              >
-                <Ionicons
-                  name={favorites.includes(activeProfile.id) ? 'heart' : 'heart-outline'}
-                  size={21}
-                  color={favorites.includes(activeProfile.id) ? '#E11D48' : INK}
-                />
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 36 }}>
-              {/* Cover Image */}
-              <Image
-                source={{
-                  uri: activeProfile.portfolio[0]?.thumbnailUrl ?? activeProfile.avatarUrl,
-                }}
-                style={styles.coverBanner}
-              />
-
-              <View style={styles.profileBody}>
-                {/* Overlapping Avatar + Name + Invite CTA */}
-                <View style={styles.profileHeaderRow}>
-                  <View style={styles.profileAvatarRing}>
-                    <Image source={{ uri: activeProfile.avatarUrl }} style={styles.profileAvatarImg} />
-                    {activeProfile.verificationStatus === 'verified' ? (
-                      <View style={styles.profileVerifyBadge}>
-                        <Ionicons name="checkmark" size={11} color="#FFFFFF" />
-                      </View>
-                    ) : null}
-                  </View>
-
-                  <View style={{ flex: 1, marginTop: 10 }}>
-                    <View style={styles.rowCenter}>
-                      <Text style={styles.profileName}>{activeProfile.displayName}</Text>
-                      {activeProfile.verificationStatus === 'verified' ? (
-                        <Ionicons name="checkmark-circle" size={16} color={ACCENT} />
-                      ) : null}
-                    </View>
-                    <Text style={styles.mutedText} numberOfLines={1}>
-                      {activeProfile.categories.map((c) => c[0].toUpperCase() + c.slice(1)).join(' · ')}
-                    </Text>
-                    <Text style={styles.mutedText}>{activeProfile.location}, Tanzania</Text>
-                  </View>
-
-                  <TouchableOpacity
-                    style={styles.profileInviteCta}
-                    onPress={() => {
-                      if (!selectedCreatorIds.includes(activeProfile.id)) {
-                        setSelectedCreatorIds((prev) => [...prev, activeProfile.id]);
-                      }
-                      setActiveProfile(null);
-                      setSubView('create');
-                    }}
-                  >
-                    <Ionicons name="paper-plane" size={13} color="#FFFFFF" />
-                    <Text style={styles.profileInviteCtaText}>Invite</Text>
-                  </TouchableOpacity>
-                </View>
-
-                {/* 4-Column Stats Bar (IG, TikTok, Engagement, Rating) */}
-                <View style={styles.statsBarCard}>
-                  <View style={styles.statsBarCol}>
-                    <Text style={styles.statsBarVal}>{formatFollowers(activeProfile.followersCount)}</Text>
-                    <Text style={styles.statsBarLbl}>IG Followers</Text>
-                  </View>
-                  <View style={styles.statsBarCol}>
-                    <Text style={styles.statsBarVal}>
-                      {formatFollowers(Math.round(activeProfile.followersCount * 0.42))}
-                    </Text>
-                    <Text style={styles.statsBarLbl}>TikTok</Text>
-                  </View>
-                  <View style={styles.statsBarCol}>
-                    <Text style={styles.statsBarVal}>{activeProfile.engagementRate}%</Text>
-                    <Text style={styles.statsBarLbl}>Engagement</Text>
-                  </View>
-                  <View style={styles.statsBarCol}>
-                    <Text style={styles.statsBarVal}>{activeProfile.ratingAvg} ★</Text>
-                    <Text style={styles.statsBarLbl}>Rating</Text>
-                  </View>
-                </View>
-
-                {/* About */}
-                <Text style={styles.profileSectionTitle}>About</Text>
-                <Text style={styles.profileBio}>{activeProfile.bio}</Text>
-
-                {/* Services & Rates — Interactive Editorial Service Cards */}
-                <View style={styles.rowBetween}>
-                  <Text style={styles.profileSectionTitle}>Services & Rates</Text>
-                  <View style={styles.protectedPill}>
-                    <Ionicons name="shield-checkmark" size={12} color="#15803D" />
-                    <Text style={styles.protectedPillText}>ITAFUTE Protected</Text>
-                  </View>
-                </View>
-                <View style={{ gap: 10 }}>
-                  {[
-                    {
-                      icon: 'videocam' as const,
-                      iconBg: '#EDE9FE',
-                      iconColor: '#6D28D9',
-                      title: 'Reel / TikTok Video',
-                      subtitle: '15–60s vertical video · Original hook & edit',
-                      tag: 'Most Popular',
-                      price: activeProfile.startingPriceTzs,
-                      featured: false,
-                    },
-                    {
-                      icon: 'play-circle' as const,
-                      iconBg: '#EFF6FF',
-                      iconColor: '#1D4ED8',
-                      title: 'Instagram Story Set',
-                      subtitle: '1–3 frames · Product demo + clickable link',
-                      tag: null,
-                      price: Math.round(activeProfile.startingPriceTzs * 0.45),
-                      featured: false,
-                    },
-                    {
-                      icon: 'images' as const,
-                      iconBg: '#FEF3C7',
-                      iconColor: '#B45309',
-                      title: 'Feed Photo Post',
-                      subtitle: 'High-res lifestyle shots · Brand tag & caption',
-                      tag: null,
-                      price: Math.round(activeProfile.startingPriceTzs * 0.65),
-                      featured: false,
-                    },
-                    {
-                      icon: 'sparkles' as const,
-                      iconBg: '#6D28D9',
-                      iconColor: '#FFFFFF',
-                      title: 'Full Campaign Package',
-                      subtitle: '1 Reel + 2 Stories + Photo post · Best ROI',
-                      tag: 'Best Value',
-                      price: Math.round(activeProfile.startingPriceTzs * 2.2),
-                      featured: true,
-                    },
-                  ].map((srv) => (
-                    <TouchableOpacity
-                      key={srv.title}
-                      style={[styles.serviceCard, srv.featured && styles.serviceCardFeatured]}
-                      onPress={() => {
-                        const target = activeProfile;
-                        setActiveProfile(null);
-                        setInviteCreatorTarget(target);
-                        setInviteFeeText(String(srv.price));
-                      }}
-                      activeOpacity={0.85}
-                    >
-                      <View style={[styles.serviceIconBox, { backgroundColor: srv.iconBg }]}>
-                        <Ionicons name={srv.icon} size={20} color={srv.iconColor} />
-                      </View>
-                      <View style={{ flex: 1, gap: 2 }}>
-                        <View style={styles.rowCenter}>
-                          <Text style={styles.serviceTitle}>{srv.title}</Text>
-                          {srv.tag ? (
-                            <View
-                              style={[
-                                styles.serviceTag,
-                                srv.featured && { backgroundColor: '#6D28D9' },
-                              ]}
-                            >
-                              <Text
-                                style={[
-                                  styles.serviceTagText,
-                                  srv.featured && { color: '#FFFFFF' },
-                                ]}
-                              >
-                                {srv.tag}
-                              </Text>
-                            </View>
-                          ) : null}
-                        </View>
-                        <Text style={styles.serviceSub}>{srv.subtitle}</Text>
-                      </View>
-                      <View style={styles.servicePriceCol}>
-                        <Text style={styles.serviceFrom}>From</Text>
-                        <Text style={[styles.servicePrice, srv.featured && { color: ACCENT }]}>
-                          {formatTzs(srv.price)}
-                        </Text>
-                      </View>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-
-                {/* Portfolio (Recent Work) with View Counts */}
-                <View style={styles.rowBetween}>
-                  <Text style={styles.profileSectionTitle}>Portfolio (Recent Work)</Text>
-                  <Text style={styles.clearLink}>See All</Text>
-                </View>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-                  {activeProfile.portfolio.map((item, idx) => (
-                    <View key={item.id} style={styles.workCard}>
-                      <Image source={{ uri: item.thumbnailUrl }} style={styles.workImg} />
-                      <View style={styles.workViewsPill}>
-                        <Ionicons name="play" size={10} color="#FFFFFF" />
-                        <Text style={styles.workViewsText}>{[182, 96, 210, 128][idx % 4]}K</Text>
-                      </View>
-                    </View>
-                  ))}
-                </ScrollView>
-
-                {/* Audience Insights 4-Card Lavender Grid */}
-                <Text style={styles.profileSectionTitle}>Audience Insights</Text>
-                <View style={styles.insightsGrid}>
-                  <View style={styles.insightTile}>
-                    <Ionicons name="female-outline" size={18} color={ACCENT} />
-                    <Text style={styles.insightVal}>78%</Text>
-                    <Text style={styles.insightLbl}>Women</Text>
-                  </View>
-                  <View style={styles.insightTile}>
-                    <Ionicons name="people-outline" size={18} color={ACCENT} />
-                    <Text style={styles.insightVal}>18 – 35</Text>
-                    <Text style={styles.insightLbl}>Age Range</Text>
-                  </View>
-                  <View style={styles.insightTile}>
-                    <Ionicons name="location-outline" size={18} color={ACCENT} />
-                    <Text style={styles.insightVal}>Tanzania</Text>
-                    <Text style={styles.insightLbl}>Top Location</Text>
-                  </View>
-                  <View style={styles.insightTile}>
-                    <Ionicons name="bar-chart-outline" size={18} color={ACCENT} />
-                    <Text style={styles.insightVal} numberOfLines={1}>
-                      {activeProfile.categories[0]?.toUpperCase() ?? 'STYLE'}
-                    </Text>
-                    <Text style={styles.insightLbl}>Top Interest</Text>
-                  </View>
-                </View>
-              </View>
-            </ScrollView>
-          </View>
-        ) : null}
-      </Modal>
+        creator={activeProfile}
+        lang={lang}
+        isFavorite={activeProfile ? favorites.includes(activeProfile.id) : false}
+        onToggleFavorite={toggleFavorite}
+        onInvite={(target, selectedPriceTzs) => {
+          setActiveProfile(null);
+          if (campaigns.length > 0) {
+            setInviteCreatorTarget(target);
+            setInviteFeeText(String(selectedPriceTzs ?? target.startingPriceTzs));
+          } else {
+            if (!selectedCreatorIds.includes(target.id)) {
+              setSelectedCreatorIds((prev) => [...prev, target.id]);
+            }
+            setSubView('create');
+          }
+        }}
+        onClose={() => setActiveProfile(null)}
+      />
 
       {/* SELECT CAMPAIGN TO INVITE CREATOR MODAL (#7) */}
       <Modal

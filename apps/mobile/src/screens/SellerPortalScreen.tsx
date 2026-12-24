@@ -129,8 +129,10 @@ export function SellerPortalScreen({
   const [invFilter, setInvFilter] = useState<InventoryFilter>('all');
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<string>('all');
   const [editingListingId, setEditingListingId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
   const [editPrice, setEditPrice] = useState('');
   const [editStock, setEditStock] = useState('');
+  const [editImages, setEditImages] = useState<string[]>([]);
 
   // Add product / service modal + Camera/Gallery photo
   const [showAddModal, setShowAddModal] = useState(false);
@@ -554,20 +556,108 @@ export function SellerPortalScreen({
     await loadWorkspace(selectedSellerId);
   }
 
-  async function handleSaveInlineEdit(listingId: string) {
+  function openEditingListing(item: ProductListing) {
+    setEditingListingId(item.id);
+    setEditTitle(item.title);
+    setEditPrice(String(item.basePriceTzs));
+    setEditStock(String(item.stockQty));
+    setEditImages([...(item.imageUrls ?? [])]);
+  }
+
+  async function pickEditListingPhoto(opts: { fromCamera?: boolean; replaceIndex?: number }) {
+    const fromCamera = Boolean(opts.fromCamera);
+    const perm = fromCamera
+      ? await ImagePicker.requestCameraPermissionsAsync()
+      : await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      setNotice({
+        kind: 'error',
+        text: sw
+          ? 'Ruhusu kamera/picha kwenye simu yako.'
+          : 'Camera or photo library permission is required.',
+      });
+      return;
+    }
+
+    const isSingleReplace = typeof opts.replaceIndex === 'number';
+    const result = fromCamera
+      ? await ImagePicker.launchCameraAsync({
+          mediaTypes: ['images'],
+          allowsEditing: isSingleReplace,
+          quality: 0.48,
+          base64: true,
+        })
+      : await ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ['images'],
+          allowsEditing: isSingleReplace,
+          allowsMultipleSelection: !isSingleReplace,
+          selectionLimit: isSingleReplace ? 1 : 6,
+          quality: 0.48,
+          base64: true,
+        });
+
+    if (result.canceled || !result.assets?.length) return;
+
+    const pickedUris: string[] = [];
+    for (const asset of result.assets) {
+      let dataUri = '';
+      if (asset.base64) {
+        const mime = asset.mimeType ?? 'image/jpeg';
+        dataUri = asset.base64.startsWith('data:')
+          ? asset.base64
+          : `data:${mime};base64,${asset.base64}`;
+      } else if (asset.uri) {
+        try {
+          const resp = await fetch(asset.uri);
+          const blob = await resp.blob();
+          dataUri = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onloadend = () => resolve(String(reader.result ?? ''));
+            reader.onerror = reject;
+            reader.readAsDataURL(blob);
+          });
+        } catch {
+          dataUri = asset.uri;
+        }
+      }
+      if (dataUri) pickedUris.push(dataUri);
+    }
+
+    if (pickedUris.length === 0) return;
+
+    if (typeof opts.replaceIndex === 'number') {
+      const targetIdx = opts.replaceIndex;
+      setEditImages((prev) => {
+        if (prev.length === 0) return [pickedUris[0]];
+        const copy = [...prev];
+        copy[Math.min(targetIdx, copy.length - 1)] = pickedUris[0];
+        return copy;
+      });
+    } else {
+      setEditImages((prev) => [...prev, ...pickedUris].slice(0, 6));
+    }
+  }
+
+  async function handleSaveInlineEdit(item: ProductListing) {
     const p = Number(editPrice);
     const s = Math.max(0, Number(editStock));
     if (!p || p <= 0) return;
     setBusy(true);
     try {
-      await sellerApi.updateListing(listingId, {
+      const isServiceItem = isServiceProvider || item.vertical === 'service';
+      await sellerApi.updateListing(item.id, {
+        title: editTitle.trim() || item.title,
         basePriceTzs: p,
-        stockQty: s,
-        status: s === 0 ? 'out_of_stock' : 'active',
+        stockQty: isServiceItem ? Math.max(1, item.stockQty) : s,
+        imageUrls: editImages,
+        ...(isServiceItem ? {} : { status: s === 0 ? 'out_of_stock' : 'active' }),
       });
       setEditingListingId(null);
       await loadWorkspace(selectedSellerId);
-      setNotice({ kind: 'info', text: sw ? 'Bei na stoo zimesasishwa.' : 'Price and stock updated.' });
+      setNotice({
+        kind: 'info',
+        text: sw ? 'Bidhaa na picha zimesasishwa.' : 'Product details and photos updated.',
+      });
     } finally {
       setBusy(false);
     }
@@ -1133,17 +1223,28 @@ export function SellerPortalScreen({
                     return (
                       <View key={item.id} style={[styles.catalogRow, idx === 0 && { borderTopWidth: 0 }]}>
                         <View style={styles.catalogTop}>
-                          {item.imageUrls[0] ? (
-                            <Image source={{ uri: item.imageUrls[0] }} style={styles.listThumb} />
-                          ) : (
-                            <View style={[styles.listThumbPlaceholder, isServiceItem && { backgroundColor: '#F5F3FF' }]}>
-                              <Ionicons
-                                name={isServiceItem ? 'briefcase-outline' : 'cube-outline'}
-                                size={20}
-                                color={isServiceItem ? '#6D28D9' : TOKENS.color.textMuted}
-                              />
+                          <TouchableOpacity
+                            activeOpacity={0.85}
+                            onPress={() => {
+                              if (!isEditing) openEditingListing(item);
+                            }}
+                            style={{ position: 'relative' }}
+                          >
+                            {item.imageUrls[0] ? (
+                              <Image source={{ uri: item.imageUrls[0] }} style={styles.listThumb} />
+                            ) : (
+                              <View style={[styles.listThumbPlaceholder, isServiceItem && { backgroundColor: '#F5F3FF' }]}>
+                                <Ionicons
+                                  name={isServiceItem ? 'briefcase-outline' : 'cube-outline'}
+                                  size={20}
+                                  color={isServiceItem ? '#6D28D9' : TOKENS.color.textMuted}
+                                />
+                              </View>
+                            )}
+                            <View style={styles.thumbEditBadge}>
+                              <Ionicons name="camera" size={10} color="#FFFFFF" />
                             </View>
-                          )}
+                          </TouchableOpacity>
                           <View style={{ flex: 1 }}>
                             <Text style={styles.itemTitle} numberOfLines={2}>{item.title}</Text>
                             <View style={[styles.rowGap, { marginTop: 4 }]}>
@@ -1235,9 +1336,7 @@ export function SellerPortalScreen({
                                 if (isEditing) {
                                   setEditingListingId(null);
                                 } else {
-                                  setEditingListingId(item.id);
-                                  setEditPrice(String(item.basePriceTzs));
-                                  setEditStock(String(item.stockQty));
+                                  openEditingListing(item);
                                 }
                               }}
                             >
@@ -1252,6 +1351,125 @@ export function SellerPortalScreen({
 
                         {isEditing && (
                           <View style={styles.inlinePanel}>
+                            {/* Product / Service Photos Editor (Change, Replace, Add, Remove) */}
+                            <View style={styles.editPhotosSection}>
+                              <View style={[styles.rowGap, { justifyContent: 'space-between', flexWrap: 'wrap' }]}>
+                                <Text style={styles.miniLabel}>
+                                  {sw
+                                    ? `Picha (${editImages.length}/6)`
+                                    : `Photos (${editImages.length}/6)`}
+                                </Text>
+                                <View style={styles.rowGap}>
+                                  <TouchableOpacity
+                                    style={[styles.editPhotoActionBtn, { borderColor: themeAccent }]}
+                                    onPress={() => void pickEditListingPhoto({ replaceIndex: 0 })}
+                                  >
+                                    <Ionicons name="swap-horizontal-outline" size={13} color={themeAccent} />
+                                    <Text style={[styles.editPhotoActionText, { color: themeAccent }]}>
+                                      {editImages.length > 0
+                                        ? sw ? 'Badili Picha' : 'Change Image'
+                                        : sw ? 'Weka Picha' : 'Upload Image'}
+                                    </Text>
+                                  </TouchableOpacity>
+                                  {editImages.length < 6 ? (
+                                    <>
+                                      <TouchableOpacity
+                                        style={styles.editPhotoActionBtn}
+                                        onPress={() => void pickEditListingPhoto({ fromCamera: false })}
+                                      >
+                                        <Ionicons name="images-outline" size={13} color={TOKENS.color.textPrimary} />
+                                        <Text style={styles.editPhotoActionText}>
+                                          {sw ? '+ Picha' : '+ Add'}
+                                        </Text>
+                                      </TouchableOpacity>
+                                      <TouchableOpacity
+                                        style={styles.editPhotoActionBtn}
+                                        onPress={() => void pickEditListingPhoto({ fromCamera: true })}
+                                      >
+                                        <Ionicons name="camera-outline" size={13} color={TOKENS.color.textPrimary} />
+                                      </TouchableOpacity>
+                                    </>
+                                  ) : null}
+                                </View>
+                              </View>
+
+                              {editImages.length > 0 ? (
+                                <ScrollView
+                                  horizontal
+                                  showsHorizontalScrollIndicator={false}
+                                  contentContainerStyle={{ gap: 8, paddingTop: 4 }}
+                                >
+                                  {editImages.map((imgUri, imgIdx) => (
+                                    <View key={`edit-img-${imgIdx}`} style={styles.editImgCard}>
+                                      <TouchableOpacity
+                                        activeOpacity={0.85}
+                                        onPress={() => {
+                                          if (imgIdx === 0) {
+                                            void pickEditListingPhoto({ replaceIndex: 0 });
+                                          } else {
+                                            // Promote tapped photo to primary cover image
+                                            setEditImages((prev) => [
+                                              prev[imgIdx],
+                                              ...prev.filter((_, i) => i !== imgIdx),
+                                            ]);
+                                          }
+                                        }}
+                                      >
+                                        <Image source={{ uri: imgUri }} style={styles.editImgThumb} />
+                                      </TouchableOpacity>
+
+                                      {imgIdx === 0 ? (
+                                        <View style={[styles.editMainBadge, { backgroundColor: themeAccent }]}>
+                                          <Text style={styles.editMainBadgeText}>
+                                            {sw ? 'Kuu' : 'Main'}
+                                          </Text>
+                                        </View>
+                                      ) : null}
+
+                                      <TouchableOpacity
+                                        style={styles.editImgReplaceBtn}
+                                        onPress={() => void pickEditListingPhoto({ replaceIndex: imgIdx })}
+                                      >
+                                        <Ionicons name="camera-outline" size={11} color="#FFFFFF" />
+                                      </TouchableOpacity>
+
+                                      <TouchableOpacity
+                                        style={styles.editImgRemoveBtn}
+                                        onPress={() =>
+                                          setEditImages((prev) => prev.filter((_, i) => i !== imgIdx))
+                                        }
+                                      >
+                                        <Ionicons name="close" size={11} color="#FFFFFF" />
+                                      </TouchableOpacity>
+                                    </View>
+                                  ))}
+                                </ScrollView>
+                              ) : (
+                                <TouchableOpacity
+                                  style={styles.editEmptyPhotoStrip}
+                                  onPress={() => void pickEditListingPhoto({ replaceIndex: 0 })}
+                                >
+                                  <Ionicons name="image-outline" size={18} color={themeAccent} />
+                                  <Text style={[styles.editPhotoActionText, { color: themeAccent }]}>
+                                    {sw ? 'Gusa hapa kuchagua picha ya bidhaa' : 'Tap to choose product image'}
+                                  </Text>
+                                </TouchableOpacity>
+                              )}
+                            </View>
+
+                            <View style={{ marginBottom: 10 }}>
+                              <Text style={styles.miniLabel}>
+                                {isServiceItem
+                                  ? sw ? 'Jina la Huduma' : 'Service Title'
+                                  : sw ? 'Jina la Bidhaa' : 'Product Title'}
+                              </Text>
+                              <TextInput
+                                style={[styles.input, { marginBottom: 0 }]}
+                                value={editTitle}
+                                onChangeText={setEditTitle}
+                              />
+                            </View>
+
                             <View style={styles.twoCol}>
                               <View style={{ flex: 1 }}>
                                 <Text style={styles.miniLabel}>
@@ -1278,7 +1496,7 @@ export function SellerPortalScreen({
                               <TouchableOpacity
                                 style={[styles.primaryBtn, { alignSelf: 'flex-end', height: 42, backgroundColor: themeAccent }]}
                                 disabled={busy}
-                                onPress={() => handleSaveInlineEdit(item.id)}
+                                onPress={() => handleSaveInlineEdit(item)}
                               >
                                 <Text style={styles.primaryBtnText}>{sw ? 'Hifadhi' : 'Save'}</Text>
                               </TouchableOpacity>
@@ -2899,5 +3117,97 @@ const styles = StyleSheet.create({
   availToggleText: {
     fontSize: 12,
     fontWeight: '600',
+  },
+  thumbEditBadge: {
+    position: 'absolute',
+    right: 3,
+    bottom: 3,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: 'rgba(15, 23, 42, 0.72)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  editPhotosSection: {
+    marginBottom: 12,
+    gap: 6,
+  },
+  editPhotoActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 8,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+  },
+  editPhotoActionText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: TOKENS.color.textPrimary,
+  },
+  editImgCard: {
+    width: 72,
+    height: 72,
+    borderRadius: 10,
+    overflow: 'hidden',
+    position: 'relative',
+    backgroundColor: '#E2E8F0',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+  },
+  editImgThumb: {
+    width: '100%',
+    height: '100%',
+  },
+  editMainBadge: {
+    position: 'absolute',
+    left: 4,
+    top: 4,
+    paddingHorizontal: 5,
+    paddingVertical: 1.5,
+    borderRadius: 5,
+  },
+  editMainBadgeText: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  editImgReplaceBtn: {
+    position: 'absolute',
+    left: 4,
+    bottom: 4,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: 'rgba(15, 23, 42, 0.74)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  editImgRemoveBtn: {
+    position: 'absolute',
+    right: 4,
+    top: 4,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: 'rgba(185, 28, 28, 0.85)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  editEmptyPhotoStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: '#CBD5E1',
+    backgroundColor: '#FFFFFF',
   },
 });

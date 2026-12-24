@@ -26,6 +26,7 @@ import {
   type ListingWithSeller,
 } from '../api/client';
 import { creatorApi } from '../api/creatorClient';
+import { CreatorProfileModal } from '../components/CreatorProfileModal';
 import { DiscoveryFeedSection } from '../components/DiscoveryFeedSection';
 import { ListingCard } from '../components/ListingCard';
 import { TOKENS } from '../theme/tokens';
@@ -56,6 +57,7 @@ export function HomeScreen({
   const [results, setResults] = useState<ListingWithSeller[]>([]);
   const [discoveryFeed, setDiscoveryFeed] = useState<DiscoveryFeedResponse | null>(null);
   const [trendingCreators, setTrendingCreators] = useState<CreatorProfile[]>([]);
+  const [selectedCreatorProfile, setSelectedCreatorProfile] = useState<CreatorProfile | null>(null);
   const [recentCategories, setRecentCategories] = useState<string[]>([]);
   const [recentQueries, setRecentQueries] = useState<string[]>([]);
   const [recentBrands, setRecentBrands] = useState<string[]>([]);
@@ -476,7 +478,7 @@ export function HomeScreen({
                   <TouchableOpacity
                     key={c.id}
                     style={styles.creatorAvatarTile}
-                    onPress={onOpenCreators}
+                    onPress={() => setSelectedCreatorProfile(c)}
                     activeOpacity={0.8}
                   >
                     <View style={styles.creatorAvatarRing}>
@@ -514,11 +516,13 @@ export function HomeScreen({
                   <TouchableOpacity
                     key={`grid-${c.id}`}
                     style={styles.igDiscoverTile}
-                    onPress={onOpenCreators}
+                    onPress={() => setSelectedCreatorProfile(c)}
                     activeOpacity={0.85}
                   >
                     <Image
-                      source={{ uri: c.portfolio[0]?.thumbnailUrl ?? c.avatarUrl }}
+                      source={{
+                        uri: c.portfolio[0]?.thumbnailUrl || c.coverImageUrl || c.avatarUrl,
+                      }}
                       style={styles.igDiscoverImg}
                     />
                     <View style={styles.igDiscoverOverlay}>
@@ -708,6 +712,12 @@ export function HomeScreen({
           ))}
         </View>
       )}
+      <CreatorProfileModal
+        visible={selectedCreatorProfile !== null}
+        creator={selectedCreatorProfile}
+        lang={lang}
+        onClose={() => setSelectedCreatorProfile(null)}
+      />
     </ScrollView>
   );
 }

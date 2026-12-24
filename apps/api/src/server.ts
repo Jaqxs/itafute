@@ -824,6 +824,7 @@ export function createApiServer() {
         if (!item) return json(res, 404, { error: 'Listing not found' });
         const body = await readBody<Partial<ProductListing>>(req);
         if (typeof body.title === 'string' && body.title.trim()) item.title = body.title.trim();
+        if (typeof body.brand === 'string') item.brand = body.brand.trim() || undefined;
         if (typeof body.description === 'string') item.description = body.description.trim();
         if (typeof body.categoryId === 'string' && body.categoryId.trim()) item.categoryId = body.categoryId.trim();
         if (body.vertical === 'product' || body.vertical === 'service') item.vertical = body.vertical;

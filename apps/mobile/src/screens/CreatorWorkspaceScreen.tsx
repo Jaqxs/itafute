@@ -26,6 +26,7 @@ import type {
   PaymentMethod,
 } from '@itafute/shared';
 import { creatorApi } from '../api/creatorClient';
+import { CreatorProfileModal } from '../components/CreatorProfileModal';
 import { formatTzs } from '../utils/format';
 
 export type CreatorTabKey = 'studio' | 'jobs' | 'portfolio' | 'wallet' | 'insights';
@@ -81,6 +82,25 @@ export function CreatorWorkspaceScreen({
   // Portfolio editor state
   const [editBio, setEditBio] = useState(authenticatedCreator.bio);
   const [editRate, setEditRate] = useState(String(authenticatedCreator.startingPriceTzs));
+  const [editStoryRate, setEditStoryRate] = useState(
+    String(
+      authenticatedCreator.serviceRates?.story ??
+        Math.round(authenticatedCreator.startingPriceTzs * 0.45),
+    ),
+  );
+  const [editPhotoRate, setEditPhotoRate] = useState(
+    String(
+      authenticatedCreator.serviceRates?.photoshoot ??
+        Math.round(authenticatedCreator.startingPriceTzs * 0.65),
+    ),
+  );
+  const [editPackageRate, setEditPackageRate] = useState(
+    String(
+      authenticatedCreator.serviceRates?.package ??
+        Math.round(authenticatedCreator.startingPriceTzs * 2.2),
+    ),
+  );
+  const [previewProfileOpen, setPreviewProfileOpen] = useState(false);
   const [editInstagram, setEditInstagram] = useState(authenticatedCreator.instagramUrl ?? '');
   const [editTiktok, setEditTiktok] = useState(authenticatedCreator.tiktokUrl ?? '');
   const [editYoutube, setEditYoutube] = useState(authenticatedCreator.youtubeUrl ?? '');
@@ -107,6 +127,7 @@ export function CreatorWorkspaceScreen({
   } | null>(null);
   const [uploadingVideo, setUploadingVideo] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [uploadingCover, setUploadingCover] = useState(false);
   const [uploadingPortfolio, setUploadingPortfolio] = useState(false);
 
   // Submit video modal
@@ -136,6 +157,24 @@ export function CreatorWorkspaceScreen({
       setInsights(res.insights);
       setEditBio(res.creator.bio);
       setEditRate(String(res.creator.startingPriceTzs));
+      setEditStoryRate(
+        String(
+          res.creator.serviceRates?.story ??
+            Math.round(res.creator.startingPriceTzs * 0.45),
+        ),
+      );
+      setEditPhotoRate(
+        String(
+          res.creator.serviceRates?.photoshoot ??
+            Math.round(res.creator.startingPriceTzs * 0.65),
+        ),
+      );
+      setEditPackageRate(
+        String(
+          res.creator.serviceRates?.package ??
+            Math.round(res.creator.startingPriceTzs * 2.2),
+        ),
+      );
       setEditInstagram(res.creator.instagramUrl ?? '');
       setEditTiktok(res.creator.tiktokUrl ?? '');
       setEditYoutube(res.creator.youtubeUrl ?? '');
@@ -274,6 +313,60 @@ export function CreatorWorkspaceScreen({
       Alert.alert('Upload error', err instanceof Error ? err.message : 'Profile photo upload failed');
     } finally {
       setUploadingAvatar(false);
+    }
+  }
+
+  async function handlePickCoverPhoto() {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      Alert.alert('Permission needed', 'Allow photo library access to upload your cover photo.');
+      return;
+    }
+    const picked = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: true,
+      aspect: [16, 9],
+      quality: 0.55,
+      base64: true,
+    });
+    if (picked.canceled || !picked.assets?.[0]) return;
+    const asset = picked.assets[0];
+    setUploadingCover(true);
+    try {
+      let dataUri = '';
+      if (asset.base64) {
+        const mime = asset.mimeType ?? 'image/jpeg';
+        dataUri = asset.base64.startsWith('data:')
+          ? asset.base64
+          : `data:${mime};base64,${asset.base64}`;
+      } else if (asset.uri) {
+        const resp = await fetch(asset.uri);
+        const blob = await resp.blob();
+        dataUri = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onloadend = () => resolve(String(reader.result ?? ''));
+          reader.onerror = reject;
+          reader.readAsDataURL(blob);
+        });
+      }
+      if (!dataUri) {
+        Alert.alert('Upload failed', 'Could not read cover photo.');
+        return;
+      }
+      const res = await creatorApi.updateCreatorProfile(creator.id, {
+        coverImageUrl: dataUri,
+      });
+      const updatedCreator: CreatorProfile = {
+        ...res.creator,
+        coverImageUrl: dataUri,
+      };
+      setCreator(updatedCreator);
+      onProfileUpdated(updatedCreator);
+      Alert.alert(sw ? 'Cover Photo Imehifadhiwa!' : 'Cover Photo Updated!');
+    } catch (err) {
+      Alert.alert('Upload error', err instanceof Error ? err.message : 'Cover photo upload failed');
+    } finally {
+      setUploadingCover(false);
     }
   }
 
@@ -427,9 +520,19 @@ export function CreatorWorkspaceScreen({
   async function handleSaveProfile(overrides?: Partial<CreatorProfile>) {
     setBusy(true);
     try {
+      const reelRate = Number(editRate.replace(/[^0-9]/g, '')) || creator.startingPriceTzs;
+      const storyRate = Number(editStoryRate.replace(/[^0-9]/g, '')) || Math.round(reelRate * 0.45);
+      const photoRate = Number(editPhotoRate.replace(/[^0-9]/g, '')) || Math.round(reelRate * 0.65);
+      const pkgRate = Number(editPackageRate.replace(/[^0-9]/g, '')) || Math.round(reelRate * 2.2);
       const res = await creatorApi.updateCreatorProfile(creator.id, {
         bio: editBio.trim(),
-        startingPriceTzs: Number(editRate.replace(/[^0-9]/g, '')) || creator.startingPriceTzs,
+        startingPriceTzs: reelRate,
+        serviceRates: {
+          reel: reelRate,
+          story: storyRate,
+          photoshoot: photoRate,
+          package: pkgRate,
+        },
         instagramUrl: editInstagram.trim(),
         tiktokUrl: editTiktok.trim(),
         youtubeUrl: editYoutube.trim(),
@@ -717,43 +820,120 @@ export function CreatorWorkspaceScreen({
         ) : null}
 
         {/* ============================================================= */}
-        {/* TAB 3: PORTFOLIO (Public Profile, Avatar & Portfolio Upload)  */}
+        {/* TAB 3: PORTFOLIO (Cover Photo, Avatar, Rates & Portfolio)     */}
         {/* ============================================================= */}
         {activeTab === 'portfolio' ? (
           <View style={styles.card}>
-            <Text style={styles.sectionTitle}>Public Creator Portfolio</Text>
-            <Text style={styles.mutedText}>
-              Upload your own real profile photo and portfolio work so brands and shoppers know who you are.
-            </Text>
+            <View style={styles.rowBetween}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.sectionTitle}>
+                  {sw ? 'Wasifu wako wa Creator' : 'Public Creator Profile'}
+                </Text>
+                <Text style={styles.mutedText}>
+                  {sw
+                    ? 'Weka picha ya cover (16:9), picha ya wasifu, huduma na kazi zako.'
+                    : 'Customize your 16:9 cover banner, profile photo, service rates, and portfolio.'}
+                </Text>
+              </View>
+              <TouchableOpacity
+                style={styles.previewPillBtn}
+                onPress={() => setPreviewProfileOpen(true)}
+                activeOpacity={0.85}
+              >
+                <Ionicons name="eye-outline" size={14} color={ACCENT} />
+                <Text style={styles.previewPillText}>{sw ? 'Hakiki' : 'Preview'}</Text>
+              </TouchableOpacity>
+            </View>
 
-            {/* Real Profile Picture Uploader */}
-            <View style={styles.avatarUploadRow}>
-              {creator.avatarUrl ? (
-                <Image source={{ uri: creator.avatarUrl }} style={styles.profilePicLarge} />
-              ) : (
-                <View style={[styles.profilePicLarge, styles.avatarFallback]}>
-                  <Text style={[styles.avatarFallbackText, { fontSize: 22 }]}>
-                    {creator.displayName.slice(0, 2).toUpperCase()}
+            {/* Live Cover Photo (16:9) + Overlapping Avatar Visual Editor */}
+            <View style={styles.coverEditorCard}>
+              <TouchableOpacity
+                style={styles.coverPreviewBox}
+                onPress={() => void handlePickCoverPhoto()}
+                disabled={uploadingCover}
+                activeOpacity={0.88}
+              >
+                {creator.coverImageUrl ? (
+                  <Image
+                    source={{ uri: creator.coverImageUrl }}
+                    style={styles.coverPreviewImg}
+                    resizeMode="cover"
+                  />
+                ) : (
+                  <View style={styles.coverEmptyBanner}>
+                    <Ionicons name="image-outline" size={24} color="rgba(255,255,255,0.85)" />
+                    <Text style={styles.coverEmptyTitle}>
+                      {sw ? 'Ongeza Picha ya Cover (16:9)' : 'Add Wide Cover Photo (16:9)'}
+                    </Text>
+                  </View>
+                )}
+                <View style={styles.coverEditFloatingBtn}>
+                  <Ionicons name="camera-outline" size={14} color="#FFFFFF" />
+                  <Text style={styles.coverEditFloatingText}>
+                    {uploadingCover
+                      ? sw ? 'Inapakia...' : 'Uploading...'
+                      : creator.coverImageUrl
+                        ? sw ? 'Badili Cover' : 'Change Cover'
+                        : sw ? 'Pakia Cover' : 'Upload Cover'}
                   </Text>
                 </View>
-              )}
-              <View style={{ flex: 1, gap: 6 }}>
-                <Text style={styles.cardTitle}>{creator.displayName}</Text>
-                <Text style={styles.mutedText}>{creator.handle}</Text>
+              </TouchableOpacity>
+
+              <View style={styles.coverEditorBottomRow}>
                 <TouchableOpacity
-                  style={styles.applyBtn}
+                  style={styles.editorAvatarWrap}
                   onPress={() => void handlePickProfilePhoto()}
                   disabled={uploadingAvatar}
+                  activeOpacity={0.85}
                 >
-                  <Ionicons name="camera-outline" size={15} color={ACCENT} />
-                  <Text style={styles.applyBtnText}>
-                    {uploadingAvatar
-                      ? 'Uploading Photo...'
-                      : creator.avatarUrl
-                        ? 'Change Profile Photo'
-                        : 'Upload Profile Photo'}
-                  </Text>
+                  {creator.avatarUrl ? (
+                    <Image source={{ uri: creator.avatarUrl }} style={styles.profilePicLarge} />
+                  ) : (
+                    <View style={[styles.profilePicLarge, styles.avatarFallback]}>
+                      <Text style={[styles.avatarFallbackText, { fontSize: 22 }]}>
+                        {creator.displayName.slice(0, 2).toUpperCase()}
+                      </Text>
+                    </View>
+                  )}
+                  <View style={styles.avatarCameraDot}>
+                    <Ionicons name="camera" size={12} color="#FFFFFF" />
+                  </View>
                 </TouchableOpacity>
+
+                <View style={{ flex: 1, paddingTop: 6 }}>
+                  <Text style={styles.cardTitle}>{creator.displayName}</Text>
+                  <Text style={styles.mutedText}>{creator.handle} · {creator.location}</Text>
+                  <View style={{ flexDirection: 'row', gap: 8, marginTop: 6, flexWrap: 'wrap' }}>
+                    <TouchableOpacity
+                      style={styles.miniPhotoBtn}
+                      onPress={() => void handlePickProfilePhoto()}
+                      disabled={uploadingAvatar}
+                    >
+                      <Ionicons name="person-circle-outline" size={14} color={ACCENT} />
+                      <Text style={styles.miniPhotoBtnText}>
+                        {uploadingAvatar
+                          ? 'Uploading...'
+                          : creator.avatarUrl
+                            ? sw ? 'Badili Picha' : 'Profile Photo'
+                            : sw ? 'Weka Picha' : 'Add Avatar'}
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.miniPhotoBtn}
+                      onPress={() => void handlePickCoverPhoto()}
+                      disabled={uploadingCover}
+                    >
+                      <Ionicons name="image-outline" size={14} color={ACCENT} />
+                      <Text style={styles.miniPhotoBtnText}>
+                        {uploadingCover
+                          ? 'Uploading...'
+                          : creator.coverImageUrl
+                            ? sw ? 'Badili Cover' : 'Cover Photo'
+                            : sw ? 'Ongeza Cover' : 'Add Cover'}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
               </View>
             </View>
 
@@ -793,13 +973,66 @@ export function CreatorWorkspaceScreen({
               multiline
             />
 
-            <Text style={styles.label}>Starting Rate (TZS)</Text>
-            <TextInput
-              style={styles.input}
-              value={editRate}
-              onChangeText={setEditRate}
-              keyboardType="numeric"
-            />
+            {/* Structured Services & Rates Editor */}
+            <View style={styles.ratesEditorBox}>
+              <View style={styles.rowCenter}>
+                <Ionicons name="pricetag-outline" size={15} color={ACCENT} />
+                <Text style={styles.cardTitle}>
+                  {sw ? 'Huduma na Viwango vya Bei (TZS)' : 'Services & Rates (TZS)'}
+                </Text>
+              </View>
+              <Text style={styles.mutedText}>
+                {sw
+                  ? 'Weka bei zako kwa kila aina ya maudhui unayotoa.'
+                  : 'Set your transparent starting rates for each deliverable shown on your profile.'}
+              </Text>
+
+              <View style={styles.rateGridRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.rateFieldLabel}>Reel / TikTok Video</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={editRate}
+                    onChangeText={setEditRate}
+                    keyboardType="numeric"
+                    placeholder="150000"
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.rateFieldLabel}>Story Set (3 Frames)</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={editStoryRate}
+                    onChangeText={setEditStoryRate}
+                    keyboardType="numeric"
+                    placeholder="70000"
+                  />
+                </View>
+              </View>
+
+              <View style={styles.rateGridRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.rateFieldLabel}>Feed Photo Post</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={editPhotoRate}
+                    onChangeText={setEditPhotoRate}
+                    keyboardType="numeric"
+                    placeholder="100000"
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.rateFieldLabel}>Full Campaign Bundle</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={editPackageRate}
+                    onChangeText={setEditPackageRate}
+                    keyboardType="numeric"
+                    placeholder="330000"
+                  />
+                </View>
+              </View>
+            </View>
 
             <Text style={styles.label}>Sample Video URL (Reel / TikTok)</Text>
             <TextInput
@@ -1229,6 +1462,20 @@ export function CreatorWorkspaceScreen({
           </View>
         </KeyboardAvoidingView>
       </Modal>
+
+      {/* LIVE PUBLIC CREATOR PROFILE PREVIEW MODAL */}
+      <CreatorProfileModal
+        visible={previewProfileOpen}
+        creator={creator}
+        lang={lang}
+        onEditCover={() => {
+          setPreviewProfileOpen(false);
+          setTimeout(() => {
+            void handlePickCoverPhoto();
+          }, 250);
+        }}
+        onClose={() => setPreviewProfileOpen(false)}
+      />
     </View>
   );
 }
@@ -1263,7 +1510,131 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: BORDER,
   },
-  profilePicLarge: { width: 74, height: 74, borderRadius: 37, backgroundColor: '#E2E8F0' },
+  profilePicLarge: {
+    width: 76,
+    height: 76,
+    borderRadius: 38,
+    backgroundColor: '#E2E8F0',
+    borderWidth: 3,
+    borderColor: '#FFFFFF',
+  },
+  previewPillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: ACCENT_SOFT,
+    borderWidth: 1,
+    borderColor: ACCENT_BORDER,
+  },
+  previewPillText: { fontSize: 12, fontWeight: '700', color: ACCENT },
+  coverEditorCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: BORDER,
+    backgroundColor: SURFACE,
+    overflow: 'hidden',
+    paddingBottom: 12,
+  },
+  coverPreviewBox: {
+    width: '100%',
+    height: 146,
+    backgroundColor: '#1E1B4B',
+    position: 'relative',
+  },
+  coverPreviewImg: {
+    width: '100%',
+    height: '100%',
+  },
+  coverEmptyBanner: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 16,
+  },
+  coverEmptyTitle: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: 'rgba(255,255,255,0.9)',
+  },
+  coverEditFloatingBtn: {
+    position: 'absolute',
+    right: 10,
+    top: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(15,23,42,0.68)',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  coverEditFloatingText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  coverEditorBottomRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 12,
+    paddingHorizontal: 12,
+  },
+  editorAvatarWrap: {
+    marginTop: -30,
+    position: 'relative',
+  },
+  avatarCameraDot: {
+    position: 'absolute',
+    right: 0,
+    bottom: 2,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: ACCENT,
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  miniPhotoBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 8,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: ACCENT_BORDER,
+  },
+  miniPhotoBtnText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: ACCENT,
+  },
+  ratesEditorBox: {
+    marginTop: 6,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: SURFACE,
+    borderWidth: 1,
+    borderColor: BORDER,
+    gap: 8,
+  },
+  rateGridRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  rateFieldLabel: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: INK,
+    marginBottom: 4,
+  },
   pfThumbWrap: { width: 84, height: 84, borderRadius: 12, overflow: 'hidden', position: 'relative' },
   pfThumbImg: { width: 84, height: 84, backgroundColor: '#E2E8F0' },
   pfRemoveBtn: {

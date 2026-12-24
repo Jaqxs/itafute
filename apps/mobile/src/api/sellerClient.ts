@@ -215,10 +215,14 @@ export const sellerApi = {
       Pick<
         ProductListing,
         | 'title'
+        | 'brand'
+        | 'description'
         | 'categoryId'
         | 'vertical'
         | 'basePriceTzs'
         | 'stockQty'
+        | 'deliveryFeeTzs'
+        | 'imageUrls'
         | 'status'
         | 'pricingModel'
         | 'serviceDuration'
