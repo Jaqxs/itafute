@@ -258,11 +258,18 @@ export function CreatorWorkspaceScreen({
       });
       const updatedCreator: CreatorProfile = {
         ...res.creator,
-        avatarUrl: res.creator.avatarUrl || dataUri,
+        avatarUrl: dataUri,
       };
       setCreator(updatedCreator);
       onProfileUpdated(updatedCreator);
-      Alert.alert(sw ? 'Picha Imehifadhiwa!' : 'Profile Picture Updated!');
+      if (res.creator.avatarUrl !== dataUri) {
+        Alert.alert(
+          'Restart API Server',
+          'Photo updated on screen, but your running backend server is on an older version and did not save avatarUrl. Restart `npm run dev:api` (or redeploy backend) so it persists.',
+        );
+      } else {
+        Alert.alert(sw ? 'Picha Imehifadhiwa!' : 'Profile Picture Updated!');
+      }
     } catch (err) {
       Alert.alert('Upload error', err instanceof Error ? err.message : 'Profile photo upload failed');
     } finally {

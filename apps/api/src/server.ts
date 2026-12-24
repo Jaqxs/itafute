@@ -42,6 +42,7 @@ import { paymentGateway } from './payments.ts';
 import { rankAndDiversifyFeed } from './rankingEngine.ts';
 import {
   auditLogs,
+  getStoreHealth,
   initStore,
   instagramConnections,
   instagramMediaItems,
@@ -191,6 +192,7 @@ export function createApiServer() {
           service: 'itafute-api',
           phase: 2,
           aiConfigured: isOpenAiEnabled(),
+          storage: getStoreHealth(),
         });
       }
 

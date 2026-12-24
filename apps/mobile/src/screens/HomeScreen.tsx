@@ -144,7 +144,7 @@ export function HomeScreen({
 
   // Auto-advance the dynamic hero spotlight every 4.5 seconds
   useEffect(() => {
-    const total = dynamicSlides.length;
+    const total = dynamicSlides.length > 0 ? dynamicSlides.length : 3;
     if (total <= 1) return;
     const id = setInterval(() => {
       setBannerIdx((prev) => (prev + 1) % total);
@@ -268,10 +268,10 @@ export function HomeScreen({
         </View>
       </View>
 
-      {/* Dynamic Auto-Sliding Spotlight Banner (powered by live trending/featured listings) */}
-      {dynamicSlides.length > 0 ? (
-        <View style={styles.bannerWrap}>
-          {(() => {
+      {/* Dynamic Auto-Sliding Spotlight Banner (Live Registered Shop Products + Dynamic Fallback Carousel) */}
+      <View style={styles.bannerWrap}>
+        {dynamicSlides.length > 0 ? (
+          (() => {
             const activeIdx = bannerIdx % dynamicSlides.length;
             const item = dynamicSlides[activeIdx];
             const isSponsored = Boolean(item.listing.isSponsored);
@@ -334,9 +334,78 @@ export function HomeScreen({
                 ) : null}
               </>
             );
-          })()}
-        </View>
-      ) : null}
+          })()
+        ) : (
+          (() => {
+            const fallbackSlides = [
+              {
+                tag: lang === 'sw' ? 'ITAFUTE · TANZANIA' : 'ITAFUTE · TANZANIA',
+                headline: lang === 'sw' ? 'Tafuta Bidhaa & Maduka Halisi' : 'Find Products from Verified Shops',
+                meta: lang === 'sw' ? 'Linganisha bei na agiza na ITAFUTE Boda' : 'Compare real prices & order with ITAFUTE Boda',
+                cta: lang === 'sw' ? 'Tafuta Sasa' : 'Search Now',
+                image: 'https://images.unsplash.com/photo-1483985988355-763728e1935b?w=400&q=80',
+                onPress: onOpenHii,
+              },
+              {
+                tag: lang === 'sw' ? 'CREATORS & REELS' : 'CREATORS & REELS',
+                headline: lang === 'sw' ? 'Gundua Creators & Reels za Maduka' : 'Discover Creators & Shop Reels',
+                meta: lang === 'sw' ? 'Tazama video za bidhaa kutoka mikoa yote' : 'Watch product videos across Tanzania',
+                cta: lang === 'sw' ? 'Fungua Gundua' : 'Explore Reels',
+                image: 'https://images.unsplash.com/photo-1596462502278-27bfdc403348?w=400&q=80',
+                onPress: onOpenCreators ?? onOpenHii,
+              },
+              {
+                tag: lang === 'sw' ? 'TAFUTA KWA PICHA' : 'VISUAL SEARCH',
+                headline: lang === 'sw' ? 'Piga Picha Bidhaa Unayotaka' : 'Snap a Photo to Find Any Item',
+                meta: lang === 'sw' ? 'AI inalinganisha na maduka ya Tanzania' : 'AI matches your photo across Tanzanian shops',
+                cta: lang === 'sw' ? 'Scan Picha' : 'Scan Photo',
+                image: 'https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=400&q=80',
+                onPress: onOpenVisual,
+              },
+            ];
+            const idx = bannerIdx % fallbackSlides.length;
+            const slide = fallbackSlides[idx];
+            return (
+              <>
+                <TouchableOpacity
+                  style={styles.promoBanner}
+                  onPress={slide.onPress}
+                  activeOpacity={0.9}
+                >
+                  <View style={styles.promoLeft}>
+                    <View style={{ gap: 6 }}>
+                      <View style={styles.promoTag}>
+                        <Text style={styles.promoTagText}>{slide.tag}</Text>
+                      </View>
+                      <Text style={styles.promoHeadline} numberOfLines={2}>
+                        {slide.headline}
+                      </Text>
+                      <Text style={styles.promoMeta} numberOfLines={1}>
+                        {slide.meta}
+                      </Text>
+                    </View>
+                    <View style={styles.promoCta}>
+                      <Text style={styles.promoCtaText}>{slide.cta}</Text>
+                      <Ionicons name="arrow-forward" size={14} color="#0F172A" />
+                    </View>
+                  </View>
+                  <Image source={{ uri: slide.image }} style={styles.promoImage} resizeMode="cover" />
+                </TouchableOpacity>
+                <View style={styles.dotsRow}>
+                  {fallbackSlides.map((s, i) => (
+                    <TouchableOpacity
+                      key={s.tag}
+                      onPress={() => setBannerIdx(i)}
+                      style={[styles.dot, idx === i && styles.dotActive]}
+                      hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+                    />
+                  ))}
+                </View>
+              </>
+            );
+          })()
+        )}
+      </View>
 
       {/* Popular Categories Visual Strip */}
       <View style={styles.filtersGroup}>

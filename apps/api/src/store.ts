@@ -95,6 +95,39 @@ type PgPoolLike = {
 
 let pgPool: PgPoolLike | null = null;
 let pgWriteQueue: Promise<void> = Promise.resolve();
+let storageMode: 'postgres' | 'disk' | 'memory' = 'disk';
+let lastStorageError: string | null = null;
+
+export function getStoreHealth(): {
+  mode: 'postgres' | 'disk' | 'memory';
+  error: string | null;
+  sellersCount: number;
+  creatorsCount: number;
+  listingsCount: number;
+} {
+  return {
+    mode: storageMode,
+    error: lastStorageError,
+    sellersCount: sellers.length,
+    creatorsCount: creators.length,
+    listingsCount: listings.length,
+  };
+}
+
+/**
+ * Safely URL-encodes raw '@' characters inside a PostgreSQL password
+ * (e.g. postgresql://user:Jackson@2024@host:5432/db -> Jackson%402024)
+ * so pg Pool never fails to parse Dokploy DATABASE_URLs.
+ */
+function sanitizeDatabaseUrl(rawUrl: string): string {
+  const match = rawUrl.match(/^(postgres(?:ql)?:\/\/)([^:]+):(.+)@([^/@]+(?::\d+)?\/.*)$/i);
+  if (!match) return rawUrl;
+  const [, proto, user, pass, hostAndDb] = match;
+  if (pass.includes('@')) {
+    return `${proto}${user}:${pass.replace(/@/g, '%40')}@${hostAndDb}`;
+  }
+  return rawUrl;
+}
 
 function isMemoryOnly(): boolean {
   return process.env.ITAFUTE_IN_MEMORY === '1' || process.env.NODE_ENV === 'test';
@@ -158,13 +191,20 @@ export function loadStore(): void {
  * container redeploys, and falls back cleanly to atomic disk persistence (db.json).
  */
 export async function initStore(): Promise<void> {
-  if (isMemoryOnly()) return;
-  const dbUrl = process.env.DATABASE_URL?.trim();
-  if (!dbUrl) {
+  if (isMemoryOnly()) {
+    storageMode = 'memory';
+    return;
+  }
+  const rawDbUrl = process.env.DATABASE_URL?.trim();
+  if (!rawDbUrl) {
+    storageMode = 'disk';
+    lastStorageError = 'DATABASE_URL not set';
     loadStore();
     console.log(`[ITAFUTE Store] Using disk persistence at ${dbPath} (${sellers.length} sellers, ${sellerAccounts.length} accounts)`);
     return;
   }
+
+  const dbUrl = sanitizeDatabaseUrl(rawDbUrl);
 
   try {
     const pgMod = (await import('pg')) as { default?: { Pool: new (cfg: unknown) => PgPoolLike }; Pool?: new (cfg: unknown) => PgPoolLike };
@@ -184,17 +224,21 @@ export async function initStore(): Promise<void> {
     `);
     const res = await pool.query(`SELECT state_json FROM itafute_app_state WHERE id = 'primary' LIMIT 1`);
     pgPool = pool;
+    storageMode = 'postgres';
+    lastStorageError = null;
     if (res.rows[0]?.state_json) {
       hydrateState(res.rows[0].state_json as Partial<PersistedState>);
-      console.log(`[ITAFUTE Store] Loaded PostgreSQL state (${sellers.length} sellers, ${sellerAccounts.length} accounts, ${listings.length} listings)`);
+      console.log(`[ITAFUTE Store] Loaded PostgreSQL state (${sellers.length} sellers, ${creators.length} creators, ${listings.length} listings)`);
     } else {
       loadStore();
       saveStore();
       console.log('[ITAFUTE Store] Initialized new PostgreSQL state table');
     }
   } catch (err) {
+    storageMode = 'disk';
+    lastStorageError = err instanceof Error ? err.message : String(err);
     console.warn(
-      `[ITAFUTE Store] PostgreSQL unavailable (${err instanceof Error ? err.message : String(err)}), falling back to ${dbPath}`,
+      `[ITAFUTE Store] PostgreSQL unavailable (${lastStorageError}), falling back to ${dbPath}`,
     );
     loadStore();
   }
