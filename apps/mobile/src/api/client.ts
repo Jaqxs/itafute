@@ -1,13 +1,19 @@
 import { NativeModules, Platform } from 'react-native';
 import type {
+  AppNotification,
+  CustomerProfile,
   DiscoveryFeedResponse,
   HiiParsedQuery,
   Order,
   PaymentMethod,
   ProductListing,
   ProductRequest,
+  PushDeviceRegistration,
   SellerOffer,
   SellerProfile,
+  ServiceBooking,
+  ServiceBookingStatus,
+  ServiceLocationMode,
   VisualMatchResult,
 } from '@itafute/shared';
 import { extractApiBaseFromScriptUrl } from '../utils/format';
@@ -317,6 +323,8 @@ export const itafuteApi = {
   },
 
   createRequest(payload: {
+    customerId?: string;
+    customerPhone?: string;
     descriptionText: string;
     budgetMaxTzs?: number;
     district: string;
@@ -347,13 +355,19 @@ export const itafuteApi = {
     return apiFetch<PaymentStatusResponse>('/api/v1/payments/status');
   },
 
-  listOrders(): Promise<OrdersResponse> {
-    return apiFetch<OrdersResponse>('/api/v1/orders');
+  listOrders(params?: { customerId?: string; customerPhone?: string }): Promise<OrdersResponse> {
+    const q = new URLSearchParams();
+    if (params?.customerId) q.set('customerId', params.customerId);
+    if (params?.customerPhone) q.set('customerPhone', params.customerPhone);
+    const qs = q.toString();
+    return apiFetch<OrdersResponse>(`/api/v1/orders${qs ? `?${qs}` : ''}`);
   },
 
   createOrder(payload: {
     listingId: string;
     quantity: number;
+    customerId?: string;
+    customerName?: string;
     customerPhone: string;
     deliveryAddress: string;
     deliveryDistrict: string;
@@ -499,5 +513,147 @@ export const itafuteApi = {
     return apiFetch<SellerAnalyticsResponse>(
       `/api/v1/seller/${encodeURIComponent(sellerId)}/analytics`,
     );
+  },
+
+  // Customer Account Auth & Profile
+  registerCustomerAccount(payload: {
+    fullName: string;
+    phone: string;
+    district?: string;
+    ward?: string;
+    defaultAddress?: string;
+    pin: string;
+  }): Promise<{ customer: CustomerProfile; token: string }> {
+    return apiFetch('/api/v1/customer/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  loginCustomerAccount(payload: {
+    phone: string;
+    pin: string;
+  }): Promise<{ customer: CustomerProfile; token: string }> {
+    return apiFetch('/api/v1/customer/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updateCustomerProfile(
+    customerId: string,
+    patch: Partial<Pick<CustomerProfile, 'fullName' | 'district' | 'ward' | 'defaultAddress'>>,
+  ): Promise<{ customer: CustomerProfile }> {
+    return apiFetch(`/api/v1/customers/${encodeURIComponent(customerId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  },
+
+  // In-App Service Bookings
+  listServiceBookings(params?: {
+    customerId?: string;
+    customerPhone?: string;
+    sellerId?: string;
+  }): Promise<{ bookings: ServiceBooking[] }> {
+    const q = new URLSearchParams();
+    if (params?.customerId) q.set('customerId', params.customerId);
+    if (params?.customerPhone) q.set('customerPhone', params.customerPhone);
+    if (params?.sellerId) q.set('sellerId', params.sellerId);
+    const qs = q.toString();
+    return apiFetch(`/api/v1/bookings${qs ? `?${qs}` : ''}`);
+  },
+
+  createServiceBooking(payload: {
+    listingId: string;
+    serviceTitle?: string;
+    categoryId?: string;
+    sellerId?: string;
+    sellerName?: string;
+    sellerPhone?: string;
+    customerId?: string;
+    customerName: string;
+    customerPhone: string;
+    preferredDate: string;
+    preferredTimeSlot: string;
+    locationMode?: ServiceLocationMode;
+    serviceAddress?: string;
+    district?: string;
+    notes?: string;
+    agreedPriceTzs?: number;
+  }): Promise<{ booking: ServiceBooking }> {
+    return apiFetch('/api/v1/bookings', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updateServiceBooking(
+    bookingId: string,
+    patch: {
+      status?: ServiceBookingStatus;
+      quotedPriceTzs?: number;
+      preferredDate?: string;
+      preferredTimeSlot?: string;
+      providerNote?: string;
+      actorRole?: 'customer' | 'seller';
+    },
+  ): Promise<{ booking: ServiceBooking }> {
+    return apiFetch(`/api/v1/bookings/${encodeURIComponent(bookingId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  },
+
+  payServiceBooking(
+    bookingId: string,
+    payload: { paymentMethod?: PaymentMethod; customerPhone?: string },
+  ): Promise<{ booking: ServiceBooking; payment: { providerRef: string; status: string } }> {
+    return apiFetch(`/api/v1/bookings/${encodeURIComponent(bookingId)}/pay`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  // Real-Time Notifications & Expo Push Registration
+  listNotifications(params: {
+    role: 'customer' | 'seller' | 'creator';
+    userId?: string;
+    phone?: string;
+  }): Promise<{ notifications: AppNotification[]; unreadCount: number }> {
+    const q = new URLSearchParams({ role: params.role });
+    if (params.userId) q.set('userId', params.userId);
+    if (params.phone) q.set('phone', params.phone);
+    return apiFetch(`/api/v1/notifications?${q.toString()}`);
+  },
+
+  markAllNotificationsRead(payload: {
+    role: 'customer' | 'seller' | 'creator';
+    userId?: string;
+    phone?: string;
+  }): Promise<{ updated: number }> {
+    return apiFetch('/api/v1/notifications/read-all', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  markNotificationRead(notificationId: string): Promise<{ updated: number }> {
+    return apiFetch(`/api/v1/notifications/${encodeURIComponent(notificationId)}/read`, {
+      method: 'PATCH',
+    });
+  },
+
+  registerPushToken(payload: {
+    token: string;
+    role: 'customer' | 'seller' | 'creator';
+    userId: string;
+    phone?: string;
+    platform?: 'ios' | 'android' | 'web';
+  }): Promise<{ device: PushDeviceRegistration }> {
+    return apiFetch('/api/v1/push/register', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   },
 };

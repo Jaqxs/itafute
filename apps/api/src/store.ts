@@ -2,18 +2,22 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type {
+  AppNotification,
   CampaignCreatorInvite,
   CreatorCampaign,
   CreatorPlatformConfig,
   CreatorProfile,
+  CustomerProfile,
   InstagramConnection,
   InstagramMediaItem,
   Order,
   ProductListing,
   ProductRequest,
+  PushDeviceRegistration,
   RiderProfile,
   SellerOffer,
   SellerProfile,
+  ServiceBooking,
 } from '../../../packages/shared/src/types.ts';
 
 export interface AuditLogEntry {
@@ -43,6 +47,15 @@ export interface CreatorAccount {
   createdAt: string;
 }
 
+export interface CustomerAccount {
+  id: string;
+  customerId: string;
+  phoneNormalized: string;
+  pinSalt: string;
+  pinHash: string;
+  createdAt: string;
+}
+
 interface PersistedState {
   sellers: SellerProfile[];
   sellerAccounts: SellerAccount[];
@@ -59,6 +72,11 @@ interface PersistedState {
   creatorCampaigns: CreatorCampaign[];
   campaignInvites: CampaignCreatorInvite[];
   creatorConfig: CreatorPlatformConfig;
+  customers: CustomerProfile[];
+  customerAccounts: CustomerAccount[];
+  serviceBookings: ServiceBooking[];
+  notifications: AppNotification[];
+  pushDevices: PushDeviceRegistration[];
 }
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
@@ -81,6 +99,11 @@ export const creators: CreatorProfile[] = [];
 export const creatorAccounts: CreatorAccount[] = [];
 export const creatorCampaigns: CreatorCampaign[] = [];
 export const campaignInvites: CampaignCreatorInvite[] = [];
+export const customers: CustomerProfile[] = [];
+export const customerAccounts: CustomerAccount[] = [];
+export const serviceBookings: ServiceBooking[] = [];
+export const notifications: AppNotification[] = [];
+export const pushDevices: PushDeviceRegistration[] = [];
 export const creatorConfig: CreatorPlatformConfig = {
   defaultCommissionPct: 10,
   featuredCreatorWeeklyTzs: 75000,
@@ -103,14 +126,18 @@ export function getStoreHealth(): {
   error: string | null;
   sellersCount: number;
   creatorsCount: number;
+  customersCount: number;
   listingsCount: number;
+  bookingsCount: number;
 } {
   return {
     mode: storageMode,
     error: lastStorageError,
     sellersCount: sellers.length,
     creatorsCount: creators.length,
+    customersCount: customers.length,
     listingsCount: listings.length,
+    bookingsCount: serviceBookings.length,
   };
 }
 
@@ -148,6 +175,11 @@ function hydrateState(parsed: Partial<PersistedState>): void {
   creatorAccounts.splice(0, creatorAccounts.length, ...(parsed.creatorAccounts ?? []));
   creatorCampaigns.splice(0, creatorCampaigns.length, ...(parsed.creatorCampaigns ?? []));
   campaignInvites.splice(0, campaignInvites.length, ...(parsed.campaignInvites ?? []));
+  customers.splice(0, customers.length, ...(parsed.customers ?? []));
+  customerAccounts.splice(0, customerAccounts.length, ...(parsed.customerAccounts ?? []));
+  serviceBookings.splice(0, serviceBookings.length, ...(parsed.serviceBookings ?? []));
+  notifications.splice(0, notifications.length, ...(parsed.notifications ?? []));
+  pushDevices.splice(0, pushDevices.length, ...(parsed.pushDevices ?? []));
   if (parsed.creatorConfig) {
     Object.assign(creatorConfig, parsed.creatorConfig);
   }
@@ -170,6 +202,11 @@ function snapshotState(): PersistedState {
     creatorCampaigns,
     campaignInvites,
     creatorConfig,
+    customers,
+    customerAccounts,
+    serviceBookings,
+    notifications,
+    pushDevices,
   };
 }
 

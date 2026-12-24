@@ -1,17 +1,22 @@
-import React, { useState } from 'react';
-import { Image, Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Image, Modal, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import {
   I18N_STRINGS,
+  type AppNotification,
   type CreatorProfile,
+  type CustomerProfile,
   type LanguageCode,
   type SellerProfile,
 } from '@itafute/shared';
-import type { ListingWithSeller } from './src/api/client';
+import { itafuteApi, type ListingWithSeller } from './src/api/client';
 import { CheckoutModal } from './src/components/CheckoutModal';
+import { CustomerAuthModal } from './src/components/CustomerAuthModal';
+import { NotificationsModal } from './src/components/NotificationsModal';
 import { ProductCompareModal } from './src/components/ProductCompareModal';
+import { ServiceBookingModal } from './src/components/ServiceBookingModal';
 import { CreatorAuthScreen } from './src/screens/CreatorAuthScreen';
 import { CreatorDiscoveryFeedScreen } from './src/screens/CreatorDiscoveryFeedScreen';
 import { CreatorsStudioScreen } from './src/screens/CreatorsStudioScreen';
@@ -92,14 +97,87 @@ export default function App() {
   const [creatorTab, setCreatorTab] = useState<CreatorTabKey>('studio');
   const [authenticatedSeller, setAuthenticatedSeller] = useState<SellerProfile | null>(null);
   const [authenticatedCreator, setAuthenticatedCreator] = useState<CreatorProfile | null>(null);
+  const [authenticatedCustomer, setAuthenticatedCustomer] = useState<CustomerProfile | null>(null);
   const [selectedItem, setSelectedItem] = useState<ListingWithSeller | null>(null);
   const [checkoutOffer, setCheckoutOffer] = useState<ListingWithSeller | null>(null);
+  const [bookingOffer, setBookingOffer] = useState<ListingWithSeller | null>(null);
+  const [ordersSection, setOrdersSection] = useState<'orders' | 'bookings'>('orders');
   const [requestPrefill, setRequestPrefill] = useState<RequestPrefill | null>(null);
   const [ordersRefreshSignal, setOrdersRefreshSignal] = useState(0);
   const [accountSheetOpen, setAccountSheetOpen] = useState(false);
+  const [customerAuthOpen, setCustomerAuthOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
 
   const t = I18N_STRINGS[lang];
   const sw = lang === 'sw';
+
+  const activeNotifIdentity = React.useMemo(() => {
+    if (role === 'seller' && authenticatedSeller) {
+      return { role: 'seller' as const, userId: authenticatedSeller.id, phone: authenticatedSeller.whatsappNumber };
+    }
+    if (role === 'creator' && authenticatedCreator) {
+      return { role: 'creator' as const, userId: authenticatedCreator.id, phone: authenticatedCreator.whatsappNumber };
+    }
+    return {
+      role: 'customer' as const,
+      userId: authenticatedCustomer?.id,
+      phone: authenticatedCustomer?.phone,
+    };
+  }, [role, authenticatedSeller, authenticatedCreator, authenticatedCustomer]);
+
+  const refreshNotifications = useCallback(async () => {
+    if (!role) return;
+    try {
+      const res = await itafuteApi.listNotifications(activeNotifIdentity);
+      setNotifications(res.notifications);
+      setUnreadCount(res.unreadCount);
+    } catch {
+      // Offline silent ignore
+    }
+  }, [role, activeNotifIdentity]);
+
+  useEffect(() => {
+    if (!role) return;
+    void refreshNotifications();
+    const timer = setInterval(() => {
+      void refreshNotifications();
+    }, 12000);
+    return () => clearInterval(timer);
+  }, [role, refreshNotifications, ordersRefreshSignal]);
+
+  // Safely attempt Expo Push token registration if expo-notifications is present on device
+  useEffect(() => {
+    if (!role || !activeNotifIdentity.userId) return;
+    void (async () => {
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const ExpoNotifications = require('expo-notifications');
+        const perm = await ExpoNotifications.getPermissionsAsync();
+        let granted = perm?.status === 'granted';
+        if (!granted) {
+          const req = await ExpoNotifications.requestPermissionsAsync();
+          granted = req?.status === 'granted';
+        }
+        if (!granted) return;
+        const tokenRes = await ExpoNotifications.getExpoPushTokenAsync({
+          projectId: 'ce02f406-4bd6-49c4-9441-9b56b43fc154',
+        });
+        if (tokenRes?.data) {
+          await itafuteApi.registerPushToken({
+            token: String(tokenRes.data),
+            role: activeNotifIdentity.role,
+            userId: activeNotifIdentity.userId!,
+            phone: activeNotifIdentity.phone,
+            platform: Platform.OS === 'android' ? 'android' : Platform.OS === 'web' ? 'web' : 'ios',
+          });
+        }
+      } catch {
+        // Safe no-op when running in environments without native push entitlement
+      }
+    })();
+  }, [role, activeNotifIdentity.role, activeNotifIdentity.userId, activeNotifIdentity.phone]);
 
   if (role === null) {
     return (
@@ -119,13 +197,73 @@ export default function App() {
 
   function handleCheckoutOffer(offer: ListingWithSeller) {
     setSelectedItem(null);
+    if (offer.listing.vertical === 'service') {
+      setBookingOffer(offer);
+      return;
+    }
     setCheckoutOffer(offer);
+  }
+
+  function handleBookService(offer: ListingWithSeller) {
+    setSelectedItem(null);
+    setBookingOffer(offer);
   }
 
   function handleOrderComplete() {
     setCheckoutOffer(null);
+    setOrdersSection('orders');
     setOrdersRefreshSignal((n) => n + 1);
     setActiveTab('orders');
+  }
+
+  function handleBookingComplete() {
+    setBookingOffer(null);
+    setOrdersSection('bookings');
+    setOrdersRefreshSignal((n) => n + 1);
+    setActiveTab('orders');
+  }
+
+  async function handleMarkAllRead() {
+    setUnreadCount(0);
+    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    try {
+      await itafuteApi.markAllNotificationsRead(activeNotifIdentity);
+    } catch {
+      // ignore
+    }
+  }
+
+  function handleSelectNotification(notif: AppNotification) {
+    setNotificationsOpen(false);
+    if (!notif.read) {
+      setUnreadCount((c) => Math.max(0, c - 1));
+      setNotifications((prev) => prev.map((n) => (n.id === notif.id ? { ...n, read: true } : n)));
+      void itafuteApi.markNotificationRead(notif.id).catch(() => {});
+    }
+    if (role === 'customer') {
+      setCreatorDiscoveryOpen(false);
+      if (notif.type === 'booking_created' || notif.type === 'booking_updated') {
+        setOrdersSection('bookings');
+        setOrdersRefreshSignal((n) => n + 1);
+        setActiveTab('orders');
+      } else if (notif.type === 'order_update') {
+        setOrdersSection('orders');
+        setOrdersRefreshSignal((n) => n + 1);
+        setActiveTab('orders');
+      } else {
+        setActiveTab('requests');
+      }
+    } else if (role === 'seller') {
+      if (notif.type === 'booking_created' || notif.type === 'booking_updated' || notif.type === 'order_update') {
+        setSellerTab('orders');
+      } else if (notif.type === 'campaign_invite' || notif.type === 'campaign_payout') {
+        setSellerTab('creators');
+      } else {
+        setSellerTab('requests');
+      }
+    } else if (role === 'creator') {
+      setCreatorTab(notif.type === 'campaign_payout' ? 'wallet' : 'jobs');
+    }
   }
 
   return (
@@ -160,13 +298,17 @@ export default function App() {
             <TouchableOpacity
               style={styles.headerIconBtn}
               onPress={() => {
-                if (role === 'customer') setActiveTab('requests');
-                else setSellerTab('requests');
+                void refreshNotifications();
+                setNotificationsOpen(true);
               }}
               activeOpacity={0.7}
             >
               <Ionicons name="notifications-outline" size={23} color="#0F172A" />
-              <View style={styles.notifDot} />
+              {unreadCount > 0 ? (
+                <View style={styles.notifBadge}>
+                  <Text style={styles.notifBadgeText}>{unreadCount > 9 ? '9+' : unreadCount}</Text>
+                </View>
+              ) : null}
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -286,6 +428,7 @@ export default function App() {
               {activeTab === 'requests' ? (
                 <RequestsScreen
                   lang={lang}
+                  customer={authenticatedCustomer}
                   prefill={requestPrefill}
                   onConsumePrefill={() => setRequestPrefill(null)}
                   onSelectListing={setSelectedItem}
@@ -295,6 +438,8 @@ export default function App() {
               {activeTab === 'orders' ? (
                 <OrdersScreen
                   lang={lang}
+                  customer={authenticatedCustomer}
+                  initialSection={ordersSection}
                   refreshSignal={ordersRefreshSignal}
                   onExplore={() => setActiveTab('home')}
                 />
@@ -401,15 +546,48 @@ export default function App() {
           lang={lang}
           onClose={() => setSelectedItem(null)}
           onCheckoutOffer={handleCheckoutOffer}
+          onBookService={handleBookService}
         />
 
         {/* Phase 2 In-App Checkout Modal */}
         <CheckoutModal
           visible={checkoutOffer !== null}
           offer={checkoutOffer}
+          customer={authenticatedCustomer}
           lang={lang}
           onClose={() => setCheckoutOffer(null)}
           onOrderComplete={handleOrderComplete}
+        />
+
+        {/* In-App Service Appointment Booking Modal */}
+        <ServiceBookingModal
+          visible={bookingOffer !== null}
+          offer={bookingOffer}
+          customer={authenticatedCustomer}
+          lang={lang}
+          onClose={() => setBookingOffer(null)}
+          onBookingComplete={handleBookingComplete}
+        />
+
+        {/* Customer Phone + PIN Account Modal */}
+        <CustomerAuthModal
+          visible={customerAuthOpen}
+          customer={authenticatedCustomer}
+          lang={lang}
+          onClose={() => setCustomerAuthOpen(false)}
+          onAuthenticated={(cust) => setAuthenticatedCustomer(cust)}
+          onSignOut={() => setAuthenticatedCustomer(null)}
+        />
+
+        {/* Real-Time Notifications Center */}
+        <NotificationsModal
+          visible={notificationsOpen}
+          notifications={notifications}
+          unreadCount={unreadCount}
+          lang={lang}
+          onClose={() => setNotificationsOpen(false)}
+          onMarkAllRead={handleMarkAllRead}
+          onSelectNotification={handleSelectNotification}
         />
 
         {/* Clean Account, Role Switcher & Language Slide-Up Sheet */}
@@ -427,6 +605,33 @@ export default function App() {
             <TouchableOpacity activeOpacity={1} style={styles.sheetCard}>
               <View style={styles.sheetHandle} />
               <Text style={styles.sheetTitle}>{sw ? 'Akaunti & Mipangilio' : 'Account & Mode'}</Text>
+
+              {/* Customer Account Quick Card */}
+              <TouchableOpacity
+                style={styles.customerAccStrip}
+                onPress={() => {
+                  setAccountSheetOpen(false);
+                  setCustomerAuthOpen(true);
+                }}
+                activeOpacity={0.82}
+              >
+                <View style={styles.customerAccIcon}>
+                  <Ionicons name="person-circle-outline" size={24} color="#1D4ED8" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.customerAccTitle}>
+                    {authenticatedCustomer
+                      ? authenticatedCustomer.fullName
+                      : sw ? 'Ingia / Fungua Akaunti ya Mteja' : 'Customer Sign In / Register'}
+                  </Text>
+                  <Text style={styles.customerAccSub}>
+                    {authenticatedCustomer
+                      ? `${authenticatedCustomer.phone} · ${authenticatedCustomer.district}`
+                      : sw ? 'Hifadhi oda, miadi ya huduma na upate arifa' : 'Sync orders, service bookings & live alerts'}
+                  </Text>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color="#64748B" />
+              </TouchableOpacity>
 
               <Text style={styles.sheetLabel}>{sw ? 'Chagua Hali' : 'Switch Mode'}</Text>
               <View style={styles.sheetRow}>
@@ -592,6 +797,53 @@ const styles = StyleSheet.create({
     backgroundColor: '#EF4444',
     borderWidth: 1.5,
     borderColor: '#FFFFFF',
+  },
+  notifBadge: {
+    position: 'absolute',
+    top: 3,
+    right: 3,
+    minWidth: 18,
+    height: 18,
+    paddingHorizontal: 4,
+    borderRadius: 9,
+    backgroundColor: '#EF4444',
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  notifBadgeText: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  customerAccStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 12,
+    borderRadius: 16,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  customerAccIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#EFF6FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  customerAccTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  customerAccSub: {
+    fontSize: 12,
+    color: '#64748B',
+    marginTop: 1,
   },
   accountAvatarBtn: {
     width: 36,

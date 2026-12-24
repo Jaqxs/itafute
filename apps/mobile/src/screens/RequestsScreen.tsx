@@ -17,6 +17,7 @@ import { Ionicons } from '@expo/vector-icons';
 import {
   DAR_ES_SALAAM_DISTRICTS,
   I18N_STRINGS,
+  type CustomerProfile,
   type LanguageCode,
   type ProductRequest,
   type SellerOffer,
@@ -33,6 +34,7 @@ export interface RequestPrefill {
 
 interface RequestsScreenProps {
   lang: LanguageCode;
+  customer?: CustomerProfile | null;
   prefill?: RequestPrefill | null;
   onConsumePrefill: () => void;
   onSelectListing?: (item: ListingWithSeller) => void;
@@ -41,7 +43,7 @@ interface RequestsScreenProps {
 type PublicRequest = Omit<ProductRequest, 'customerId'>;
 type RequestSegment = 'active' | 'new';
 
-export function RequestsScreen({ lang, prefill, onConsumePrefill, onSelectListing }: RequestsScreenProps) {
+export function RequestsScreen({ lang, customer, prefill, onConsumePrefill, onSelectListing }: RequestsScreenProps) {
   const t = I18N_STRINGS[lang];
   const [segment, setSegment] = useState<RequestSegment>('active');
   const [descriptionText, setDescriptionText] = useState('');
@@ -132,6 +134,8 @@ export function RequestsScreen({ lang, prefill, onConsumePrefill, onSelectListin
     try {
       const budget = Number(budgetText.replace(/[^\d]/g, '')) || undefined;
       await itafuteApi.createRequest({
+        customerId: customer?.id,
+        customerPhone: customer?.phone,
         descriptionText: descriptionText.trim(),
         budgetMaxTzs: budget,
         district,

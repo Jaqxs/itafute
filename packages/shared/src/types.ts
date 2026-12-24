@@ -155,6 +155,7 @@ export interface HiiParsedQuery {
 export interface ProductRequest {
   id: string;
   customerId: string;
+  customerPhone?: string;
   categoryId?: string;
   descriptionText: string;
   referenceImageUrl?: string;
@@ -206,6 +207,8 @@ export interface Order {
   sellerId: string;
   sellerName: string;
   sellerDistrict: string;
+  customerId?: string;
+  customerName?: string;
   customerPhone: string;
   deliveryAddress: string;
   deliveryDistrict: string;
@@ -435,4 +438,80 @@ export interface CampaignAnalyticsReport {
   costPerThousandViewsTzs: number;
   verifiedMetricsCount: number;
   selfReportedMetricsCount: number;
+}
+
+export interface CustomerProfile {
+  id: string;
+  fullName: string;
+  phone: string;
+  district: string;
+  ward?: string;
+  defaultAddress?: string;
+  createdAt: string;
+}
+
+export type ServiceBookingStatus =
+  | 'pending'
+  | 'confirmed'
+  | 'rescheduled'
+  | 'completed'
+  | 'cancelled';
+
+export interface ServiceBooking {
+  id: string;
+  listingId: string;
+  serviceTitle: string;
+  categoryId: string;
+  sellerId: string;
+  sellerName: string;
+  sellerPhone: string;
+  customerId?: string;
+  customerName: string;
+  customerPhone: string;
+  preferredDate: string;
+  preferredTimeSlot: string;
+  locationMode: ServiceLocationMode;
+  serviceAddress?: string;
+  district: string;
+  notes?: string;
+  agreedPriceTzs: number;
+  quotedPriceTzs?: number;
+  paymentMethod?: PaymentMethod;
+  paymentStatus: PaymentStatus;
+  providerRef?: string;
+  status: ServiceBookingStatus;
+  providerNote?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type NotificationType =
+  | 'offer_received'
+  | 'offer_accepted'
+  | 'order_update'
+  | 'booking_created'
+  | 'booking_updated'
+  | 'campaign_invite'
+  | 'campaign_payout';
+
+export interface AppNotification {
+  id: string;
+  recipientRole: 'customer' | 'seller' | 'creator';
+  recipientId: string;
+  recipientPhoneNormalized?: string;
+  type: NotificationType;
+  title: string;
+  body: string;
+  entityId?: string;
+  read: boolean;
+  createdAt: string;
+}
+
+export interface PushDeviceRegistration {
+  token: string;
+  role: 'customer' | 'seller' | 'creator';
+  userId: string;
+  phoneNormalized?: string;
+  platform: 'ios' | 'android' | 'web';
+  updatedAt: string;
 }

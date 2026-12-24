@@ -32,6 +32,7 @@ interface ProductCompareModalProps {
   lang: LanguageCode;
   onClose: () => void;
   onCheckoutOffer: (offer: ListingWithSeller) => void;
+  onBookService?: (offer: ListingWithSeller) => void;
 }
 
 export function ProductCompareModal({
@@ -40,6 +41,7 @@ export function ProductCompareModal({
   lang,
   onClose,
   onCheckoutOffer,
+  onBookService,
 }: ProductCompareModalProps) {
   const t = I18N_STRINGS[lang];
   const [offers, setOffers] = useState<ListingWithSeller[]>([]);
@@ -298,6 +300,17 @@ export function ProductCompareModal({
                       </View>
 
                       <View style={styles.actionsBlock}>
+                        <TouchableOpacity
+                          style={styles.buyBtn}
+                          onPress={() => (onBookService ? onBookService(offer) : onCheckoutOffer(offer))}
+                          activeOpacity={0.85}
+                        >
+                          <Text style={styles.buyBtnText}>
+                            {lang === 'sw' ? 'Weka Miadi ya Huduma' : 'Book Service Appointment'}
+                            {offer.listing.basePriceTzs > 0 ? ` · ${formatTzs(offer.listing.basePriceTzs)}` : ''}
+                          </Text>
+                        </TouchableOpacity>
+
                         {offer.seller.whatsappNumber ? (
                           <View style={styles.actionRow}>
                             <TouchableOpacity
@@ -321,26 +334,17 @@ export function ProductCompareModal({
 
                         {offer.listing.sourceUrl ? (
                           <TouchableOpacity
-                            style={styles.buyBtn}
+                            style={styles.secondaryBtn}
                             onPress={() => openUrl(offer.listing.sourceUrl ?? null)}
                             activeOpacity={0.8}
                           >
-                            <Text style={styles.buyBtnText}>
+                            <Ionicons name="open-outline" size={16} color={TOKENS.color.textPrimary} />
+                            <Text style={styles.secondaryBtnText}>
                               {offer.listing.sourcePlatform === 'instagram'
                                 ? lang === 'sw' ? 'Fungua Wasifu wa Instagram' : 'Open Instagram Profile'
                                 : offer.listing.sourceUrl.includes('google.com/maps')
                                   ? lang === 'sw' ? 'Fungua Ramani & Maelekezo' : 'Open Map & Directions'
                                   : lang === 'sw' ? 'Fungua Tovuti ya Mtoa Huduma' : 'Visit Provider Website'}
-                            </Text>
-                          </TouchableOpacity>
-                        ) : offer.listing.basePriceTzs > 0 ? (
-                          <TouchableOpacity
-                            style={styles.buyBtn}
-                            onPress={() => onCheckoutOffer(offer)}
-                            activeOpacity={0.8}
-                          >
-                            <Text style={styles.buyBtnText}>
-                              {lang === 'sw' ? 'Weka Miadi Sasa' : 'Book Service'} · {formatTzs(offer.listing.basePriceTzs)}
                             </Text>
                           </TouchableOpacity>
                         ) : null}

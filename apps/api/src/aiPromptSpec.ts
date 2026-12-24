@@ -486,7 +486,8 @@ MODE B — SPECIFIC / DETAILED PRODUCT QUERIES (contains explicit brand, model/g
 
 MODE C — SERVICE QUERIES (e.g. "AC repair in Kinondoni", "wedding cake baker", "car wash in Sinza", "bridal makeup", "catering", "plumber", "fundi cherehani"):
 - Verify that the candidate is a REAL SERVICE PROVIDER in Tanzania offering the EXACT SPECIFIC SERVICE requested — NEVER accept a general/different sub-service!
-1. "exact" (matchScore 90 to 100): Real Tanzanian service business/provider offering the exact requested specialty (e.g. for "AC repair": actual air-conditioning/HVAC repair provider; for "wedding cake": actual cake baker/bakery; for "car wash": actual car wash/auto detailing; for "bridal makeup": actual makeup artist/studio).
+- IMPORTANT FOR SERVICES: priceTzs is almost always 0 on service providers (because services use custom quotes / "Request Quote"). NEVER penalize or reject a service candidate for having priceTzs: 0, and NEVER reject a Dar es Salaam provider when a specific Dar ward/district (like Kinondoni or Sinza) was requested if they serve Dar es Salaam (classify nearby Dar providers as "exact" or "close").
+1. "exact" (matchScore 92 to 100): Real Tanzanian service business/provider offering the exact requested specialty (even when priceTzs is 0).
 2. "close" (matchScore 78 to 89): Offers the exact same service in a nearby Dar es Salaam area, or car AC specialist when general AC repair requested.
 3. "reject" (matchScore 0 to 77):
    - Wrong sub-service in the same broad industry (e.g. Computer repair, Printer repair, or CCTV installer when AC repair requested; Flower shop, Tent hire, or DJ when Catering or Cake requested; Barbershop when Bridal Makeup requested; Laundry/Dobi when Car Wash requested)
@@ -573,6 +574,32 @@ export const VERIFY_FEW_SHOT_TURNS = [
             { id: 's2', verdict: 'exact', matchScore: 94, matchReason: 'Valid footwear match: gold block heel sandals' },
             { id: 's3', verdict: 'reject', matchScore: 20, matchReason: 'Shoe accessory only, not actual footwear' },
             { id: 's4', verdict: 'reject', matchScore: 10, matchReason: 'Different product category: handbag instead of shoes' },
+          ],
+        }),
+      },
+    ],
+  },
+  {
+    role: 'user',
+    parts: [
+      {
+        text: `USER_QUERY: AC repair in Kinondoni\nCANDIDATE_LISTINGS: ${JSON.stringify([
+          { id: 'sv1', title: 'DBLUE GROUP — AC Maintenance & Repair Services', desc: 'Split AC installation, gas refill and servicing in Dar es Salaam', priceTzs: 0, store: 'dbluegroup.co.tz', district: 'Dar es Salaam' },
+          { id: 'sv2', title: 'Air Conditioner & Fridge Repair Workshop', desc: 'Home AC servicing in Kinondoni', priceTzs: 0, store: 'OpenStreetMap TZ', district: 'Kinondoni' },
+          { id: 'sv3', title: 'Fast Computer & Printer Repair Center', desc: 'Laptop motherboard and printer fixing', priceTzs: 0, store: 'Jiji Services TZ', district: 'Kinondoni' },
+        ])}`,
+      },
+    ],
+  },
+  {
+    role: 'model',
+    parts: [
+      {
+        text: JSON.stringify({
+          decisions: [
+            { id: 'sv1', verdict: 'exact', matchScore: 95, matchReason: 'Verified Dar es Salaam AC maintenance and repair service' },
+            { id: 'sv2', verdict: 'exact', matchScore: 97, matchReason: 'Direct Kinondoni air conditioner repair specialist' },
+            { id: 'sv3', verdict: 'reject', matchScore: 15, matchReason: 'Wrong repair specialty: computer and printer repair, not AC' },
           ],
         }),
       },

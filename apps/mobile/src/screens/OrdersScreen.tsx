@@ -11,13 +11,22 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { I18N_STRINGS, type LanguageCode, type Order, type OrderStatus } from '@itafute/shared';
+import {
+  I18N_STRINGS,
+  type CustomerProfile,
+  type LanguageCode,
+  type Order,
+  type OrderStatus,
+  type ServiceBooking,
+} from '@itafute/shared';
 import { getApiBaseUrl, itafuteApi } from '../api/client';
 import { TOKENS } from '../theme/tokens';
 import { formatTzs } from '../utils/format';
 
 interface OrdersScreenProps {
   lang: LanguageCode;
+  customer?: CustomerProfile | null;
+  initialSection?: 'orders' | 'bookings';
   refreshSignal: number;
   onExplore: () => void;
 }
@@ -61,13 +70,26 @@ function getStatusText(status: OrderStatus, t: Record<string, string>): string {
   }
 }
 
-export function OrdersScreen({ lang, refreshSignal, onExplore }: OrdersScreenProps) {
+export function OrdersScreen({
+  lang,
+  customer,
+  initialSection = 'orders',
+  refreshSignal,
+  onExplore,
+}: OrdersScreenProps) {
   const t = I18N_STRINGS[lang];
+  const sw = lang === 'sw';
+  const [section, setSection] = useState<'orders' | 'bookings'>(initialSection);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [bookings, setBookings] = useState<ServiceBooking[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
+
+  useEffect(() => {
+    setSection(initialSection);
+  }, [initialSection]);
 
   const loadOrders = useCallback(
     async (isRefresh = false) => {
@@ -76,8 +98,13 @@ export function OrdersScreen({ lang, refreshSignal, onExplore }: OrdersScreenPro
       setErrorMsg('');
 
       try {
-        const { orders: list } = await itafuteApi.listOrders();
+        const filter = customer ? { customerId: customer.id, customerPhone: customer.phone } : undefined;
+        const [{ orders: list }, { bookings: bkgList }] = await Promise.all([
+          itafuteApi.listOrders(filter),
+          itafuteApi.listServiceBookings(filter),
+        ]);
         setOrders(list);
+        setBookings(bkgList);
       } catch {
         setErrorMsg(`${t.offlineBanner} (${getApiBaseUrl()})`);
       } finally {
@@ -85,7 +112,7 @@ export function OrdersScreen({ lang, refreshSignal, onExplore }: OrdersScreenPro
         setRefreshing(false);
       }
     },
-    [t.offlineBanner],
+    [t.offlineBanner, customer],
   );
 
   useEffect(() => {
@@ -124,6 +151,33 @@ export function OrdersScreen({ lang, refreshSignal, onExplore }: OrdersScreenPro
     }
   }
 
+  async function handlePayBooking(booking: ServiceBooking) {
+    setBusyId(booking.id);
+    try {
+      await itafuteApi.payServiceBooking(booking.id, {
+        paymentMethod: 'mpesa',
+        customerPhone: booking.customerPhone,
+      });
+      await loadOrders();
+    } catch {
+      Alert.alert('ITAFUTE', sw ? 'Imeshindwa kuthibitisha malipo ya miadi.' : 'Could not complete booking payment.');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleCancelBooking(bookingId: string) {
+    setBusyId(bookingId);
+    try {
+      await itafuteApi.updateServiceBooking(bookingId, { status: 'cancelled', actorRole: 'customer' });
+      await loadOrders();
+    } catch {
+      Alert.alert('ITAFUTE', sw ? 'Imeshindwa kughairi miadi.' : 'Could not cancel appointment.');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   return (
     <ScrollView
       style={styles.container}
@@ -138,14 +192,172 @@ export function OrdersScreen({ lang, refreshSignal, onExplore }: OrdersScreenPro
       }
     >
       <View style={styles.titleBlock}>
-        <Text style={styles.pageTitle}>{t.ordersTitle}</Text>
-        <Text style={styles.pageSub}>{t.ordersSubtitle}</Text>
+        <Text style={styles.pageTitle}>
+          {sw ? 'Oda na Miadi' : 'Orders & Bookings'}
+        </Text>
+        <Text style={styles.pageSub}>
+          {customer
+            ? `${customer.fullName} (${customer.phone})`
+            : sw
+              ? 'Fuatilia oda za bidhaa na miadi ya huduma zako mahali pamoja.'
+              : 'Track your product deliveries and service appointments in one place.'}
+        </Text>
+      </View>
+
+      {/* Segmented Switcher: Product Orders | Service Bookings */}
+      <View style={styles.segTrack}>
+        <TouchableOpacity
+          style={[styles.segBtn, section === 'orders' && styles.segBtnActive]}
+          onPress={() => setSection('orders')}
+          activeOpacity={0.8}
+        >
+          <Ionicons name="cube-outline" size={15} color={section === 'orders' ? '#0F172A' : '#64748B'} />
+          <Text style={[styles.segText, section === 'orders' && styles.segTextActive]}>
+            {sw ? `Oda (${orders.length})` : `Orders (${orders.length})`}
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.segBtn, section === 'bookings' && styles.segBtnActive]}
+          onPress={() => setSection('bookings')}
+          activeOpacity={0.8}
+        >
+          <Ionicons name="calendar-outline" size={15} color={section === 'bookings' ? '#6D28D9' : '#64748B'} />
+          <Text style={[styles.segText, section === 'bookings' && { color: '#6D28D9', fontWeight: '700' }]}>
+            {sw ? `Miadi (${bookings.length})` : `Bookings (${bookings.length})`}
+          </Text>
+        </TouchableOpacity>
       </View>
 
       {errorMsg ? <Text style={styles.errorText}>{errorMsg}</Text> : null}
 
       {loading ? (
         <ActivityIndicator size="small" color={TOKENS.color.accent} style={{ marginVertical: TOKENS.space[8] }} />
+      ) : section === 'bookings' ? (
+        bookings.length === 0 ? (
+          <View style={styles.emptyCard}>
+            <Text style={styles.emptyTitle}>
+              {sw ? 'Huna miadi ya huduma bado' : 'No service bookings yet'}
+            </Text>
+            <TouchableOpacity style={styles.primaryBtn} onPress={onExplore} activeOpacity={0.8}>
+              <Text style={styles.primaryBtnText}>
+                {sw ? 'Gundua Huduma' : 'Explore Services'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <View style={styles.list}>
+            {bookings.map((bkg) => {
+              const rate = bkg.quotedPriceTzs ?? bkg.agreedPriceTzs;
+              const isBusy = busyId === bkg.id;
+              const statusColor =
+                bkg.status === 'confirmed' || bkg.status === 'completed'
+                  ? TOKENS.color.positive
+                  : bkg.status === 'cancelled'
+                    ? TOKENS.color.negative
+                    : '#6D28D9';
+              return (
+                <View key={bkg.id} style={styles.orderCard}>
+                  <View style={styles.orderHeader}>
+                    <Text style={styles.orderId}>
+                      {bkg.id.toUpperCase()} · {bkg.preferredDate} · {bkg.preferredTimeSlot}
+                    </Text>
+                    <View style={styles.statusRow}>
+                      <View style={[styles.statusDot, { backgroundColor: statusColor }]} />
+                      <Text style={[styles.statusLabel, { color: statusColor, fontWeight: '700' }]}>
+                        {bkg.status.toUpperCase()}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View style={styles.itemSummary}>
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text style={styles.itemTitle}>{bkg.serviceTitle}</Text>
+                      <Text style={styles.shopMeta}>
+                        {bkg.sellerName} ·{' '}
+                        {bkg.locationMode === 'mobile_home'
+                          ? sw ? 'Huduma Nyumbani' : 'Home Visit'
+                          : bkg.locationMode === 'online'
+                            ? sw ? 'Mtandaoni' : 'Online'
+                            : sw ? 'Studio / Ofisini' : 'At Studio'}{' '}
+                        ({bkg.district})
+                      </Text>
+                      {bkg.serviceAddress ? (
+                        <Text style={styles.shopMeta}>{bkg.serviceAddress}</Text>
+                      ) : null}
+                      {bkg.providerNote ? (
+                        <Text style={[styles.shopMeta, { color: '#5B21B6', fontWeight: '600', marginTop: 2 }]}>
+                          {sw ? 'Ujumbe wa Mtoa Huduma: ' : 'Provider note: '}
+                          {bkg.providerNote}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <View style={{ alignItems: 'flex-end' }}>
+                      <Text style={styles.orderTotal}>
+                        {rate > 0 ? formatTzs(rate) : sw ? 'Inasubiri Bei' : 'Quote Pending'}
+                      </Text>
+                      {bkg.paymentStatus === 'paid' ? (
+                        <Text style={{ fontSize: 11, fontWeight: '700', color: TOKENS.color.positive }}>
+                          PAID
+                        </Text>
+                      ) : null}
+                    </View>
+                  </View>
+
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 }}>
+                    {bkg.sellerPhone ? (
+                      <>
+                        <TouchableOpacity
+                          style={styles.callBtn}
+                          onPress={() => callRider(bkg.sellerPhone)}
+                        >
+                          <Ionicons name="call-outline" size={15} color={TOKENS.color.textPrimary} />
+                          <Text style={styles.callBtnText}>{sw ? 'Piga Simu' : 'Call'}</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={styles.callBtn}
+                          onPress={() => {
+                            const clean = bkg.sellerPhone.replace(/[^\d]/g, '');
+                            const norm = clean.startsWith('0') ? `255${clean.slice(1)}` : clean;
+                            Linking.openURL(
+                              `https://wa.me/${norm}?text=${encodeURIComponent(`Habari! Following up on ITAFUTE booking ${bkg.id.toUpperCase()} (${bkg.serviceTitle}).`)}`,
+                            ).catch(() => {});
+                          }}
+                        >
+                          <Ionicons name="logo-whatsapp" size={15} color="#059669" />
+                          <Text style={[styles.callBtnText, { color: '#059669' }]}>WhatsApp</Text>
+                        </TouchableOpacity>
+                      </>
+                    ) : null}
+
+                    {rate > 0 && bkg.paymentStatus !== 'paid' && bkg.status !== 'cancelled' ? (
+                      <TouchableOpacity
+                        style={[styles.primaryBtn, { height: 36, paddingHorizontal: 14 }]}
+                        disabled={isBusy}
+                        onPress={() => handlePayBooking(bkg)}
+                      >
+                        <Text style={styles.primaryBtnText}>
+                          {isBusy ? t.submitting : `${sw ? 'Lipa' : 'Pay'} · ${formatTzs(rate)}`}
+                        </Text>
+                      </TouchableOpacity>
+                    ) : null}
+
+                    {bkg.status === 'pending' ? (
+                      <TouchableOpacity
+                        style={styles.callBtn}
+                        disabled={isBusy}
+                        onPress={() => handleCancelBooking(bkg.id)}
+                      >
+                        <Text style={[styles.callBtnText, { color: TOKENS.color.negative }]}>
+                          {sw ? 'Ghairi' : 'Cancel'}
+                        </Text>
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+        )
       ) : orders.length === 0 ? (
         <View style={styles.emptyCard}>
           <Text style={styles.emptyTitle}>{t.noOrdersYet}</Text>
@@ -527,5 +739,33 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 20,
     fontWeight: '500',
+  },
+  segTrack: {
+    flexDirection: 'row',
+    backgroundColor: '#F1F5F9',
+    borderRadius: 999,
+    padding: 3,
+    gap: 4,
+  },
+  segBtn: {
+    flex: 1,
+    height: 38,
+    borderRadius: 999,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  segBtnActive: {
+    backgroundColor: '#FFFFFF',
+  },
+  segText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#64748B',
+  },
+  segTextActive: {
+    color: '#0F172A',
+    fontWeight: '700',
   },
 });

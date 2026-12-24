@@ -14,6 +14,7 @@ import { Ionicons } from '@expo/vector-icons';
 import {
   DAR_ES_SALAAM_DISTRICTS,
   I18N_STRINGS,
+  type CustomerProfile,
   type LanguageCode,
   type Order,
   type PaymentMethod,
@@ -25,6 +26,7 @@ import { formatTzs, getTotalPriceTzs } from '../utils/format';
 interface CheckoutModalProps {
   visible: boolean;
   offer: ListingWithSeller | null;
+  customer?: CustomerProfile | null;
   lang: LanguageCode;
   onClose: () => void;
   onOrderComplete: (order: Order) => void;
@@ -37,7 +39,7 @@ const PAYMENT_METHODS: { id: PaymentMethod; label: string; sub: string }[] = [
   { id: 'card', label: 'Card', sub: 'Visa / Mastercard' },
 ];
 
-export function CheckoutModal({ visible, offer, lang, onClose, onOrderComplete }: CheckoutModalProps) {
+export function CheckoutModal({ visible, offer, customer, lang, onClose, onOrderComplete }: CheckoutModalProps) {
   const t = I18N_STRINGS[lang];
   const [quantity, setQuantity] = useState(1);
   const [district, setDistrict] = useState<string>('Kinondoni');
@@ -51,11 +53,13 @@ export function CheckoutModal({ visible, offer, lang, onClose, onOrderComplete }
   useEffect(() => {
     if (visible && offer) {
       setQuantity(1);
-      setDistrict(offer.seller.district || 'Kinondoni');
+      setDistrict(customer?.district || offer.seller.district || 'Kinondoni');
+      if (customer?.phone) setPhone(customer.phone);
+      if (customer?.defaultAddress) setAddress(customer.defaultAddress);
       setPendingOrder(null);
       setErrorMsg('');
     }
-  }, [visible, offer]);
+  }, [visible, offer, customer]);
 
   if (!offer) return null;
 
@@ -72,6 +76,8 @@ export function CheckoutModal({ visible, offer, lang, onClose, onOrderComplete }
       const { order } = await itafuteApi.createOrder({
         listingId: offer.listing.id,
         quantity,
+        customerId: customer?.id,
+        customerName: customer?.fullName,
         customerPhone: phone.trim(),
         deliveryAddress: address.trim() || `${district}, Dar es Salaam`,
         deliveryDistrict: district,

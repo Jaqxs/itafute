@@ -23,6 +23,7 @@ import {
   saveStore,
   sellers,
 } from './store.ts';
+import { notifyRecipient } from './notifications.ts';
 
 function normalizeTzPhone(raw: string): string {
   const digits = raw.replace(/[^0-9]/g, '');
@@ -829,6 +830,15 @@ export async function handleCreatorRoutes(
       };
       campaignInvites.push(inv);
       createdInvites.push(inv);
+      notifyRecipient({
+        recipientRole: 'creator',
+        recipientId: c.id,
+        recipientPhone: c.whatsappNumber,
+        type: 'campaign_invite',
+        title: `New Campaign Invite: ${campaign.title}`,
+        body: `${campaign.sellerName} invited you for TZS ${(inv.proposedFeeTzs || 0).toLocaleString('en-US')}.`,
+        entityId: campaign.id,
+      });
     }
 
     saveStore();
@@ -889,6 +899,15 @@ export async function handleCreatorRoutes(
       };
       campaignInvites.push(inv);
       added.push(inv);
+      notifyRecipient({
+        recipientRole: 'creator',
+        recipientId: c.id,
+        recipientPhone: c.whatsappNumber,
+        type: 'campaign_invite',
+        title: `New Campaign Invite: ${campaign.title}`,
+        body: `${campaign.sellerName} invited you for TZS ${(inv.proposedFeeTzs || 0).toLocaleString('en-US')}.`,
+        entityId: campaign.id,
+      });
     }
     saveStore();
     sendJson(res, 201, { invitations: added });
@@ -951,6 +970,14 @@ export async function handleCreatorRoutes(
     inv.updatedAt = new Date().toISOString();
     if (campaign.status === 'active') campaign.status = 'in_review';
     saveStore();
+    notifyRecipient({
+      recipientRole: 'seller',
+      recipientId: campaign.sellerId,
+      type: 'campaign_invite',
+      title: `Video Submitted: ${inv.creatorHandle}`,
+      body: `${inv.creatorName} submitted content for "${campaign.title}". Tap Creators to review.`,
+      entityId: campaign.id,
+    });
     sendJson(res, 200, { invite: inv, campaign });
     return true;
   }
@@ -983,9 +1010,25 @@ export async function handleCreatorRoutes(
         inv.eligibleForPayoutAt = new Date(Date.now() + durationDays * 86400000).toISOString();
         inv.payoutStatus = 'scheduled';
       }
+      notifyRecipient({
+        recipientRole: 'creator',
+        recipientId: inv.creatorId,
+        type: 'campaign_payout',
+        title: `Submission Approved: ${campaign.title}`,
+        body: `Your video for "${campaign.title}" was approved! Payout status: ${inv.payoutStatus}.`,
+        entityId: campaign.id,
+      });
     } else if (decision === 'revision' || decision === 'revision_requested') {
       inv.status = 'revision_requested';
       inv.revisionFeedback = String(body.feedback ?? 'Please adjust pacing and include required hashtags.').trim();
+      notifyRecipient({
+        recipientRole: 'creator',
+        recipientId: inv.creatorId,
+        type: 'campaign_invite',
+        title: `Revision Requested: ${campaign.title}`,
+        body: inv.revisionFeedback,
+        entityId: campaign.id,
+      });
     } else if (decision === 'published' || decision === 'completed') {
       inv.status = decision;
       if (body.publicationUrl) inv.publicationUrl = String(body.publicationUrl).trim();

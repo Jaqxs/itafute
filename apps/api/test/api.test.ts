@@ -1090,4 +1090,180 @@ describe('ITAFUTE API v1 Endpoints', () => {
     assert.ok(Array.isArray(phoneRepair.brief?.howToAccess) && phoneRepair.brief.howToAccess.length >= 3);
     assert.ok(phoneRepair.matches.every((m: { listing: { vertical?: string } }) => m.listing.vertical === 'service'));
   });
+
+  it('runs full Customer Account auth, In-App Service Booking lifecycle, and Real-Time Notifications', async () => {
+    // 1. Register Customer Account with Phone + PIN
+    const custRegRes = await fetch(`${baseUrl}/api/v1/customer/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fullName: 'Neema Joseph',
+        phone: '+255744112299',
+        district: 'Dar es Salaam',
+        defaultAddress: 'Mikocheni B, Rose Garden Rd',
+        pin: '5678',
+      }),
+    });
+    assert.equal(custRegRes.status, 201);
+    const custReg = await custRegRes.json();
+    assert.equal(custReg.customer.fullName, 'Neema Joseph');
+    assert.ok(custReg.token);
+
+    // Duplicate customer phone blocked, wrong PIN rejected, valid login succeeds
+    const dupRes = await fetch(`${baseUrl}/api/v1/customer/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fullName: 'Dup', phone: '0744 112 299', pin: '1111' }),
+    });
+    assert.equal(dupRes.status, 409);
+
+    const badPinRes = await fetch(`${baseUrl}/api/v1/customer/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '0744112299', pin: '0000' }),
+    });
+    assert.equal(badPinRes.status, 401);
+
+    const loginRes = await fetch(`${baseUrl}/api/v1/customer/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '0744 112 299', pin: '5678' }),
+    });
+    assert.equal(loginRes.status, 200);
+
+    // Register Expo Push token for customer
+    const pushRes = await fetch(`${baseUrl}/api/v1/push/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        token: 'ExponentPushToken[test-neema-token]',
+        role: 'customer',
+        userId: custReg.customer.id,
+        phone: custReg.customer.phone,
+        platform: 'ios',
+      }),
+    });
+    assert.equal(pushRes.status, 200);
+
+    // 2. Register a Service Provider & quote-based AC repair service listing
+    const provRes = await fetch(`${baseUrl}/api/v1/seller/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        shopName: 'CoolAir Technicians TZ',
+        businessType: 'service',
+        district: 'Dar es Salaam',
+        ward: 'Sinza',
+        whatsappNumber: '+255755334455',
+        pin: '1357',
+      }),
+    });
+    assert.equal(provRes.status, 201);
+    const prov = await provRes.json();
+
+    const svcRes = await fetch(`${baseUrl}/api/v1/listings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sellerId: prov.seller.id,
+        title: 'Home Split AC Servicing & Gas Refill',
+        categoryId: 'repairs',
+        vertical: 'service',
+        basePriceTzs: 0,
+        serviceDuration: '1 hr',
+        serviceLocationMode: 'mobile_home',
+      }),
+    });
+    assert.equal(svcRes.status, 201);
+    const svc = await svcRes.json();
+
+    // 3. Customer creates an In-App Service Booking
+    const bkgRes = await fetch(`${baseUrl}/api/v1/bookings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        listingId: svc.listing.id,
+        customerId: custReg.customer.id,
+        customerName: custReg.customer.fullName,
+        customerPhone: custReg.customer.phone,
+        preferredDate: '2026-12-26',
+        preferredTimeSlot: '10:30 AM',
+        locationMode: 'mobile_home',
+        serviceAddress: 'Mikocheni B, Rose Garden Rd',
+        district: 'Dar es Salaam',
+        notes: '2 LG split AC units need servicing',
+      }),
+    });
+    assert.equal(bkgRes.status, 201);
+    const { booking } = await bkgRes.json();
+    assert.equal(booking.status, 'pending');
+    assert.equal(booking.sellerId, prov.seller.id);
+
+    // Service Provider immediately receives booking_created notification
+    const provNotifRes = await fetch(`${baseUrl}/api/v1/notifications?role=seller&userId=${prov.seller.id}`);
+    assert.equal(provNotifRes.status, 200);
+    const provNotifs = await provNotifRes.json();
+    assert.ok(provNotifs.unreadCount >= 1);
+    assert.equal(provNotifs.notifications[0].type, 'booking_created');
+
+    // 4. Service Provider confirms booking with a custom TZS 90,000 quote & note
+    const confirmRes = await fetch(`${baseUrl}/api/v1/bookings/${booking.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        status: 'confirmed',
+        quotedPriceTzs: 90000,
+        providerNote: 'Confirmed for 10:30 AM, bringing R410A gas gauge.',
+        actorRole: 'seller',
+      }),
+    });
+    assert.equal(confirmRes.status, 200);
+    const confirmed = await confirmRes.json();
+    assert.equal(confirmed.booking.status, 'confirmed');
+    assert.equal(confirmed.booking.agreedPriceTzs, 90000);
+
+    // Customer receives real-time booking_updated notification
+    const custNotifRes = await fetch(
+      `${baseUrl}/api/v1/notifications?role=customer&userId=${custReg.customer.id}`,
+    );
+    const custNotifs = await custNotifRes.json();
+    assert.ok(custNotifs.unreadCount >= 2);
+    assert.equal(custNotifs.notifications[0].type, 'booking_updated');
+
+    // 5. Customer pays via M-Pesa & Provider marks completed
+    const payBkgRes = await fetch(`${baseUrl}/api/v1/bookings/${booking.id}/pay`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paymentMethod: 'mpesa', customerPhone: custReg.customer.phone }),
+    });
+    assert.equal(payBkgRes.status, 200);
+    const paidBkg = await payBkgRes.json();
+    assert.equal(paidBkg.booking.paymentStatus, 'paid');
+
+    const compRes = await fetch(`${baseUrl}/api/v1/bookings/${booking.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'completed', actorRole: 'seller' }),
+    });
+    assert.equal(compRes.status, 200);
+
+    // Analytics reflects paid service booking revenue
+    const statRes = await fetch(`${baseUrl}/api/v1/seller/${prov.seller.id}/analytics`);
+    const stats = await statRes.json();
+    assert.equal(stats.grossRevenueTzs, 90000);
+    assert.equal(stats.totalOrders, 1);
+
+    // Mark all customer notifications read
+    const readAllRes = await fetch(`${baseUrl}/api/v1/notifications/read-all`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role: 'customer', userId: custReg.customer.id }),
+    });
+    assert.equal(readAllRes.status, 200);
+    const afterReadRes = await fetch(
+      `${baseUrl}/api/v1/notifications?role=customer&userId=${custReg.customer.id}`,
+    );
+    const afterRead = await afterReadRes.json();
+    assert.equal(afterRead.unreadCount, 0);
+  });
 });

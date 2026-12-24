@@ -44,6 +44,8 @@ import { paymentGateway } from './payments.ts';
 import { rankAndDiversifyFeed } from './rankingEngine.ts';
 import {
   auditLogs,
+  customerAccounts,
+  customers,
   getStoreHealth,
   initStore,
   instagramConnections,
@@ -56,8 +58,17 @@ import {
   sellerAccounts,
   sellerOffers,
   sellers,
+  serviceBookings,
 } from './store.ts';
+import {
+  listRecipientNotifications,
+  markNotificationsRead,
+  normalizePhoneKey,
+  notifyRecipient,
+  registerPushDevice,
+} from './notifications.ts';
 import type {
+  CustomerProfile,
   DiscoveryFeedResponse,
   DiscoveryListingItem,
   DiscoveryVideoItem,
@@ -65,6 +76,9 @@ import type {
   PaymentMethod,
   ProductListing,
   SellerProfile,
+  ServiceBooking,
+  ServiceBookingStatus,
+  ServiceLocationMode,
 } from '../../../packages/shared/src/types.ts';
 
 loadRootEnvIfPresent();
@@ -114,6 +128,13 @@ function issueSellerToken(sellerId: string): string {
   return `${payload}.${sig}`;
 }
 
+function issueCustomerToken(customerId: string): string {
+  const secret = process.env.JWT_SECRET?.trim() || 'itafute-dev-jwt-secret';
+  const payload = Buffer.from(JSON.stringify({ customerId, role: 'customer', iat: Date.now() })).toString('base64url');
+  const sig = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+
 function recordAudit(actorId: string, action: string, entityType: string, entityId: string) {
   auditLogs.push({
     id: `aud-${auditLogs.length + 1}`,
@@ -148,8 +169,9 @@ async function applyGeminiPrecisionFilter(
 
   if (decisions.size === 0) return batch;
 
+  const isServiceBatch = batch.some((c) => c.listing.vertical === 'service');
   const verified: LiveVendorMatch[] = [];
-  const minScore = broad ? 65 : 78;
+  const minScore = isServiceBatch ? 62 : broad ? 65 : 78;
   for (const item of batch) {
     const decision = decisions.get(item.listing.id);
     if (!decision) {
@@ -164,11 +186,15 @@ async function applyGeminiPrecisionFilter(
       ...item,
       listing: {
         ...item.listing,
-        matchTier: decision.verdict === 'exact' && decision.matchScore >= (broad ? 85 : 90) ? 'exact' : 'close',
+        matchTier: decision.verdict === 'exact' && decision.matchScore >= (broad || isServiceBatch ? 85 : 90) ? 'exact' : 'close',
         aiMatchScore: decision.matchScore,
         aiMatchReason: decision.matchReason,
       },
     });
+  }
+
+  if (verified.length === 0 && isServiceBatch) {
+    return batch.filter((c) => c.listing.vertical === 'service').slice(0, 12);
   }
 
   return verified.sort((a, b) => {
@@ -843,6 +869,8 @@ export function createApiServer() {
 
       if (req.method === 'POST' && path === '/api/v1/requests') {
         const body = await readBody<{
+          customerId?: string;
+          customerPhone?: string;
           descriptionText: string;
           budgetMaxTzs?: number;
           district: string;
@@ -851,7 +879,8 @@ export function createApiServer() {
         }>(req);
         const created = {
           id: `req-${409 + productRequests.length}`,
-          customerId: 'cust-1',
+          customerId: body.customerId?.trim() || 'cust-1',
+          customerPhone: body.customerPhone?.trim() || undefined,
           descriptionText: body.descriptionText,
           referenceImageUrl: body.referenceImageUrl,
           budgetMaxTzs: body.budgetMaxTzs,
@@ -891,6 +920,17 @@ export function createApiServer() {
         if (request) request.status = 'accepted';
         saveStore();
 
+        const acceptedSeller = sellers.find((s) => s.id === offer.sellerId);
+        notifyRecipient({
+          recipientRole: 'seller',
+          recipientId: offer.sellerId,
+          recipientPhone: acceptedSeller?.whatsappNumber,
+          type: 'offer_accepted',
+          title: 'Your Quote Was Accepted!',
+          body: `A buyer accepted your TZS ${offer.offeredPriceTzs.toLocaleString('en-US')} offer${request ? ` for "${request.descriptionText.slice(0, 50)}"` : ''}.`,
+          entityId: requestId,
+        });
+
         return json(res, 200, { offer, request });
       }
 
@@ -915,6 +955,18 @@ export function createApiServer() {
         };
         sellerOffers.push(offer);
         saveStore();
+
+        const targetReq = productRequests.find((r) => r.id === requestId);
+        notifyRecipient({
+          recipientRole: 'customer',
+          recipientId: targetReq?.customerId || 'cust-1',
+          recipientPhone: targetReq?.customerPhone,
+          type: 'offer_received',
+          title: `New Quote from ${seller.shopName}`,
+          body: `${seller.shopName} offered TZS ${offer.offeredPriceTzs.toLocaleString('en-US')}${targetReq ? ` for "${targetReq.descriptionText.slice(0, 48)}"` : ''}.`,
+          entityId: requestId,
+        });
+
         return json(res, 201, { offer });
       }
 
@@ -1465,15 +1517,19 @@ export function createApiServer() {
         });
       }
 
-      // Seller Live Analytics
+      // Seller Live Analytics (includes both Product Orders and Paid Service Bookings)
       if (req.method === 'GET' && /^\/api\/v1\/seller\/[^/]+\/analytics$/.test(path)) {
         const sellerId = path.split('/')[4];
         const sellerListings = listings.filter((l) => l.sellerId === sellerId);
         const sellerOrders = orders.filter((o) => o.sellerId === sellerId);
+        const sellerBookings = serviceBookings.filter((b) => b.sellerId === sellerId);
         const sellerSubmittedOffers = sellerOffers.filter((o) => o.sellerId === sellerId);
-        const grossRevenueTzs = sellerOrders
+        const orderRevenue = sellerOrders
           .filter((o) => o.paymentStatus === 'paid')
           .reduce((sum, o) => sum + o.totalTzs, 0);
+        const bookingRevenue = sellerBookings
+          .filter((b) => b.paymentStatus === 'paid')
+          .reduce((sum, b) => sum + (b.quotedPriceTzs ?? b.agreedPriceTzs), 0);
 
         return json(res, 200, {
           sellerId,
@@ -1483,8 +1539,8 @@ export function createApiServer() {
           openBuyerRequests: productRequests.filter((r) => r.status === 'open').length,
           offersSubmitted: sellerSubmittedOffers.length,
           offersAccepted: sellerSubmittedOffers.filter((o) => o.status === 'accepted').length,
-          totalOrders: sellerOrders.length,
-          grossRevenueTzs,
+          totalOrders: sellerOrders.length + sellerBookings.length,
+          grossRevenueTzs: orderRevenue + bookingRevenue,
         });
       }
 
@@ -1601,9 +1657,21 @@ export function createApiServer() {
         });
       }
 
-      // Phase 2: List Orders (newest first)
+      // Phase 2: List Orders (newest first; supports ?customerId=...&customerPhone=...&sellerId=...)
       if (req.method === 'GET' && path === '/api/v1/orders') {
-        const sorted = [...orders].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        const custId = url.searchParams.get('customerId')?.trim();
+        const custPhoneKey = normalizePhoneKey(url.searchParams.get('customerPhone') ?? undefined);
+        const selId = url.searchParams.get('sellerId')?.trim();
+        const filtered = orders.filter((o) => {
+          if (selId && o.sellerId !== selId) return false;
+          if (custId || custPhoneKey) {
+            const byId = Boolean(custId && o.customerId === custId);
+            const byPhone = Boolean(custPhoneKey && normalizePhoneKey(o.customerPhone) === custPhoneKey);
+            return byId || byPhone;
+          }
+          return true;
+        });
+        const sorted = [...filtered].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
         return json(res, 200, { orders: sorted });
       }
 
@@ -1620,6 +1688,8 @@ export function createApiServer() {
         const body = await readBody<{
           listingId: string;
           quantity?: number;
+          customerId?: string;
+          customerName?: string;
           customerPhone: string;
           deliveryAddress: string;
           deliveryDistrict: string;
@@ -1662,6 +1732,8 @@ export function createApiServer() {
           sellerId: seller.id,
           sellerName: seller.shopName,
           sellerDistrict: seller.district,
+          customerId: body.customerId?.trim() || undefined,
+          customerName: body.customerName?.trim() || undefined,
           customerPhone: body.customerPhone.trim(),
           deliveryAddress: body.deliveryAddress.trim() || `${body.deliveryDistrict}, Dar es Salaam`,
           deliveryDistrict: body.deliveryDistrict || seller.district,
@@ -1678,7 +1750,18 @@ export function createApiServer() {
         };
 
         orders.push(order);
-        recordAudit('cust-1', 'CREATE_ORDER', 'order', order.id);
+        recordAudit(order.customerId ?? 'cust-1', 'CREATE_ORDER', 'order', order.id);
+
+        notifyRecipient({
+          recipientRole: 'seller',
+          recipientId: seller.id,
+          recipientPhone: seller.whatsappNumber,
+          type: 'order_update',
+          title: `New Order ${order.id.toUpperCase()}`,
+          body: `${order.listingTitle} × ${order.quantity} (TZS ${order.totalTzs.toLocaleString('en-US')}) — awaiting payment confirmation.`,
+          entityId: order.id,
+        });
+
         return json(res, 201, { order, payment });
       }
 
@@ -1709,6 +1792,26 @@ export function createApiServer() {
         order.updatedAt = new Date().toISOString();
         recordAudit('payment-gateway', 'CONFIRM_PAYMENT_AND_DISPATCH', 'order', order.id);
 
+        notifyRecipient({
+          recipientRole: 'seller',
+          recipientId: order.sellerId,
+          type: 'order_update',
+          title: `Payment Confirmed: ${order.id.toUpperCase()}`,
+          body: `TZS ${order.totalTzs.toLocaleString('en-US')} paid for ${order.listingTitle}.${order.rider ? ` Rider ${order.rider.fullName} (${order.rider.plateNumber}) assigned.` : ''}`,
+          entityId: order.id,
+        });
+        notifyRecipient({
+          recipientRole: 'customer',
+          recipientId: order.customerId || '',
+          recipientPhone: order.customerPhone,
+          type: 'order_update',
+          title: `Order Paid & Dispatched (${order.id.toUpperCase()})`,
+          body: order.rider
+            ? `ITAFUTE Boda ${order.rider.fullName} (${order.rider.plateNumber}) is assigned — ETA ~${order.etaMinutes} mins.`
+            : `Your payment of TZS ${order.totalTzs.toLocaleString('en-US')} is confirmed.`,
+          entityId: order.id,
+        });
+
         return json(res, 200, { order });
       }
 
@@ -1728,7 +1831,394 @@ export function createApiServer() {
         order.updatedAt = new Date().toISOString();
         recordAudit(order.rider?.id ?? 'rider', `ORDER_${order.status.toUpperCase()}`, 'order', order.id);
 
+        notifyRecipient({
+          recipientRole: 'customer',
+          recipientId: order.customerId || '',
+          recipientPhone: order.customerPhone,
+          type: 'order_update',
+          title:
+            order.status === 'delivered'
+              ? `Order Delivered (${order.id.toUpperCase()})`
+              : `Boda On The Way (${order.id.toUpperCase()})`,
+          body:
+            order.status === 'delivered'
+              ? `${order.listingTitle} has been delivered. Asante for shopping on ITAFUTE!`
+              : `Your rider picked up ${order.listingTitle} from ${order.sellerName} — arriving in ~18 mins.`,
+          entityId: order.id,
+        });
+
         return json(res, 200, { order });
+      }
+
+      // =====================================================================
+      // OPTION 4: CUSTOMER ACCOUNTS (PHONE + PIN) & REAL-TIME NOTIFICATIONS
+      // =====================================================================
+      if (req.method === 'POST' && path === '/api/v1/customer/auth/register') {
+        const body = await readBody<{
+          fullName: string;
+          phone: string;
+          district?: string;
+          ward?: string;
+          defaultAddress?: string;
+          pin: string;
+        }>(req);
+
+        const fullName = body.fullName?.trim();
+        const phoneNormalized = normalizeTzPhone(body.phone ?? '');
+        const pin = String(body.pin ?? '').trim();
+
+        if (!fullName || phoneNormalized.length < 9 || pin.length < 4) {
+          return json(res, 400, {
+            error: 'Full name, valid Tanzania phone number, and a 4+ digit PIN are required.',
+          });
+        }
+
+        if (customerAccounts.some((a) => a.phoneNormalized === phoneNormalized)) {
+          return json(res, 409, {
+            error: 'This phone number already has a customer account. Please Sign In instead.',
+          });
+        }
+
+        const customer: CustomerProfile = {
+          id: `cust-${Date.now().toString(36)}-${customers.length + 1}`,
+          fullName,
+          phone: body.phone.trim(),
+          district: body.district?.trim() || 'Dar es Salaam',
+          ward: body.ward?.trim() || undefined,
+          defaultAddress: body.defaultAddress?.trim() || undefined,
+          createdAt: new Date().toISOString(),
+        };
+        customers.push(customer);
+
+        const pinSalt = crypto.randomBytes(16).toString('hex');
+        const pinHash = hashSellerPin(pin, pinSalt);
+        customerAccounts.push({
+          id: `cacc-${customerAccounts.length + 1}`,
+          customerId: customer.id,
+          phoneNormalized,
+          pinSalt,
+          pinHash,
+          createdAt: customer.createdAt,
+        });
+
+        recordAudit(customer.id, 'REGISTER_CUSTOMER_ACCOUNT', 'customer', customer.id);
+        return json(res, 201, {
+          customer,
+          token: issueCustomerToken(customer.id),
+        });
+      }
+
+      if (req.method === 'POST' && path === '/api/v1/customer/auth/login') {
+        const body = await readBody<{ phone: string; pin: string }>(req);
+        const phoneNormalized = normalizeTzPhone(body.phone ?? '');
+        const pin = String(body.pin ?? '').trim();
+
+        if (phoneNormalized.length < 9 || pin.length < 4) {
+          return json(res, 400, { error: 'Enter your phone number and 4+ digit PIN.' });
+        }
+
+        const account = customerAccounts.find((a) => a.phoneNormalized === phoneNormalized);
+        if (!account) {
+          return json(res, 404, { error: 'No customer account found for this phone number. Register first.' });
+        }
+        if (!verifySellerPin(pin, account.pinSalt, account.pinHash)) {
+          return json(res, 401, { error: 'Incorrect PIN. Please try again.' });
+        }
+
+        const customer = customers.find((c) => c.id === account.customerId);
+        if (!customer) {
+          return json(res, 404, { error: 'Customer profile not found.' });
+        }
+
+        return json(res, 200, {
+          customer,
+          token: issueCustomerToken(customer.id),
+        });
+      }
+
+      if (req.method === 'PATCH' && /^\/api\/v1\/customers\/[^/]+$/.test(path)) {
+        const custId = path.split('/')[4];
+        const customer = customers.find((c) => c.id === custId);
+        if (!customer) return json(res, 404, { error: 'Customer not found' });
+        const body = await readBody<Partial<CustomerProfile>>(req);
+        if (typeof body.fullName === 'string' && body.fullName.trim()) customer.fullName = body.fullName.trim();
+        if (typeof body.district === 'string' && body.district.trim()) customer.district = body.district.trim();
+        if (typeof body.ward === 'string') customer.ward = body.ward.trim() || undefined;
+        if (typeof body.defaultAddress === 'string') customer.defaultAddress = body.defaultAddress.trim() || undefined;
+        saveStore();
+        return json(res, 200, { customer });
+      }
+
+      // List Notifications & Unread Count
+      if (req.method === 'GET' && path === '/api/v1/notifications') {
+        const roleParam = (url.searchParams.get('role') ?? 'customer').toLowerCase();
+        const role = (['customer', 'seller', 'creator'].includes(roleParam) ? roleParam : 'customer') as
+          | 'customer'
+          | 'seller'
+          | 'creator';
+        const userId = url.searchParams.get('userId') ?? undefined;
+        const phone = url.searchParams.get('phone') ?? undefined;
+        return json(res, 200, listRecipientNotifications({ role, userId, phone }));
+      }
+
+      if (req.method === 'POST' && path === '/api/v1/notifications/read-all') {
+        const body = await readBody<{
+          role?: 'customer' | 'seller' | 'creator';
+          userId?: string;
+          phone?: string;
+        }>(req);
+        const updated = markNotificationsRead({
+          role: body.role ?? 'customer',
+          userId: body.userId,
+          phone: body.phone,
+        });
+        return json(res, 200, { updated });
+      }
+
+      if (req.method === 'PATCH' && /^\/api\/v1\/notifications\/[^/]+\/read$/.test(path)) {
+        const notificationId = path.split('/')[4];
+        const updated = markNotificationsRead({ notificationId });
+        return json(res, 200, { updated });
+      }
+
+      if (req.method === 'POST' && path === '/api/v1/push/register') {
+        const body = await readBody<{
+          token: string;
+          role: 'customer' | 'seller' | 'creator';
+          userId: string;
+          phone?: string;
+          platform?: 'ios' | 'android' | 'web';
+        }>(req);
+        if (!body.token?.trim() || !body.userId?.trim()) {
+          return json(res, 400, { error: 'token and userId are required' });
+        }
+        const device = registerPushDevice(body);
+        return json(res, 200, { device });
+      }
+
+      // =====================================================================
+      // OPTION 2: IN-APP SERVICE BOOKINGS & APPOINTMENT MANAGEMENT
+      // =====================================================================
+      if (req.method === 'GET' && path === '/api/v1/bookings') {
+        const sellerId = url.searchParams.get('sellerId')?.trim();
+        const customerId = url.searchParams.get('customerId')?.trim();
+        const customerPhoneKey = normalizePhoneKey(url.searchParams.get('customerPhone') ?? undefined);
+
+        const filtered = serviceBookings.filter((b) => {
+          if (sellerId && b.sellerId !== sellerId) return false;
+          if (customerId || customerPhoneKey) {
+            const byId = Boolean(customerId && b.customerId === customerId);
+            const byPhone = Boolean(customerPhoneKey && normalizePhoneKey(b.customerPhone) === customerPhoneKey);
+            return byId || byPhone;
+          }
+          return true;
+        });
+
+        const sorted = [...filtered].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        return json(res, 200, { bookings: sorted });
+      }
+
+      if (req.method === 'POST' && path === '/api/v1/bookings') {
+        const body = await readBody<{
+          listingId: string;
+          serviceTitle?: string;
+          categoryId?: string;
+          sellerId?: string;
+          sellerName?: string;
+          sellerPhone?: string;
+          customerId?: string;
+          customerName: string;
+          customerPhone: string;
+          preferredDate: string;
+          preferredTimeSlot: string;
+          locationMode?: ServiceLocationMode;
+          serviceAddress?: string;
+          district?: string;
+          notes?: string;
+          agreedPriceTzs?: number;
+        }>(req);
+
+        const customerName = body.customerName?.trim();
+        const customerPhone = body.customerPhone?.trim();
+        const preferredDate = body.preferredDate?.trim();
+        const preferredTimeSlot = body.preferredTimeSlot?.trim();
+
+        if (!body.listingId || !customerName || !customerPhone || !preferredDate || !preferredTimeSlot) {
+          return json(res, 400, {
+            error: 'listingId, customerName, customerPhone, preferredDate, and preferredTimeSlot are required.',
+          });
+        }
+
+        const localListing = listings.find((l) => l.id === body.listingId);
+        const localSeller = localListing
+          ? sellers.find((s) => s.id === localListing.sellerId)
+          : body.sellerId
+            ? sellers.find((s) => s.id === body.sellerId)
+            : undefined;
+
+        const resolvedSellerId = localSeller?.id ?? body.sellerId ?? 'external-provider';
+        const resolvedSellerName = localSeller?.shopName ?? body.sellerName?.trim() ?? 'Service Provider';
+        const resolvedSellerPhone = localSeller?.whatsappNumber ?? body.sellerPhone?.trim() ?? '';
+        const resolvedTitle = localListing?.title ?? body.serviceTitle?.trim() ?? 'Service Appointment';
+        const resolvedCategory = localListing?.categoryId ?? body.categoryId ?? 'other_service';
+        const resolvedPrice =
+          typeof body.agreedPriceTzs === 'number'
+            ? body.agreedPriceTzs
+            : (localListing?.basePriceTzs ?? 0);
+
+        const now = new Date().toISOString();
+        const booking: ServiceBooking = {
+          id: `bkg-${2001 + serviceBookings.length}`,
+          listingId: body.listingId,
+          serviceTitle: resolvedTitle,
+          categoryId: resolvedCategory,
+          sellerId: resolvedSellerId,
+          sellerName: resolvedSellerName,
+          sellerPhone: resolvedSellerPhone,
+          customerId: body.customerId?.trim() || undefined,
+          customerName,
+          customerPhone,
+          preferredDate,
+          preferredTimeSlot,
+          locationMode: body.locationMode ?? localListing?.serviceLocationMode ?? 'in_studio',
+          serviceAddress: body.serviceAddress?.trim() || undefined,
+          district: body.district?.trim() || localSeller?.district || 'Dar es Salaam',
+          notes: body.notes?.trim() || undefined,
+          agreedPriceTzs: Math.max(0, resolvedPrice),
+          paymentStatus: 'pending',
+          status: 'pending',
+          createdAt: now,
+          updatedAt: now,
+        };
+
+        serviceBookings.push(booking);
+        recordAudit(booking.customerId ?? 'cust-1', 'CREATE_SERVICE_BOOKING', 'booking', booking.id);
+
+        if (localSeller) {
+          notifyRecipient({
+            recipientRole: 'seller',
+            recipientId: localSeller.id,
+            recipientPhone: localSeller.whatsappNumber,
+            type: 'booking_created',
+            title: `New Booking: ${booking.serviceTitle}`,
+            body: `${booking.customerName} requested ${booking.preferredDate} at ${booking.preferredTimeSlot} (${booking.locationMode === 'mobile_home' ? 'Home Visit' : booking.locationMode === 'online' ? 'Online' : 'At Studio'}).`,
+            entityId: booking.id,
+          });
+        }
+
+        notifyRecipient({
+          recipientRole: 'customer',
+          recipientId: booking.customerId || '',
+          recipientPhone: booking.customerPhone,
+          type: 'booking_created',
+          title: `Booking Sent (${booking.id.toUpperCase()})`,
+          body: `Requested "${booking.serviceTitle}" with ${booking.sellerName} on ${booking.preferredDate} at ${booking.preferredTimeSlot}.`,
+          entityId: booking.id,
+        });
+
+        return json(res, 201, { booking });
+      }
+
+      if (req.method === 'PATCH' && /^\/api\/v1\/bookings\/[^/]+$/.test(path)) {
+        const bookingId = path.split('/')[4];
+        const booking = serviceBookings.find((b) => b.id === bookingId);
+        if (!booking) return json(res, 404, { error: 'Booking not found' });
+
+        const body = await readBody<{
+          status?: ServiceBookingStatus;
+          quotedPriceTzs?: number;
+          preferredDate?: string;
+          preferredTimeSlot?: string;
+          providerNote?: string;
+          actorRole?: 'customer' | 'seller';
+        }>(req);
+
+        if (body.status && ['pending', 'confirmed', 'rescheduled', 'completed', 'cancelled'].includes(body.status)) {
+          booking.status = body.status;
+        }
+        if (typeof body.quotedPriceTzs === 'number' && body.quotedPriceTzs >= 0) {
+          booking.quotedPriceTzs = body.quotedPriceTzs;
+          if (body.quotedPriceTzs > 0) booking.agreedPriceTzs = body.quotedPriceTzs;
+        }
+        if (typeof body.preferredDate === 'string' && body.preferredDate.trim()) {
+          booking.preferredDate = body.preferredDate.trim();
+        }
+        if (typeof body.preferredTimeSlot === 'string' && body.preferredTimeSlot.trim()) {
+          booking.preferredTimeSlot = body.preferredTimeSlot.trim();
+        }
+        if (typeof body.providerNote === 'string') {
+          booking.providerNote = body.providerNote.trim() || undefined;
+        }
+        booking.updatedAt = new Date().toISOString();
+        saveStore();
+
+        if (body.actorRole === 'customer' && booking.status === 'cancelled') {
+          notifyRecipient({
+            recipientRole: 'seller',
+            recipientId: booking.sellerId,
+            recipientPhone: booking.sellerPhone,
+            type: 'booking_updated',
+            title: `Booking Cancelled (${booking.id.toUpperCase()})`,
+            body: `${booking.customerName} cancelled the appointment for "${booking.serviceTitle}".`,
+            entityId: booking.id,
+          });
+        } else {
+          const priceNote =
+            booking.agreedPriceTzs > 0 ? ` · Rate: TZS ${booking.agreedPriceTzs.toLocaleString('en-US')}` : '';
+          notifyRecipient({
+            recipientRole: 'customer',
+            recipientId: booking.customerId || '',
+            recipientPhone: booking.customerPhone,
+            type: 'booking_updated',
+            title: `Appointment ${booking.status.toUpperCase()}: ${booking.sellerName}`,
+            body: `"${booking.serviceTitle}" (${booking.preferredDate} at ${booking.preferredTimeSlot}) is now ${booking.status}${priceNote}.${booking.providerNote ? ` Note: ${booking.providerNote}` : ''}`,
+            entityId: booking.id,
+          });
+        }
+
+        return json(res, 200, { booking });
+      }
+
+      if (req.method === 'POST' && /^\/api\/v1\/bookings\/[^/]+\/pay$/.test(path)) {
+        const bookingId = path.split('/')[4];
+        const booking = serviceBookings.find((b) => b.id === bookingId);
+        if (!booking) return json(res, 404, { error: 'Booking not found' });
+
+        const body = await readBody<{ paymentMethod?: PaymentMethod; customerPhone?: string }>(req);
+        const amount = booking.quotedPriceTzs ?? booking.agreedPriceTzs;
+        if (amount <= 0) {
+          return json(res, 400, { error: 'Wait for provider to confirm service rate before paying.' });
+        }
+
+        const method = body.paymentMethod ?? 'mpesa';
+        const payment = await paymentGateway.initiatePayment({
+          orderId: booking.id,
+          amountTzs: amount,
+          customerPhone: body.customerPhone?.trim() || booking.customerPhone,
+          method,
+        });
+        if (payment.status === 'failed') {
+          return json(res, 400, { error: 'Invalid payment phone number.' });
+        }
+
+        booking.paymentMethod = method;
+        booking.paymentStatus = 'paid';
+        booking.providerRef = payment.providerRef;
+        if (booking.status === 'pending') booking.status = 'confirmed';
+        booking.updatedAt = new Date().toISOString();
+        recordAudit(booking.customerId ?? 'cust-1', 'PAY_SERVICE_BOOKING', 'booking', booking.id);
+
+        notifyRecipient({
+          recipientRole: 'seller',
+          recipientId: booking.sellerId,
+          recipientPhone: booking.sellerPhone,
+          type: 'booking_updated',
+          title: `Booking Paid: TZS ${amount.toLocaleString('en-US')}`,
+          body: `${booking.customerName} paid for "${booking.serviceTitle}" (${booking.preferredDate} · ${booking.preferredTimeSlot}).`,
+          entityId: booking.id,
+        });
+
+        return json(res, 200, { booking, payment });
       }
 
       return json(res, 404, { error: 'Not found' });

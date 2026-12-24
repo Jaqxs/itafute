@@ -31,6 +31,7 @@ import {
   type SellerBusinessType,
   type SellerOffer,
   type SellerProfile,
+  type ServiceBooking,
   type ServiceLocationMode,
   type ServicePricingModel,
 } from '@itafute/shared';
@@ -103,6 +104,9 @@ export function SellerPortalScreen({
   const [requests, setRequests] = useState<Omit<ProductRequest, 'customerId'>[]>([]);
   const [sentOffers, setSentOffers] = useState<SellerOffer[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [bookings, setBookings] = useState<ServiceBooking[]>([]);
+  const [bookingQuotes, setBookingQuotes] = useState<Record<string, string>>({});
+  const [bookingNotes, setBookingNotes] = useState<Record<string, string>>({});
   const [analytics, setAnalytics] = useState<SellerAnalyticsResponse | null>(null);
 
   const [loading, setLoading] = useState(true);
@@ -229,12 +233,13 @@ export function SellerPortalScreen({
   const loadWorkspace = useCallback(async (sellerId: string) => {
     if (!sellerId) return;
     try {
-      const [listRes, draftRes, reqRes, offerRes, ordRes, statRes, igRes] = await Promise.all([
+      const [listRes, draftRes, reqRes, offerRes, ordRes, bkgRes, statRes, igRes] = await Promise.all([
         sellerApi.listSellerListings(sellerId),
         sellerApi.listInstagramDrafts(sellerId),
         sellerApi.listRequests(),
         sellerApi.listSellerOffers(sellerId),
         sellerApi.listOrders(),
+        sellerApi.listSellerBookings(sellerId).catch(() => ({ bookings: [] as ServiceBooking[] })),
         sellerApi.getSellerAnalytics(sellerId),
         sellerApi.getInstagramStatus(sellerId).catch(() => ({ connection: null, mediaItems: [] })),
       ]);
@@ -244,6 +249,7 @@ export function SellerPortalScreen({
       setRequests(reqRes.requests);
       setSentOffers(offerRes.offers);
       setOrders(ordRes.orders.filter((o) => o.sellerId === sellerId));
+      setBookings(bkgRes.bookings);
       setAnalytics(statRes);
     } catch (err) {
       setNotice({
@@ -748,6 +754,36 @@ export function SellerPortalScreen({
     await sellerApi.advanceOrderDelivery(orderId);
     await loadWorkspace(selectedSellerId);
     setNotice({ kind: 'info', text: sw ? 'Hali ya uwasilishaji imesasishwa.' : 'Delivery milestone updated.' });
+  }
+
+  async function handleProviderBookingAction(
+    bkg: ServiceBooking,
+    nextStatus: 'confirmed' | 'completed' | 'cancelled',
+  ) {
+    setBusy(true);
+    try {
+      const quoteNum = Number((bookingQuotes[bkg.id] ?? '').replace(/[^\d]/g, ''));
+      const noteText = (bookingNotes[bkg.id] ?? '').trim();
+      await sellerApi.updateBookingStatus(bkg.id, {
+        status: nextStatus,
+        ...(quoteNum > 0 ? { quotedPriceTzs: quoteNum } : {}),
+        ...(noteText ? { providerNote: noteText } : {}),
+      });
+      await loadWorkspace(selectedSellerId);
+      setNotice({
+        kind: 'info',
+        text:
+          nextStatus === 'confirmed'
+            ? sw ? 'Miadi imethibitishwa na mteja amearifiwa.' : 'Appointment confirmed & client notified.'
+            : nextStatus === 'completed'
+              ? sw ? 'Huduma imekamilika!' : 'Appointment marked completed.'
+              : sw ? 'Miadi imeghairiwa.' : 'Appointment cancelled.',
+      });
+    } catch (err) {
+      setNotice({ kind: 'error', text: err instanceof Error ? err.message : 'Booking update failed.' });
+    } finally {
+      setBusy(false);
+    }
   }
 
   function contactBuyerWhatsApp(phone: string, orderId: string) {
@@ -1567,7 +1603,142 @@ export function SellerPortalScreen({
               </Text>
             </View>
 
-            {orders.length === 0 ? (
+            {/* Client Service Bookings (for Service Providers or any shop with appointments) */}
+            {(isServiceProvider || bookings.length > 0) && (
+              bookings.length === 0 ? (
+                <View style={styles.emptyCard}>
+                  <Ionicons name="calendar-outline" size={26} color={TOKENS.color.textMuted} />
+                  <Text style={styles.emptyTitle}>
+                    {sw ? 'Hakuna miadi bado' : 'No client bookings yet'}
+                  </Text>
+                  <Text style={styles.emptySub}>
+                    {sw
+                      ? 'Wateja watakapoweka miadi ya huduma zako kwenye app, itaonekana hapa papo hapo.'
+                      : 'When clients book your services in-app, appointments appear here in real time.'}
+                  </Text>
+                </View>
+              ) : (
+                bookings.map((bkg) => {
+                  const rate = bkg.quotedPriceTzs ?? bkg.agreedPriceTzs;
+                  return (
+                    <View key={bkg.id} style={styles.card}>
+                      <View style={[styles.rowGap, { justifyContent: 'space-between', marginBottom: 4 }]}>
+                        <Text style={[styles.eyebrow, { color: '#6D28D9' }]}>
+                          {bkg.id.toUpperCase()} · {bkg.status.toUpperCase()}
+                          {bkg.paymentStatus === 'paid' ? ' · PAID' : ''}
+                        </Text>
+                        <Text style={styles.priceText}>
+                          {rate > 0 ? formatTzs(rate) : sw ? 'Inasubiri Bei' : 'Quote Requested'}
+                        </Text>
+                      </View>
+                      <Text style={styles.itemTitle}>{bkg.serviceTitle}</Text>
+                      <Text style={[styles.itemMeta, { fontWeight: '600', color: TOKENS.color.textPrimary, marginTop: 2 }]}>
+                        {bkg.preferredDate} · {bkg.preferredTimeSlot} ·{' '}
+                        {bkg.locationMode === 'mobile_home'
+                          ? sw ? 'Huduma Nyumbani' : 'Home Visit'
+                          : bkg.locationMode === 'online'
+                            ? sw ? 'Mtandaoni' : 'Online'
+                            : sw ? 'Studio / Ofisini' : 'At Studio'}
+                      </Text>
+                      <Text style={styles.itemMeta}>
+                        {bkg.customerName} · {bkg.customerPhone} ({bkg.district})
+                      </Text>
+                      {bkg.serviceAddress ? (
+                        <Text style={styles.itemMeta}>
+                          {sw ? 'Anwani: ' : 'Address: '}
+                          {bkg.serviceAddress}
+                        </Text>
+                      ) : null}
+                      {bkg.notes ? (
+                        <Text style={[styles.itemMeta, { marginTop: 4, color: '#334155' }]}>
+                          "{bkg.notes}"
+                        </Text>
+                      ) : null}
+
+                      {bkg.status === 'pending' && (
+                        <View style={[styles.inlinePanel, { marginTop: 10 }]}>
+                          <Text style={styles.miniLabel}>
+                            {rate > 0
+                              ? sw ? 'Badili Bei / Nukuu (Hiari, TZS)' : 'Adjust Rate / Quote (Optional, TZS)'
+                              : sw ? 'Weka Gharama ya Huduma (TZS) *' : 'Enter Service Quote (TZS)'}
+                          </Text>
+                          <TextInput
+                            style={styles.input}
+                            keyboardType="numeric"
+                            placeholder={rate > 0 ? String(rate) : 'e.g. 85000'}
+                            placeholderTextColor={TOKENS.color.textMuted}
+                            value={bookingQuotes[bkg.id] ?? ''}
+                            onChangeText={(v) => setBookingQuotes((prev) => ({ ...prev, [bkg.id]: v }))}
+                          />
+                          <Text style={styles.miniLabel}>
+                            {sw ? 'Ujumbe kwa Mteja (Hiari)' : 'Note to Client (Optional)'}
+                          </Text>
+                          <TextInput
+                            style={[styles.input, { marginBottom: 0 }]}
+                            placeholder={sw ? 'Mf. Tutafika saa 4:30 asubuhi' : 'e.g. Confirmed, see you at 10:30 AM'}
+                            placeholderTextColor={TOKENS.color.textMuted}
+                            value={bookingNotes[bkg.id] ?? ''}
+                            onChangeText={(v) => setBookingNotes((prev) => ({ ...prev, [bkg.id]: v }))}
+                          />
+                        </View>
+                      )}
+
+                      <View style={[styles.rowGap, { marginTop: 12, flexWrap: 'wrap' }]}>
+                        <TouchableOpacity
+                          style={styles.outlineBtn}
+                          onPress={() => Linking.openURL(`tel:${bkg.customerPhone}`).catch(() => {})}
+                        >
+                          <Text style={styles.outlineBtnText}>{sw ? 'Piga Simu' : 'Call'}</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={styles.outlineBtn}
+                          onPress={() => contactBuyerWhatsApp(bkg.customerPhone, bkg.id)}
+                        >
+                          <Text style={styles.outlineBtnText}>WhatsApp</Text>
+                        </TouchableOpacity>
+
+                        {bkg.status === 'pending' && (
+                          <>
+                            <TouchableOpacity
+                              style={[styles.primaryBtn, { backgroundColor: '#6D28D9' }]}
+                              disabled={busy}
+                              onPress={() => handleProviderBookingAction(bkg, 'confirmed')}
+                            >
+                              <Text style={styles.primaryBtnText}>
+                                {sw ? 'Thibitisha Miadi' : 'Confirm Appointment'}
+                              </Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              style={styles.outlineBtn}
+                              disabled={busy}
+                              onPress={() => handleProviderBookingAction(bkg, 'cancelled')}
+                            >
+                              <Text style={[styles.outlineBtnText, { color: TOKENS.color.negative }]}>
+                                {sw ? 'Kataa' : 'Decline'}
+                              </Text>
+                            </TouchableOpacity>
+                          </>
+                        )}
+
+                        {bkg.status === 'confirmed' && (
+                          <TouchableOpacity
+                            style={[styles.primaryBtn, { backgroundColor: '#059669' }]}
+                            disabled={busy}
+                            onPress={() => handleProviderBookingAction(bkg, 'completed')}
+                          >
+                            <Text style={styles.primaryBtnText}>
+                              {sw ? 'Huduma Imekamilika' : 'Mark Completed'}
+                            </Text>
+                          </TouchableOpacity>
+                        )}
+                      </View>
+                    </View>
+                  );
+                })
+              )
+            )}
+
+            {!isServiceProvider && orders.length === 0 ? (
               <View style={styles.emptyCard}>
                 <Ionicons
                   name={isServiceProvider ? 'calendar-outline' : 'bicycle-outline'}

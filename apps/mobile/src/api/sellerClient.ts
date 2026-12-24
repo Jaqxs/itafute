@@ -8,6 +8,8 @@ import type {
   SellerBusinessType,
   SellerOffer,
   SellerProfile,
+  ServiceBooking,
+  ServiceBookingStatus,
   ServiceLocationMode,
   ServicePricingModel,
 } from '@itafute/shared';
@@ -349,5 +351,26 @@ export const sellerApi = {
 
   getSellerAnalytics(sellerId: string): Promise<SellerAnalyticsResponse> {
     return apiFetch(`/api/v1/seller/${encodeURIComponent(sellerId)}/analytics`);
+  },
+
+  listSellerBookings(sellerId: string): Promise<{ bookings: ServiceBooking[] }> {
+    return apiFetch(`/api/v1/bookings?sellerId=${encodeURIComponent(sellerId)}`);
+  },
+
+  updateBookingStatus(
+    bookingId: string,
+    patch: {
+      status?: ServiceBookingStatus;
+      quotedPriceTzs?: number;
+      preferredDate?: string;
+      preferredTimeSlot?: string;
+      providerNote?: string;
+      actorRole?: 'seller';
+    },
+  ): Promise<{ booking: ServiceBooking }> {
+    return apiFetch(`/api/v1/bookings/${encodeURIComponent(bookingId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ ...patch, actorRole: 'seller' }),
+    });
   },
 };
