@@ -11,11 +11,14 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import type { LanguageCode, SellerProfile } from '@itafute/shared';
+import {
+  TANZANIA_REGIONS,
+  type LanguageCode,
+  type SellerBusinessType,
+  type SellerProfile,
+} from '@itafute/shared';
 import { sellerApi } from '../api/sellerClient';
 import { TOKENS } from '../theme/tokens';
-
-const DISTRICTS = ['Ilala', 'Kinondoni', 'Ubungo', 'Temeke', 'Kigamboni'] as const;
 
 interface SellerAuthScreenProps {
   lang: LanguageCode;
@@ -28,7 +31,8 @@ export function SellerAuthScreen({ lang, onAuthenticated }: SellerAuthScreenProp
   const [phone, setPhone] = useState('');
   const [pin, setPin] = useState('');
   const [shopName, setShopName] = useState('');
-  const [district, setDistrict] = useState<string>('Ilala');
+  const [businessType, setBusinessType] = useState<SellerBusinessType>('product');
+  const [district, setDistrict] = useState<string>('Dar es Salaam');
   const [ward, setWard] = useState('');
   const [instagramHandle, setInstagramHandle] = useState('');
   const [busy, setBusy] = useState(false);
@@ -73,6 +77,7 @@ export function SellerAuthScreen({ lang, onAuthenticated }: SellerAuthScreenProp
     try {
       const res = await sellerApi.registerSellerAccount({
         shopName: shopName.trim(),
+        businessType,
         district,
         ward: ward.trim() || undefined,
         whatsappNumber: phone.trim(),
@@ -162,20 +167,81 @@ export function SellerAuthScreen({ lang, onAuthenticated }: SellerAuthScreenProp
           {mode === 'register' ? (
             <>
               <View style={styles.field}>
-                <Text style={styles.label}>{sw ? 'Jina la Duka *' : 'Shop Name *'}</Text>
+                <Text style={styles.label}>{sw ? 'Unauza Nini? *' : 'What do you offer? *'}</Text>
+                <View style={styles.typeRow}>
+                  <TouchableOpacity
+                    style={[styles.typeCard, businessType === 'product' && styles.typeCardActive]}
+                    onPress={() => setBusinessType('product')}
+                    activeOpacity={0.8}
+                  >
+                    <View style={[styles.typeIconBox, businessType === 'product' && styles.typeIconBoxActive]}>
+                      <Ionicons
+                        name="bag-handle-outline"
+                        size={20}
+                        color={businessType === 'product' ? '#FFFFFF' : '#1D4ED8'}
+                      />
+                    </View>
+                    <Text style={[styles.typeTitle, businessType === 'product' && styles.typeTitleActive]}>
+                      {sw ? 'Duka la Bidhaa' : 'Product Shop'}
+                    </Text>
+                    <Text style={styles.typeSub}>
+                      {sw ? 'Nguo, simu, viatu, vifaa' : 'Physical goods, stock & delivery'}
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[styles.typeCard, businessType === 'service' && styles.typeCardServiceActive]}
+                    onPress={() => setBusinessType('service')}
+                    activeOpacity={0.8}
+                  >
+                    <View style={[styles.typeIconBox, { backgroundColor: '#F3E8FF' }, businessType === 'service' && styles.typeIconBoxServiceActive]}>
+                      <Ionicons
+                        name="briefcase-outline"
+                        size={20}
+                        color={businessType === 'service' ? '#FFFFFF' : '#6D28D9'}
+                      />
+                    </View>
+                    <Text style={[styles.typeTitle, businessType === 'service' && styles.typeTitleServiceActive]}>
+                      {sw ? 'Mtoa Huduma' : 'Service Provider'}
+                    </Text>
+                    <Text style={styles.typeSub}>
+                      {sw ? 'Saluni, ufundi, picha, usafi' : 'Salons, repairs, photo & bookings'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+
+              <View style={styles.field}>
+                <Text style={styles.label}>
+                  {businessType === 'service'
+                    ? sw
+                      ? 'Jina la Biashara / Studio *'
+                      : 'Business / Studio Name *'
+                    : sw
+                      ? 'Jina la Duka *'
+                      : 'Shop Name *'}
+                </Text>
                 <TextInput
                   style={styles.input}
                   value={shopName}
                   onChangeText={setShopName}
-                  placeholder={sw ? 'mf. Kariakoo Kicks TZ' : 'e.g. Kariakoo Kicks TZ'}
+                  placeholder={
+                    businessType === 'service'
+                      ? sw
+                        ? 'mf. Glamour Studio DSM'
+                        : 'e.g. Glamour Studio DSM'
+                      : sw
+                        ? 'mf. Kariakoo Kicks TZ'
+                        : 'e.g. Kariakoo Kicks TZ'
+                  }
                   placeholderTextColor="#94A3B8"
                 />
               </View>
 
               <View style={styles.field}>
-                <Text style={styles.label}>{sw ? 'Wilaya / Eneo *' : 'District *'}</Text>
+                <Text style={styles.label}>{sw ? 'Mkoa *' : 'Region (Mkoa) *'}</Text>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.districtRow}>
-                  {DISTRICTS.map((d) => {
+                  {TANZANIA_REGIONS.map((d) => {
                     const active = district === d;
                     return (
                       <TouchableOpacity
@@ -387,6 +453,57 @@ const styles = StyleSheet.create({
   districtTextActive: {
     color: '#FFFFFF',
     fontWeight: '600',
+  },
+  typeRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  typeCard: {
+    flex: 1,
+    padding: 12,
+    borderRadius: 16,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1.5,
+    borderColor: '#E2E8F0',
+    gap: 6,
+  },
+  typeCardActive: {
+    backgroundColor: '#EFF6FF',
+    borderColor: '#1D4ED8',
+  },
+  typeCardServiceActive: {
+    backgroundColor: '#F5F3FF',
+    borderColor: '#6D28D9',
+  },
+  typeIconBox: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: '#DBEAFE',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  typeIconBoxActive: {
+    backgroundColor: '#1D4ED8',
+  },
+  typeIconBoxServiceActive: {
+    backgroundColor: '#6D28D9',
+  },
+  typeTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  typeTitleActive: {
+    color: '#1D4ED8',
+  },
+  typeTitleServiceActive: {
+    color: '#6D28D9',
+  },
+  typeSub: {
+    fontSize: 11,
+    lineHeight: 15,
+    color: '#64748B',
   },
   errorText: {
     fontSize: 13,

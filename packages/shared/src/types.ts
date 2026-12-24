@@ -3,10 +3,15 @@ export type UserRole = 'customer' | 'seller' | 'creator' | 'rider' | 'admin';
 export type VerticalType = 'product' | 'rental' | 'food' | 'service';
 export type VerificationStatus = 'pending' | 'verified' | 'suspended';
 
+export type SellerBusinessType = 'product' | 'service';
+export type ServicePricingModel = 'fixed' | 'starting_from' | 'hourly' | 'daily';
+export type ServiceLocationMode = 'in_studio' | 'mobile_home' | 'online';
+
 export interface SellerProfile {
   id: string;
   shopName: string;
   slug: string;
+  businessType?: SellerBusinessType;
   district: string;
   ward?: string;
   instagramHandle?: string;
@@ -36,6 +41,11 @@ export interface ProductListing {
   stockQty: number;
   imageUrls: string[];
   deliveryFeeTzs?: number;
+  // Service-specific booking & pricing fields (when vertical === 'service')
+  pricingModel?: ServicePricingModel;
+  serviceDuration?: string;
+  serviceLocationMode?: ServiceLocationMode;
+  availabilityNote?: string;
   // Instagram Reels / Video & AI Catalogue fields
   mediaType?: MediaKind;
   videoUrl?: string;

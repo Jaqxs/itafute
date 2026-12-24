@@ -175,8 +175,20 @@ export function ItafuteHiiScreen({ lang, onSelectListing, onStartRequest }: Itaf
         <View style={styles.briefCard}>
           {/* Item & Budget Verdict */}
           <View style={styles.verdictRow}>
-            <View style={[styles.statusDot, { backgroundColor: verdict.color }]} />
-            <Text style={styles.verdictLabel}>{verdict.label}</Text>
+            <View
+              style={[
+                styles.statusDot,
+                { backgroundColor: brief.vertical === 'service' ? '#6D28D9' : verdict.color },
+              ]}
+            />
+            <Text style={styles.verdictLabel}>
+              {brief.vertical === 'service'
+                ? lang === 'sw'
+                  ? 'HUDUMA · '
+                  : 'SERVICE · '
+                : ''}
+              {verdict.label}
+            </Text>
           </View>
 
           <Text style={styles.itemHeading}>{brief.itemName}</Text>
@@ -184,6 +196,44 @@ export function ItafuteHiiScreen({ lang, onSelectListing, onStartRequest }: Itaf
             <Text style={styles.productSummary}>{brief.productSummary}</Text>
           ) : null}
           <Text style={styles.budgetNote}>{brief.budgetNote}</Text>
+
+          {/* How to Access This Service (Actionable Step-by-Step Guide) */}
+          {brief.howToAccess && brief.howToAccess.length > 0 ? (
+            <View style={styles.accessGuideBox}>
+              <View style={styles.accessGuideHeader}>
+                <Ionicons name="compass-outline" size={16} color="#6D28D9" />
+                <Text style={styles.accessGuideTitle}>
+                  {lang === 'sw' ? 'Jinsi ya Kupata Huduma Hii' : 'How to Access This Service'}
+                </Text>
+              </View>
+              {brief.howToAccess.map((step, idx) => (
+                <View key={`${idx}-${step.slice(0, 12)}`} style={styles.accessStepRow}>
+                  <View style={styles.accessStepNum}>
+                    <Text style={styles.accessStepNumText}>{idx + 1}</Text>
+                  </View>
+                  <Text style={styles.accessStepText}>{step}</Text>
+                </View>
+              ))}
+              {brief.requestDraft ? (
+                <TouchableOpacity
+                  style={styles.accessRequestBtn}
+                  onPress={() =>
+                    onStartRequest({
+                      descriptionText: brief.requestDraft.descriptionText,
+                      budgetMaxTzs: brief.requestDraft.suggestedBudgetTzs || undefined,
+                      district: brief.requestDraft.suggestedDistrict || undefined,
+                    })
+                  }
+                  activeOpacity={0.85}
+                >
+                  <Ionicons name="paper-plane-outline" size={15} color="#FFFFFF" />
+                  <Text style={styles.accessRequestBtnText}>
+                    {lang === 'sw' ? 'Tuma Ombi la Huduma (Pata Ofa)' : 'Post Service Request (Get Quotes)'}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          ) : null}
 
           {/* Dar es Salaam Price Range Ledger */}
           {brief.priceMinTzs > 0 && brief.priceMaxTzs > 0 ? (
@@ -816,5 +866,64 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 20,
     fontWeight: '500',
+  },
+  accessGuideBox: {
+    marginTop: 4,
+    padding: 14,
+    borderRadius: 14,
+    backgroundColor: '#F5F3FF',
+    borderWidth: 1,
+    borderColor: '#DDD6FE',
+    gap: 10,
+  },
+  accessGuideHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  accessGuideTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#5B21B6',
+  },
+  accessStepRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+  },
+  accessStepNum: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: '#6D28D9',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 1,
+  },
+  accessStepNumText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  accessStepText: {
+    flex: 1,
+    fontSize: 13,
+    lineHeight: 19,
+    color: '#1E1B4B',
+  },
+  accessRequestBtn: {
+    marginTop: 4,
+    height: 42,
+    borderRadius: 999,
+    backgroundColor: '#6D28D9',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  accessRequestBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
 });

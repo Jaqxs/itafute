@@ -12,7 +12,7 @@ import {
   VISION_RESPONSE_SCHEMA,
   VISION_SYSTEM_INSTRUCTION,
 } from './aiPromptSpec.ts';
-import { parseHiiQuery } from './hiiParser.ts';
+import { isServiceCategory, parseHiiQuery } from './hiiParser.ts';
 
 export interface MarketHubAdvice {
   area: string;
@@ -28,6 +28,7 @@ export interface RequestDraftSuggestion {
 
 export interface HiiStructuredBrief {
   language: 'en' | 'sw';
+  vertical?: 'product' | 'service';
   intent: 'buy_now' | 'compare_prices' | 'browse' | 'availability_check';
   itemName: string;
   productSummary?: string;
@@ -42,6 +43,7 @@ export interface HiiStructuredBrief {
   priceMaxTzs: number;
   budgetVerdict: 'within_market' | 'below_market' | 'above_market' | 'no_budget';
   budgetNote: string;
+  howToAccess?: string[];
   marketHubs: MarketHubAdvice[];
   qualityChecks: string[];
   instagramSearchQueries?: string[];
@@ -126,14 +128,255 @@ function buildCatalogSnapshot(activeListings: ProductListing[], allSellers: Sell
     return {
       id: l.id,
       title: l.title,
+      vertical: l.vertical ?? 'product',
       category: l.categoryId,
       brand: l.brand ?? '',
       colors: l.colors,
       priceTzs: l.basePriceTzs,
+      pricingModel: l.pricingModel ?? '',
+      serviceDuration: l.serviceDuration ?? '',
+      serviceLocationMode: l.serviceLocationMode ?? '',
       district: seller?.district ?? '',
     };
   });
   return JSON.stringify(compact);
+}
+
+function buildFallbackServiceBrief(
+  rawQuery: string,
+  parsed: HiiParsedQuery,
+  matchedListingIds: string[],
+): HiiStructuredBrief {
+  const lower = rawQuery.toLowerCase();
+  const isSw = /\b(nahitaji|natafuta|huduma|fundi|saluni|kusuka|sherehe|usafi|dobi|mapishi|kuhama|mwalimu|chini ya|laki|elfu|nyumbani)\b/i.test(lower);
+  const cat = parsed.category ?? 'repairs';
+  const districtLabel = parsed.district
+    ? parsed.district.charAt(0).toUpperCase() + parsed.district.slice(1)
+    : 'Dar es Salaam';
+
+  const SERVICE_GUIDES: Record<
+    string,
+    {
+      nameEn: string;
+      nameSw: string;
+      min: number;
+      max: number;
+      hubsEn: MarketHubAdvice[];
+      hubsSw: MarketHubAdvice[];
+      checksEn: string[];
+      checksSw: string[];
+    }
+  > = {
+    beauty_salon: {
+      nameEn: 'Salon, Braiding & Makeup Service',
+      nameSw: 'Huduma ya Saluni, Kusuka & Makeup',
+      min: 30000,
+      max: 250000,
+      hubsEn: [
+        { area: 'Sinza & Mikocheni', district: 'Kinondoni', why: 'Top-rated bridal makeup and braiding studios' },
+        { area: 'Kariakoo & Posta', district: 'Ilala', why: 'Accessible walk-in salons and hair stylists' },
+      ],
+      hubsSw: [
+        { area: 'Sinza & Mikocheni', district: 'Kinondoni', why: 'Saluni za kisasa za makeup na kusuka' },
+        { area: 'Kariakoo & Posta', district: 'Ilala', why: 'Saluni nyingi zenye bei nafuu na huduma ya haraka' },
+      ],
+      checksEn: [
+        'Review recent unedited portfolio photos of the stylist before booking',
+        'Confirm whether hair extensions, products, or home-visit transport are included',
+      ],
+      checksSw: [
+        'Kagua picha halisi za kazi zilizopita za mtoa huduma kabla ya kuweka miadi',
+        'Thibitisha kama rasta, vipodozi, au nauli ya kuja nyumbani vimo kwenye bei',
+      ],
+    },
+    repairs: {
+      nameEn: 'Fundi & Repair Service',
+      nameSw: 'Huduma ya Fundi & Matengenezo',
+      min: 25000,
+      max: 150000,
+      hubsEn: [
+        { area: 'Mwenge & Sinza', district: 'Kinondoni', why: 'Mobile AC, appliance, and home repair technicians' },
+        { area: 'Kariakoo · Aggrey St', district: 'Ilala', why: 'Electronics, phone, and spare-parts specialists' },
+      ],
+      hubsSw: [
+        { area: 'Mwenge & Sinza', district: 'Kinondoni', why: 'Mafundi wa AC, umeme na matengenezo ya nyumbani' },
+        { area: 'Kariakoo · Aggrey St', district: 'Ilala', why: 'Mafundi wa simu, kompyuta na vipuri halisi' },
+      ],
+      checksEn: [
+        'Agree on diagnosis/transport fee and spare-part cost before work begins',
+        'Test the repaired item thoroughly before releasing final payment',
+      ],
+      checksSw: [
+        'Kubaliana gharama ya ukaguzi, usafiri na vipuri kabla kazi haijaanza',
+        'Jaribu kifaa kilichotengenezwa kwa umakini kabla ya kumalizia malipo',
+      ],
+    },
+    tailoring: {
+      nameEn: 'Tailoring (Fundi Cherehani)',
+      nameSw: 'Ushonaji (Fundi Cherehani)',
+      min: 30000,
+      max: 180000,
+      hubsEn: [
+        { area: 'Mwenge & Sinza', district: 'Kinondoni', why: 'Custom vitenge, dresses, and suit tailors' },
+        { area: 'Kariakoo · Uhuru St', district: 'Ilala', why: 'Fast tailoring next to major fabric markets' },
+      ],
+      hubsSw: [
+        { area: 'Mwenge & Sinza', district: 'Kinondoni', why: 'Mafundi bora wa vitenge, gauni na suti' },
+        { area: 'Kariakoo · Uhuru St', district: 'Ilala', why: 'Ushonaji wa haraka karibu na maduka ya vitambaa' },
+      ],
+      checksEn: [
+        'Ask for a mid-way fitting date at least 3 days before your event',
+        'Confirm whether lining, zippers, and fabric are included in the quote',
+      ],
+      checksSw: [
+        'Panga siku ya kupima nguo (fitting) angalau siku 3 kabla ya shughuli',
+        'Thibitisha kama kitambaa cha ndani na zipu vimo kwenye gharama',
+      ],
+    },
+    events: {
+      nameEn: 'Events, MC & Decor Service',
+      nameSw: 'Huduma ya Sherehe, MC & Mapambo',
+      min: 200000,
+      max: 1500000,
+      hubsEn: [
+        { area: 'Mikocheni & Kijitonyama', district: 'Kinondoni', why: 'Full-service wedding, send-off, and decor teams' },
+        { area: 'Posta & Upanga', district: 'Ilala', why: 'Corporate event planners and sound providers' },
+      ],
+      hubsSw: [
+        { area: 'Mikocheni & Kijitonyama', district: 'Kinondoni', why: 'Wapambaji na waandaaji wa harusi na send-off' },
+        { area: 'Posta & Upanga', district: 'Ilala', why: 'Huduma za mikutano, sauti na mapambo' },
+      ],
+      checksEn: [
+        'Verify past event photos/videos and confirm exact setup & teardown times',
+        'Get an itemized list of chairs, lighting, flowers, and transport costs',
+      ],
+      checksSw: [
+        'Kagua picha na video za sherehe zilizopita na muda wa kuanza kupamba',
+        'Pata mchanganuo wa viti, taa, maua na gharama ya usafiri kwa maandishi',
+      ],
+    },
+    photography: {
+      nameEn: 'Photography & Video Service',
+      nameSw: 'Huduma ya Picha na Video',
+      min: 150000,
+      max: 900000,
+      hubsEn: [
+        { area: 'Mikocheni & Masaki', district: 'Kinondoni', why: 'Commercial, portrait, and wedding studios' },
+        { area: 'Sinza & Mwenge', district: 'Kinondoni', why: 'Event photographers and drone videographers' },
+      ],
+      hubsSw: [
+        { area: 'Mikocheni & Masaki', district: 'Kinondoni', why: 'Studio za picha za harusi, biashara na portrait' },
+        { area: 'Sinza & Mwenge', district: 'Kinondoni', why: 'Wapiga picha wa sherehe na video za drone' },
+      ],
+      checksEn: [
+        'Confirm number of edited photos, video length, and delivery turnaround days',
+        'Check sample reels to verify lighting and audio quality',
+      ],
+      checksSw: [
+        'Thibitisha idadi ya picha zitakazohaririwa, urefu wa video na siku za kukabidhi',
+        'Angalia kazi zilizopita kuthibitisha ubora wa mwanga na sauti',
+      ],
+    },
+    cleaning: {
+      nameEn: 'Home Cleaning & Laundry (Dobi)',
+      nameSw: 'Huduma ya Usafi wa Nyumba & Dobi',
+      min: 35000,
+      max: 150000,
+      hubsEn: [
+        { area: 'Kinondoni & Msasani', district: 'Kinondoni', why: 'On-demand home deep-cleaning and sofa wash teams' },
+        { area: 'Ilala & Ubungo', district: 'Ilala', why: 'Pickup & delivery laundry (dobi) services' },
+      ],
+      hubsSw: [
+        { area: 'Kinondoni & Msasani', district: 'Kinondoni', why: 'Vikundi vya usafi wa nyumba, sofa na mazulia' },
+        { area: 'Ilala & Ubungo', district: 'Ilala', why: 'Huduma za dobi zenye kuchukua na kurudisha nguo' },
+      ],
+      checksEn: [
+        'Confirm whether detergents, vacuum equipment, and team size are included',
+        'Specify room count or sofa/carpet items upfront for an accurate fixed price',
+      ],
+      checksSw: [
+        'Thibitisha kama sabuni, mashine za usafi na idadi ya wafanyakazi vimo kwenye bei',
+        'Taja idadi ya vyumba au sofa mapema ili kupata bei kamili',
+      ],
+    },
+    catering: {
+      nameEn: 'Catering & Event Cooking',
+      nameSw: 'Huduma ya Mapishi & Catering',
+      min: 150000,
+      max: 1200000,
+      hubsEn: [
+        { area: 'Sinza & Kinondoni', district: 'Kinondoni', why: 'Pilau, biryani, and buffet caterers for events' },
+        { area: 'Ilala & Kariakoo', district: 'Ilala', why: 'Bulk event cooking and snack suppliers' },
+      ],
+      hubsSw: [
+        { area: 'Sinza & Kinondoni', district: 'Kinondoni', why: 'Wapishi wa pilau, biriani na buffet za sherehe' },
+        { area: 'Ilala & Kariakoo', district: 'Ilala', why: 'Huduma za mapishi ya jumla na vitafunwa' },
+      ],
+      checksEn: [
+        'Request a tasting sample and confirm per-plate cost vs full-package cost',
+        'Confirm whether serving dishes, chafing warmers, and waiters are included',
+      ],
+      checksSw: [
+        'Omba kuonja sampuli na thibitisha bei kwa sahani au kwa shughuli nzima',
+        'Hakikisha kama vyombo vya kupakulia na wahudumu vimo kwenye mkataba',
+      ],
+    },
+  };
+
+  const guide = SERVICE_GUIDES[cat] ?? SERVICE_GUIDES.repairs;
+  const howToAccess = isSw
+    ? [
+        'Fungua Explore > Huduma (Services) kwenye ITAFUTE ili kuona watoa huduma waliosajiliwa, bei zao, muda wa huduma, na kama wanakuja nyumbani au wapo studio.',
+        'Bonyeza mtoa huduma kuwasiliana naye moja kwa moja (WhatsApp/Simu) kuthibitisha siku, eneo lako, na gharama kamili kabla ya kuanza.',
+        'Kama unataka kulinganisha bei zaidi, tuma Ombi la Huduma (ITAFUTE Requests) hapa chini ili watoa huduma wa karibu wakutumie ofa zao.',
+      ]
+    : [
+        'Open Explore > Services on ITAFUTE to browse registered service providers, compare transparent TZS rates, duration, and Studio vs Home Visit availability.',
+        'Tap a provider to contact them via WhatsApp or book directly, confirming your date, location, and exact scope before work starts.',
+        'Want competing quotes? Tap "Post Service Request" below so verified providers near you send tailored offers directly.',
+      ];
+
+  return {
+    language: isSw ? 'sw' : 'en',
+    vertical: 'service',
+    intent: 'buy_now',
+    itemName: isSw ? guide.nameSw : guide.nameEn,
+    productSummary: isSw
+      ? `Mwongozo wa kupata ${guide.nameSw.toLowerCase()} ${districtLabel} kupitia watoa huduma waliosajiliwa kwenye ITAFUTE.`
+      : `How to book verified ${guide.nameEn.toLowerCase()} in ${districtLabel} through ITAFUTE Service Providers.`,
+    category: cat,
+    color: '',
+    material: '',
+    brand: '',
+    district: parsed.district ? districtLabel : '',
+    ward: '',
+    maxPriceTzs: parsed.maxPriceTzs ?? 0,
+    priceMinTzs: guide.min,
+    priceMaxTzs: guide.max,
+    budgetVerdict: parsed.maxPriceTzs
+      ? parsed.maxPriceTzs < guide.min
+        ? 'below_market'
+        : parsed.maxPriceTzs > guide.max
+          ? 'above_market'
+          : 'within_market'
+      : 'no_budget',
+    budgetNote: isSw
+      ? `Bei za kawaida za ${guide.nameSw} Tanzania ni kati ya TZS ${guide.min.toLocaleString('en-US')} na TZS ${guide.max.toLocaleString('en-US')} kulingana na ukubwa wa kazi na eneo.`
+      : `Typical Tanzania rates for ${guide.nameEn} range from TZS ${guide.min.toLocaleString('en-US')} to TZS ${guide.max.toLocaleString('en-US')} depending on scope and location.`,
+    howToAccess,
+    marketHubs: isSw ? guide.hubsSw : guide.hubsEn,
+    qualityChecks: isSw ? guide.checksSw : guide.checksEn,
+    keywords: parsed.keywords,
+    matchedListingIds,
+    requestDraft: {
+      descriptionText: rawQuery,
+      suggestedBudgetTzs: parsed.maxPriceTzs || guide.min,
+      suggestedDistrict:
+        (['Kinondoni', 'Ilala', 'Temeke', 'Ubungo', 'Kigamboni'].includes(districtLabel)
+          ? districtLabel
+          : 'Kinondoni'),
+    },
+  };
 }
 
 async function callGeminiStructured<T>(
@@ -206,7 +449,24 @@ export async function analyzeHiiQueryWithAI(
   allSellers: SellerProfile[] = [],
 ): Promise<HiiAiResult> {
   const fallback = parseHiiQuery(rawQuery);
+  const serviceQueryDetected =
+    isServiceCategory(fallback.category) ||
+    /\b(service|services|huduma|fundi|book|booking|miadi|hire|kutengeneza|kushona|kusuka)\b/i.test(rawQuery);
+
   if (!isAiEnabled()) {
+    if (serviceQueryDetected) {
+      const matchedIds = activeListings
+        .filter((l) => l.vertical === 'service' && (!fallback.category || l.categoryId === fallback.category))
+        .map((l) => l.id);
+      const svcBrief = buildFallbackServiceBrief(rawQuery, fallback, matchedIds);
+      return {
+        parsed: fallback,
+        brief: svcBrief,
+        assistantMessage: svcBrief.budgetNote,
+        matchedListingIds: matchedIds,
+        aiPowered: false,
+      };
+    }
     return {
       parsed: fallback,
       assistantMessage: '',
@@ -231,6 +491,19 @@ export async function analyzeHiiQueryWithAI(
   );
 
   if (!brief) {
+    if (serviceQueryDetected) {
+      const matchedIds = activeListings
+        .filter((l) => l.vertical === 'service' && (!fallback.category || l.categoryId === fallback.category))
+        .map((l) => l.id);
+      const svcBrief = buildFallbackServiceBrief(rawQuery, fallback, matchedIds);
+      return {
+        parsed: fallback,
+        brief: svcBrief,
+        assistantMessage: svcBrief.budgetNote,
+        matchedListingIds: matchedIds,
+        aiPowered: false,
+      };
+    }
     return {
       parsed: fallback,
       assistantMessage: '',

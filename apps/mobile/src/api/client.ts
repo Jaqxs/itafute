@@ -67,6 +67,7 @@ export interface RequestDraftSuggestion {
 
 export interface HiiStructuredBrief {
   language: 'en' | 'sw';
+  vertical?: 'product' | 'service';
   intent: 'buy_now' | 'compare_prices' | 'browse' | 'availability_check';
   itemName: string;
   productSummary?: string;
@@ -81,6 +82,7 @@ export interface HiiStructuredBrief {
   priceMaxTzs: number;
   budgetVerdict: 'within_market' | 'below_market' | 'above_market' | 'no_budget';
   budgetNote: string;
+  howToAccess?: string[];
   marketHubs: MarketHubAdvice[];
   qualityChecks: string[];
   keywords: string[];
@@ -250,6 +252,7 @@ export const itafuteApi = {
     q?: string;
     district?: string;
     category?: string;
+    vertical?: 'product' | 'service';
     maxPrice?: number;
     sort?: 'recommended' | 'price_asc' | 'price_desc';
     recentCategories?: string[];
@@ -261,6 +264,7 @@ export const itafuteApi = {
     if (params.q?.trim()) query.set('q', params.q.trim());
     if (params.district) query.set('district', params.district);
     if (params.category) query.set('category', params.category);
+    if (params.vertical) query.set('vertical', params.vertical);
     if (params.maxPrice && params.maxPrice > 0) query.set('maxPrice', String(params.maxPrice));
     if (params.sort) query.set('sort', params.sort);
     if (params.registeredOnly) query.set('registeredOnly', 'true');

@@ -16,7 +16,7 @@ import {
   runTanzaniaCatalogIndexPass,
   startBackgroundCatalogIndexer,
 } from './catalogIndexer.ts';
-import { parseHiiQuery } from './hiiParser.ts';
+import { isServiceCategory, parseHiiQuery } from './hiiParser.ts';
 import {
   buildSocialSearchLinks,
   computeRelevanceAndTier,
@@ -208,6 +208,7 @@ export function createApiServer() {
         const maxPrice = Number(url.searchParams.get('maxPrice') ?? 0) || undefined;
         const district = (url.searchParams.get('district') ?? '').trim();
         const category = (url.searchParams.get('category') ?? '').trim();
+        const vertical = (url.searchParams.get('vertical') ?? '').trim().toLowerCase();
         const sort = url.searchParams.get('sort') ?? 'price_asc';
         const recentCategories = (url.searchParams.get('recentCategories') ?? '')
           .split(',')
@@ -231,6 +232,9 @@ export function createApiServer() {
           .map((l) => ({ listing: l, seller: sellers.find((s) => s.id === l.sellerId)! }))
           .map(({ listing, seller }) => {
             if (!seller || seller.id.startsWith('idx-')) return null;
+            if ((vertical === 'product' || vertical === 'service') && (listing.vertical ?? 'product') !== vertical) {
+              return null;
+            }
             if (category && listing.categoryId.toLowerCase() !== category.toLowerCase()) return null;
             if (maxPrice && listing.basePriceTzs > maxPrice) return null;
             if (
@@ -345,10 +349,13 @@ export function createApiServer() {
         const { parsed, brief } = ai;
 
         const semanticIds = new Set(ai.matchedListingIds);
+        const isServiceSearch = brief?.vertical === 'service' || isServiceCategory(parsed.category);
         const hiiQueryFamily = detectProductFamily(rawQuery);
         const hiiIsBroad = isBroadCategoryQuery(rawQuery);
         const localMatches = activeListings
           .filter((l) => {
+            if (isServiceSearch && l.vertical !== 'service') return false;
+            if (!isServiceSearch && l.vertical === 'service') return false;
             if (semanticIds.size > 0 && semanticIds.has(l.id)) return true;
             if (parsed.category && l.categoryId !== parsed.category) return false;
             if (parsed.color && !l.colors.includes(parsed.color)) return false;
@@ -363,7 +370,7 @@ export function createApiServer() {
                 return false;
               }
             }
-            if (hiiIsBroad && hiiQueryFamily) {
+            if (!isServiceSearch && hiiIsBroad && hiiQueryFamily) {
               const lf = detectProductFamily(`${l.title} ${l.description} ${l.categoryId}`);
               if (lf && lf !== hiiQueryFamily) return false;
             }
@@ -389,18 +396,20 @@ export function createApiServer() {
             .slice(0, 2)
             .join(' ') || undefined;
 
-        let bundle = await searchLiveDarVendorsBundle({
-          query: searchTerm,
-          altQuery: englishAlt,
-          matchAgainst: rawQuery,
-          maxPriceTzs: parsed.maxPriceTzs,
-          district: brief?.district || parsed.district,
-          category: parsed.category,
-          limit: 42,
-        });
+        let bundle = isServiceSearch
+          ? { matches: [] as LiveVendorMatch[], discoveredSocialAccounts: [] }
+          : await searchLiveDarVendorsBundle({
+              query: searchTerm,
+              altQuery: englishAlt,
+              matchAgainst: rawQuery,
+              maxPriceTzs: parsed.maxPriceTzs,
+              district: brief?.district || parsed.district,
+              category: parsed.category,
+              limit: 42,
+            });
 
         // If strict district/budget filters returned 0 live listings, broaden search query while STILL matching against full description
-        if (bundle.matches.length === 0 && searchTerm) {
+        if (!isServiceSearch && bundle.matches.length === 0 && searchTerm) {
           bundle = await searchLiveDarVendorsBundle({
             query: searchTerm,
             altQuery: englishAlt,
@@ -409,7 +418,7 @@ export function createApiServer() {
             limit: 24,
           });
         }
-        if (bundle.matches.length === 0 && (englishAlt || searchTerm)) {
+        if (!isServiceSearch && bundle.matches.length === 0 && (englishAlt || searchTerm)) {
           bundle = await searchLiveDarVendorsBundle({
             query: englishAlt || searchTerm.split(/\s+/).slice(0, 2).join(' '),
             matchAgainst: rawQuery,
@@ -418,7 +427,7 @@ export function createApiServer() {
         }
 
         // Run Gemini's trained Precision Verifier to eliminate random/unrelated items
-        const verifiedLive = await applyGeminiPrecisionFilter(rawQuery, bundle.matches);
+        const verifiedLive = isServiceSearch ? [] : await applyGeminiPrecisionFilter(rawQuery, bundle.matches);
 
         const matches = [...localMatches, ...verifiedLive].sort((a, b) => {
           const tierA = 'matchTier' in a.listing && a.listing.matchTier === 'close' ? 1 : 0;
@@ -547,6 +556,7 @@ export function createApiServer() {
           whatsappNumber: string;
           instagramHandle?: string;
           returnPolicy?: string;
+          businessType?: 'product' | 'service';
           pin: string;
         }>(req);
 
@@ -575,7 +585,8 @@ export function createApiServer() {
           id: `sel-${Date.now().toString(36)}-${sellers.length + 1}`,
           shopName,
           slug: slug || `shop-${sellers.length + 1}`,
-          district: body.district?.trim() || 'Ilala',
+          businessType: body.businessType === 'service' ? 'service' : 'product',
+          district: body.district?.trim() || 'Dar es Salaam',
           ward: body.ward?.trim() || undefined,
           instagramHandle: body.instagramHandle?.trim() || undefined,
           whatsappNumber: body.whatsappNumber.trim(),
@@ -652,6 +663,7 @@ export function createApiServer() {
           id: `sel-${sellers.length + 1}`,
           shopName: body.shopName.trim(),
           slug: body.shopName.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+          businessType: body.businessType === 'service' ? 'service' : 'product',
           district: body.district.trim(),
           ward: body.ward?.trim(),
           instagramHandle: body.instagramHandle?.trim(),
@@ -682,6 +694,9 @@ export function createApiServer() {
         }
         if (typeof body.instagramHandle === 'string') seller.instagramHandle = body.instagramHandle.trim() || undefined;
         if (typeof body.returnPolicy === 'string') seller.returnPolicy = body.returnPolicy.trim() || undefined;
+        if (body.businessType === 'product' || body.businessType === 'service') {
+          seller.businessType = body.businessType;
+        }
         recordAudit(seller.id, 'UPDATE_SELLER_PROFILE', 'seller', seller.id);
         return json(res, 200, { seller });
       }
@@ -710,11 +725,18 @@ export function createApiServer() {
         if (!body.sellerId || !body.title || typeof body.basePriceTzs !== 'number') {
           return json(res, 400, { error: 'sellerId, title, and basePriceTzs are required' });
         }
+        const ownerSeller = sellers.find((s) => s.id === body.sellerId);
+        const resolvedVertical =
+          body.vertical === 'service' || body.vertical === 'product'
+            ? body.vertical
+            : ownerSeller?.businessType === 'service'
+              ? 'service'
+              : 'product';
         const created: ProductListing = {
           id: `lst-${listings.length + 1}`,
           sellerId: body.sellerId,
           categoryId: body.categoryId ?? 'general',
-          vertical: body.vertical ?? 'product',
+          vertical: resolvedVertical,
           title: body.title.trim(),
           description: body.description?.trim() ?? '',
           brand: body.brand?.trim(),
@@ -727,13 +749,17 @@ export function createApiServer() {
           stockQty: body.stockQty ?? 1,
           imageUrls: body.imageUrls ?? [],
           deliveryFeeTzs: body.deliveryFeeTzs ?? 0,
+          pricingModel: body.pricingModel,
+          serviceDuration: body.serviceDuration?.trim() || undefined,
+          serviceLocationMode: body.serviceLocationMode,
+          availabilityNote: body.availabilityNote?.trim() || undefined,
         };
         listings.push(created);
         saveStore();
         return json(res, 201, { listing: created });
       }
 
-      // Update Listing (price, stock, title, status)
+      // Update Listing (price, stock, title, status, category, service fields)
       if (req.method === 'PATCH' && /^\/api\/v1\/listings\/[^/]+$/.test(path)) {
         const listingId = path.split('/')[4];
         const item = listings.find((l) => l.id === listingId);
@@ -741,9 +767,16 @@ export function createApiServer() {
         const body = await readBody<Partial<ProductListing>>(req);
         if (typeof body.title === 'string' && body.title.trim()) item.title = body.title.trim();
         if (typeof body.description === 'string') item.description = body.description.trim();
+        if (typeof body.categoryId === 'string' && body.categoryId.trim()) item.categoryId = body.categoryId.trim();
+        if (body.vertical === 'product' || body.vertical === 'service') item.vertical = body.vertical;
         if (typeof body.basePriceTzs === 'number' && body.basePriceTzs >= 0) item.basePriceTzs = body.basePriceTzs;
         if (typeof body.stockQty === 'number' && body.stockQty >= 0) item.stockQty = body.stockQty;
         if (typeof body.deliveryFeeTzs === 'number' && body.deliveryFeeTzs >= 0) item.deliveryFeeTzs = body.deliveryFeeTzs;
+        if (Array.isArray(body.imageUrls)) item.imageUrls = body.imageUrls;
+        if (body.pricingModel) item.pricingModel = body.pricingModel;
+        if (typeof body.serviceDuration === 'string') item.serviceDuration = body.serviceDuration.trim() || undefined;
+        if (body.serviceLocationMode) item.serviceLocationMode = body.serviceLocationMode;
+        if (typeof body.availabilityNote === 'string') item.availabilityNote = body.availabilityNote.trim() || undefined;
         if (body.status && ['draft', 'active', 'out_of_stock', 'archived'].includes(body.status)) item.status = body.status;
         saveStore();
         return json(res, 200, { listing: item });

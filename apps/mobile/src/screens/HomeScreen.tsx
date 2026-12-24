@@ -12,8 +12,10 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import {
-  DAR_ES_SALAAM_DISTRICTS,
   I18N_STRINGS,
+  POPULAR_EXPLORE_CATEGORIES,
+  SERVICE_CATEGORIES,
+  TANZANIA_REGIONS,
   type CreatorProfile,
   type DiscoveryFeedResponse,
   type LanguageCode,
@@ -38,50 +40,6 @@ interface HomeScreenProps {
   onStartRequest: (prefill: { descriptionText: string; district?: string }) => void;
 }
 
-const POPULAR_CATEGORIES: {
-  id: string;
-  labelKey: string;
-  bg: string;
-  image: string;
-}[] = [
-  {
-    id: 'beauty',
-    labelKey: 'catBeauty',
-    bg: '#F5F3FF',
-    image: 'https://images.unsplash.com/photo-1620916566398-39f1143ab7be?w=300&q=80',
-  },
-  {
-    id: 'fashion',
-    labelKey: 'catFashion',
-    bg: '#FFF7ED',
-    image: 'https://images.unsplash.com/photo-1483985988355-763728e1935b?w=300&q=80',
-  },
-  {
-    id: 'shoes',
-    labelKey: 'catShoes',
-    bg: '#F1F5F9',
-    image: 'https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=300&q=80',
-  },
-  {
-    id: 'bags',
-    labelKey: 'catBags',
-    bg: '#FEF3C7',
-    image: 'https://images.unsplash.com/photo-1548036328-c9fa89d128fa?w=300&q=80',
-  },
-  {
-    id: 'electronics',
-    labelKey: 'catElectronics',
-    bg: '#EFF6FF',
-    image: 'https://images.unsplash.com/photo-1517336714731-489689fd1ca8?w=300&q=80',
-  },
-  {
-    id: 'home',
-    labelKey: 'catHome',
-    bg: '#F0FDF4',
-    image: 'https://images.unsplash.com/photo-1507473885765-e6ed057f782c?w=300&q=80',
-  },
-];
-
 export function HomeScreen({
   lang,
   onSelectListing,
@@ -92,6 +50,7 @@ export function HomeScreen({
 }: HomeScreenProps) {
   const t = I18N_STRINGS[lang];
   const [searchText, setSearchText] = useState('');
+  const [vertical, setVertical] = useState<'product' | 'service'>('product');
   const [district, setDistrict] = useState<string>('');
   const [category, setCategory] = useState<string>('');
   const [bannerIdx, setBannerIdx] = useState(0);
@@ -175,13 +134,14 @@ export function HomeScreen({
             q: searchText,
             district: district || undefined,
             category: category || undefined,
+            vertical,
             sort,
             recentCategories,
             recentQueries,
             recentBrands,
             registeredOnly: true,
           }),
-          searchText.trim().length === 0 && !category
+          searchText.trim().length === 0 && !category && vertical === 'product'
             ? itafuteApi
                 .getDiscoveryFeed({
                   district: district || undefined,
@@ -204,7 +164,7 @@ export function HomeScreen({
         setRefreshing(false);
       }
     },
-    [searchText, district, category, sort, recentCategories, recentQueries, recentBrands],
+    [searchText, vertical, district, category, sort, recentCategories, recentQueries, recentBrands],
   );
 
   useEffect(() => {
@@ -268,6 +228,48 @@ export function HomeScreen({
             </TouchableOpacity>
           )}
         </View>
+      </View>
+
+      {/* Products | Services Vertical Switcher */}
+      <View style={styles.verticalSwitchTrack}>
+        <TouchableOpacity
+          style={[styles.verticalSwitchBtn, vertical === 'product' && styles.verticalSwitchBtnProduct]}
+          onPress={() => {
+            if (vertical !== 'product') {
+              setVertical('product');
+              setCategory('');
+            }
+          }}
+          activeOpacity={0.8}
+        >
+          <Ionicons
+            name="bag-handle-outline"
+            size={15}
+            color={vertical === 'product' ? '#FFFFFF' : '#475569'}
+          />
+          <Text style={[styles.verticalSwitchText, vertical === 'product' && styles.verticalSwitchTextActive]}>
+            {lang === 'sw' ? 'Bidhaa (Products)' : 'Products'}
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.verticalSwitchBtn, vertical === 'service' && styles.verticalSwitchBtnService]}
+          onPress={() => {
+            if (vertical !== 'service') {
+              setVertical('service');
+              setCategory('');
+            }
+          }}
+          activeOpacity={0.8}
+        >
+          <Ionicons
+            name="briefcase-outline"
+            size={15}
+            color={vertical === 'service' ? '#FFFFFF' : '#475569'}
+          />
+          <Text style={[styles.verticalSwitchText, vertical === 'service' && styles.verticalSwitchTextActive]}>
+            {lang === 'sw' ? 'Huduma (Services)' : 'Services'}
+          </Text>
+        </TouchableOpacity>
       </View>
 
       {/* Dynamic Auto-Sliding Spotlight Banner (Live Registered Shop Products + Dynamic Fallback Carousel) */}
@@ -409,11 +411,13 @@ export function HomeScreen({
         )}
       </View>
 
-      {/* Popular Categories Visual Strip */}
+      {/* Popular Categories Visual Strip (Same glossy 3D icon card design for Products & Tanzania Services) */}
       <View style={styles.filtersGroup}>
         <View style={styles.popCatHeader}>
           <Text style={styles.popCatTitle}>
-            {lang === 'sw' ? 'Kategoria Maarufu' : 'Popular Categories'}
+            {vertical === 'service'
+              ? lang === 'sw' ? 'Kategoria za Huduma' : 'Service Categories'
+              : lang === 'sw' ? 'Kategoria Maarufu' : 'Popular Categories'}
           </Text>
           {category ? (
             <TouchableOpacity onPress={() => setCategory('')} activeOpacity={0.75}>
@@ -423,30 +427,50 @@ export function HomeScreen({
         </View>
 
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.popCatRow}>
-          {POPULAR_CATEGORIES.map((c) => {
-            const active = category === c.id;
+          {(vertical === 'service' ? SERVICE_CATEGORIES : POPULAR_EXPLORE_CATEGORIES).map((c) => {
+            const active = category === c.id && vertical === c.vertical;
+            const isSvc = c.vertical === 'service';
             return (
               <TouchableOpacity
                 key={c.id}
                 style={[
                   styles.popCatCard,
                   { backgroundColor: c.bg },
-                  active && styles.popCatCardActive,
+                  active && (isSvc ? styles.popCatCardServiceActive : styles.popCatCardActive),
                 ]}
                 onPress={() => {
-                  const next = active ? '' : c.id;
-                  setCategory(next);
-                  if (next) {
+                  if (active) {
+                    setCategory('');
+                    return;
+                  }
+                  if (c.vertical !== vertical) {
+                    setVertical(c.vertical);
+                  }
+                  setCategory(c.id);
+                  if (!isSvc) {
                     setRecentCategories((prev) =>
-                      prev.includes(next) ? prev : [next, ...prev].slice(0, 4),
+                      prev.includes(c.id) ? prev : [c.id, ...prev].slice(0, 4),
                     );
                   }
                 }}
                 activeOpacity={0.82}
               >
-                <Image source={{ uri: c.image }} style={styles.popCatImg} resizeMode="cover" />
-                <Text style={[styles.popCatLabel, active && styles.popCatLabelActive]} numberOfLines={1}>
-                  {t[c.labelKey]}
+                {isSvc && vertical === 'product' ? (
+                  <View style={styles.popCatSvcPill}>
+                    <Text style={styles.popCatSvcPillText}>
+                      {lang === 'sw' ? 'Huduma' : 'Service'}
+                    </Text>
+                  </View>
+                ) : null}
+                <Image source={{ uri: c.imageUrl }} style={styles.popCatImg} resizeMode="cover" />
+                <Text
+                  style={[
+                    styles.popCatLabel,
+                    active && (isSvc ? { color: '#6D28D9', fontWeight: '700' } : styles.popCatLabelActive),
+                  ]}
+                  numberOfLines={2}
+                >
+                  {lang === 'sw' ? c.labelSw : c.labelEn}
                 </Text>
               </TouchableOpacity>
             );
@@ -460,10 +484,10 @@ export function HomeScreen({
             activeOpacity={0.75}
           >
             <Text style={[styles.districtText, district === '' && styles.districtTextActive]}>
-              {t.allDistricts}
+              {lang === 'sw' ? 'Mikoa Yote' : 'All Regions'}
             </Text>
           </TouchableOpacity>
-          {DAR_ES_SALAAM_DISTRICTS.map((d) => {
+          {TANZANIA_REGIONS.map((d) => {
             const active = district === d;
             return (
               <TouchableOpacity
@@ -1475,5 +1499,62 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '700',
     color: '#FFFFFF',
+  },
+  verticalSwitchTrack: {
+    flexDirection: 'row',
+    backgroundColor: '#F1F5F9',
+    borderRadius: 999,
+    padding: 3,
+    marginHorizontal: 20,
+    marginTop: 12,
+    gap: 4,
+  },
+  verticalSwitchBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    height: 36,
+    borderRadius: 999,
+  },
+  verticalSwitchBtnProduct: {
+    backgroundColor: '#1D4ED8',
+  },
+  verticalSwitchBtnService: {
+    backgroundColor: '#6D28D9',
+  },
+  verticalSwitchText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#475569',
+  },
+  verticalSwitchTextActive: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+  },
+  popCat3dIcon: {
+    width: 54,
+    height: 54,
+    marginVertical: 2,
+  },
+  popCatCardServiceActive: {
+    borderColor: '#6D28D9',
+    borderWidth: 1.8,
+  },
+  popCatSvcPill: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    backgroundColor: 'rgba(109, 40, 217, 0.12)',
+    paddingHorizontal: 5,
+    paddingVertical: 1.5,
+    borderRadius: 6,
+    zIndex: 2,
+  },
+  popCatSvcPillText: {
+    fontSize: 8.5,
+    fontWeight: '700',
+    color: '#6D28D9',
   },
 });

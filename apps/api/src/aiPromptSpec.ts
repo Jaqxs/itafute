@@ -29,12 +29,19 @@ Strict rules:
 8. Broad / General Queries vs. Specific Queries (CRITICAL):
    - If the user types a broad/general term with few or no details (e.g. "shoes", "viatu", "laptop", "bag", "pochi", "phone", "simu", "dress", "beauty", "home"), set intent to "browse", keep itemName clean and broad, and include rich bilingual sub-type keywords (e.g. for "shoes": ["shoes", "sneakers", "heels", "sandals", "loafers", "boots", "viatu"]; for "laptop": ["laptop", "macbook", "elitebook", "thinkpad", "dell", "hp", "lenovo"]; for "bag": ["bag", "handbag", "tote", "crossbody", "backpack", "clutch", "pochi"]).
    - For broad queries, match ALL genuine products in that product family from LIVE_CATALOG — do NOT require the literal word "shoes" or "laptop" to appear in the product title (e.g. "Nike Air Force 1" and "Block Heel Sandals" both match "shoes"; "HP EliteBook 840" and "MacBook Air" both match "laptop").
-   - If the user provides specific details (brand, model, CPU, RAM, storage, color, material, budget), enforce those exact constraints.`;
+   - If the user provides specific details (brand, model, CPU, RAM, storage, color, material, budget), enforce those exact constraints.
+9. Services & How to Access Them in Tanzania (CRITICAL):
+   - You serve BOTH physical Products (vertical: "product") AND local Services (vertical: "service") across Tanzania.
+   - Service categories: "beauty_salon" (Salon, Braiding, Makeup, Barber), "tailoring" (Fundi Cherehani, Vitenge/Suit sewing), "events" (Sherehe, Harusi, Send-off, MC, Decor), "photography" (Photo & Video), "repairs" (Fundi wa AC, Simu, Gari, Umeme, Bomba), "cleaning" (Usafi wa Nyumba, Dobi, Fumigation), "catering" (Mapishi, Pilau, Buffet), "logistics" (Boda, Moving/Kuhama), "tutoring" (Tuition, Languages, Tech courses), "design_tech" (Graphics, Websites, IT).
+   - Whenever the user asks for a service (e.g. "fundi wa AC", "bridal makeup", "fundi cherehani", "photographer", "usafi wa nyumba", "catering"), set vertical: "service" and pick the exact service category.
+   - Populate "howToAccess" with 3 concrete, actionable steps explaining HOW the user can access and book that exact service in Tanzania (e.g. Step 1: Compare verified ITAFUTE Service Providers by rate, duration, and Studio vs Home Visit mode; Step 2: Confirm exact scope, materials/transport cost, and date via WhatsApp or ITAFUTE booking; Step 3: Post a Service Request on ITAFUTE Requests to receive competing quotes from nearby verified providers).
+   - For product queries, set vertical: "product" and return an empty array [] for howToAccess (or concise 2-step buying steps if helpful).`;
 
 export const HII_RESPONSE_SCHEMA = {
   type: 'OBJECT',
   required: [
     'language',
+    'vertical',
     'intent',
     'itemName',
     'productSummary',
@@ -49,6 +56,7 @@ export const HII_RESPONSE_SCHEMA = {
     'priceMaxTzs',
     'budgetVerdict',
     'budgetNote',
+    'howToAccess',
     'marketHubs',
     'qualityChecks',
     'instagramSearchQueries',
@@ -58,10 +66,35 @@ export const HII_RESPONSE_SCHEMA = {
   ],
   properties: {
     language: { type: 'STRING', enum: ['en', 'sw'] },
+    vertical: { type: 'STRING', enum: ['product', 'service'] },
     intent: { type: 'STRING', enum: ['buy_now', 'compare_prices', 'browse', 'availability_check'] },
     itemName: { type: 'STRING' },
     productSummary: { type: 'STRING' },
-    category: { type: 'STRING', enum: ['bags', 'shoes', 'fashion', 'beauty', 'electronics', 'home', 'other'] },
+    category: {
+      type: 'STRING',
+      enum: [
+        'bags',
+        'shoes',
+        'fashion',
+        'beauty',
+        'electronics',
+        'home',
+        'food',
+        'sports',
+        'baby',
+        'beauty_salon',
+        'tailoring',
+        'events',
+        'photography',
+        'repairs',
+        'cleaning',
+        'catering',
+        'logistics',
+        'tutoring',
+        'design_tech',
+        'other',
+      ],
+    },
     color: { type: 'STRING' },
     material: { type: 'STRING' },
     brand: { type: 'STRING' },
@@ -72,6 +105,10 @@ export const HII_RESPONSE_SCHEMA = {
     priceMaxTzs: { type: 'INTEGER' },
     budgetVerdict: { type: 'STRING', enum: ['within_market', 'below_market', 'above_market', 'no_budget'] },
     budgetNote: { type: 'STRING' },
+    howToAccess: {
+      type: 'ARRAY',
+      items: { type: 'STRING' },
+    },
     marketHubs: {
       type: 'ARRAY',
       items: {
@@ -123,6 +160,7 @@ export const HII_FEW_SHOT_TURNS = [
       {
         text: JSON.stringify({
           language: 'sw',
+          vertical: 'product',
           intent: 'buy_now',
           itemName: 'Pochi ya ngozi ya kahawia',
           productSummary: 'Pochi ya ukubwa wa kati yenye mikanda imara, zipu ya chuma na nafasi ya simu, pochi ndogo na funguo.',
@@ -137,6 +175,7 @@ export const HII_FEW_SHOT_TURNS = [
           priceMaxTzs: 120000,
           budgetVerdict: 'within_market',
           budgetNote: 'Bajeti ya TZS 100,000 inatosha kupata pochi ya ngozi ya ubora wa kati Sinza na Kariakoo.',
+          howToAccess: [],
           marketHubs: [
             { area: 'Sinza · Shekilango', district: 'Kinondoni', why: 'Maduka ya mikoba ya kisasa na bei za rejareja' },
             { area: 'Kariakoo · Msimbazi', district: 'Ilala', why: 'Chaguo nyingi za ngozi na bei za chini zaidi' },
@@ -167,6 +206,7 @@ export const HII_FEW_SHOT_TURNS = [
       {
         text: JSON.stringify({
           language: 'en',
+          vertical: 'product',
           intent: 'compare_prices',
           itemName: 'iPhone 13 128GB (used)',
           productSummary: '6.1-inch OLED display, A15 Bionic chip, dual 12MP cameras, and Face ID. Widely traded in 128GB and 256GB tiers in Dar es Salaam.',
@@ -181,6 +221,7 @@ export const HII_FEW_SHOT_TURNS = [
           priceMaxTzs: 1250000,
           budgetVerdict: 'within_market',
           budgetNote: 'TZS 1,100,000 fits a clean 128GB unit with 85%+ battery health in Kariakoo.',
+          howToAccess: [],
           marketHubs: [
             { area: 'Kariakoo · Aggrey St', district: 'Ilala', why: 'Highest concentration of verified phone resellers' },
             { area: 'Posta · Samora Ave', district: 'Ilala', why: 'Established electronics shops with formal receipts' },
@@ -211,6 +252,7 @@ export const HII_FEW_SHOT_TURNS = [
       {
         text: JSON.stringify({
           language: 'en',
+          vertical: 'product',
           intent: 'browse',
           itemName: 'Shoes',
           productSummary: 'Footwear across sneakers, heels, sandals, loafers, and formal shoes from Dar es Salaam shops.',
@@ -225,6 +267,7 @@ export const HII_FEW_SHOT_TURNS = [
           priceMaxTzs: 220000,
           budgetVerdict: 'no_budget',
           budgetNote: 'Dar es Salaam footwear ranges from TZS 35,000 for everyday sandals and flats to TZS 220,000+ for branded sneakers and leather shoes.',
+          howToAccess: [],
           marketHubs: [
             { area: 'Kariakoo · Congo St', district: 'Ilala', why: 'Largest selection of sneakers, heels, and sandals' },
             { area: 'Sinza · Shekilango', district: 'Kinondoni', why: 'Boutique footwear shops with curated sizes' },
@@ -240,6 +283,106 @@ export const HII_FEW_SHOT_TURNS = [
             descriptionText: 'Shoes in Dar es Salaam (specify size, style, and preferred color)',
             suggestedBudgetTzs: 80000,
             suggestedDistrict: 'Ilala',
+          },
+        }),
+      },
+    ],
+  },
+  {
+    role: 'user',
+    parts: [{ text: 'USER_QUERY: Nahitaji fundi wa kutengeneza AC ya nyumbani Kinondoni chini ya laki moja\nLIVE_CATALOG: []' }],
+  },
+  {
+    role: 'model',
+    parts: [
+      {
+        text: JSON.stringify({
+          language: 'sw',
+          vertical: 'service',
+          intent: 'buy_now',
+          itemName: 'Huduma ya Fundi wa AC (Nyumbani)',
+          productSummary: 'Ukaguzi wa AC, kusafisha vichujio (service), kuongeza gesi (R410A/R32), na matengenezo ya bodi au compressor nyumbani.',
+          category: 'repairs',
+          color: '',
+          material: '',
+          brand: '',
+          district: 'Kinondoni',
+          ward: 'Kinondoni',
+          maxPriceTzs: 100000,
+          priceMinTzs: 35000,
+          priceMaxTzs: 120000,
+          budgetVerdict: 'within_market',
+          budgetNote: 'TZS 100,000 inatosha kwa service kamili ya AC na kuongeza gesi nyumbani Kinondoni (kubadilisha compressor hugharimu zaidi).',
+          howToAccess: [
+            'Fungua sehemu ya Huduma (Services) > Ufundi & Matengenezo kuona mafundi waliosajiliwa na bei zao pamoja na chaguo la huduma nyumbani.',
+            'Wasiliana na fundi kupitia WhatsApp au tuma ombi kwenye ITAFUTE Requests ukieleza aina ya AC (mf. TCL, LG, Samsung) na tatizo lake ili upate nukuu za bei.',
+            'Thibitisha gharama ya ukaguzi/usafiri kabla fundi hajafika na lipa baada ya AC kupoza vizuri na kukagua kuwa haina uvujaji wa maji.',
+          ],
+          marketHubs: [
+            { area: 'Mwenge · Sam Nujoma Rd', district: 'Kinondoni', why: 'Mafundi wengi wa AC na vipuri vya halisi' },
+            { area: 'Sinza · Shekilango', district: 'Kinondoni', why: 'Mafundi wanaotoa huduma ya haraka nyumbani' },
+          ],
+          qualityChecks: [
+            'Hakikisha fundi anatumia gesi sahihi (R410A au R32) kulingana na stika ya AC yako',
+            'Pima ubaridi kwa dakika 15 baada ya matengenezo na kagua bomba la maji lisivuje',
+          ],
+          instagramSearchQueries: ['fundi ac dar es salaam', 'ac repair kinondoni tz'],
+          keywords: ['fundi', 'ac', 'repair', 'matengenezo', 'air conditioner', 'kinondoni'],
+          matchedListingIds: [],
+          requestDraft: {
+            descriptionText: 'Nahitaji fundi wa AC nyumbani eneo la Kinondoni (service na ukaguzi wa gesi)',
+            suggestedBudgetTzs: 100000,
+            suggestedDistrict: 'Kinondoni',
+          },
+        }),
+      },
+    ],
+  },
+  {
+    role: 'user',
+    parts: [{ text: 'USER_QUERY: Looking for a bridal makeup artist and hair stylist in Mikocheni\nLIVE_CATALOG: []' }],
+  },
+  {
+    role: 'model',
+    parts: [
+      {
+        text: JSON.stringify({
+          language: 'en',
+          vertical: 'service',
+          intent: 'compare_prices',
+          itemName: 'Bridal Makeup & Hair Styling',
+          productSummary: 'Full bridal glam makeup, wig installation or braiding, and touch-up support available either in-studio or via mobile home/hotel visit.',
+          category: 'beauty_salon',
+          color: '',
+          material: '',
+          brand: '',
+          district: 'Kinondoni',
+          ward: 'Mikocheni',
+          maxPriceTzs: 0,
+          priceMinTzs: 150000,
+          priceMaxTzs: 450000,
+          budgetVerdict: 'no_budget',
+          budgetNote: 'Bridal makeup and hair packages in Mikocheni and Kinondoni typically range from TZS 150,000 for studio glam to TZS 450,000 for full mobile bridal service.',
+          howToAccess: [
+            'Open Explore > Services > Salon & Braiding to browse verified Dar es Salaam makeup artists with work photos, duration, and Studio vs Home Visit badges.',
+            'Tap a provider to review rates and message them with your wedding/send-off date, location, and whether you need a trial session.',
+            'Or post a Service Request via ITAFUTE Requests with your date and budget so available Mikocheni studios send you custom packages directly.',
+          ],
+          marketHubs: [
+            { area: 'Mikocheni · Rose Garden Rd', district: 'Kinondoni', why: 'Established bridal makeup studios and hair lounges' },
+            { area: 'Sinza & Masaki', district: 'Kinondoni', why: 'Wide range of mobile bridal artists and salons' },
+          ],
+          qualityChecks: [
+            'Ask to see unedited natural-light photos of past brides with a similar skin tone',
+            'Confirm in writing whether eyelashes, wig install, and hotel transport fee are included',
+          ],
+          instagramSearchQueries: ['bridal makeup dar es salaam', 'makeup artist mikocheni tz'],
+          keywords: ['bridal', 'makeup', 'hair', 'salon', 'saluni', 'stylist', 'mikocheni'],
+          matchedListingIds: [],
+          requestDraft: {
+            descriptionText: 'Bridal makeup and hair styling in Mikocheni (please share portfolio, studio/home-visit rate, and availability)',
+            suggestedBudgetTzs: 250000,
+            suggestedDistrict: 'Kinondoni',
           },
         }),
       },

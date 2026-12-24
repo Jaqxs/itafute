@@ -5,8 +5,11 @@ import type {
   Order,
   ProductListing,
   ProductRequest,
+  SellerBusinessType,
   SellerOffer,
   SellerProfile,
+  ServiceLocationMode,
+  ServicePricingModel,
 } from '@itafute/shared';
 
 export interface SellerAnalyticsResponse {
@@ -98,6 +101,7 @@ export const sellerApi = {
     whatsappNumber: string;
     instagramHandle?: string;
     returnPolicy?: string;
+    businessType?: SellerBusinessType;
     pin: string;
   }): Promise<{ seller: SellerProfile; token: string }> {
     return apiFetch('/api/v1/seller/auth/register', {
@@ -127,6 +131,7 @@ export const sellerApi = {
     whatsappNumber: string;
     instagramHandle?: string;
     returnPolicy?: string;
+    businessType?: SellerBusinessType;
   }): Promise<{ seller: SellerProfile }> {
     return apiFetch('/api/v1/sellers', {
       method: 'POST',
@@ -136,7 +141,12 @@ export const sellerApi = {
 
   updateSeller(
     sellerId: string,
-    patch: Partial<Pick<SellerProfile, 'shopName' | 'district' | 'ward' | 'whatsappNumber' | 'instagramHandle' | 'returnPolicy'>>,
+    patch: Partial<
+      Pick<
+        SellerProfile,
+        'shopName' | 'district' | 'ward' | 'whatsappNumber' | 'instagramHandle' | 'returnPolicy' | 'businessType'
+      >
+    >,
   ): Promise<{ seller: SellerProfile }> {
     return apiFetch(`/api/v1/sellers/${encodeURIComponent(sellerId)}`, {
       method: 'PATCH',
@@ -180,11 +190,16 @@ export const sellerApi = {
     title: string;
     brand?: string;
     categoryId: string;
+    vertical?: 'product' | 'service';
     basePriceTzs: number;
     stockQty: number;
     deliveryFeeTzs: number;
     description: string;
     imageUrls?: string[];
+    pricingModel?: ServicePricingModel;
+    serviceDuration?: string;
+    serviceLocationMode?: ServiceLocationMode;
+    availabilityNote?: string;
   }): Promise<{ listing: ProductListing }> {
     return apiFetch('/api/v1/listings', {
       method: 'POST',
@@ -194,7 +209,21 @@ export const sellerApi = {
 
   updateListing(
     listingId: string,
-    patch: Partial<Pick<ProductListing, 'title' | 'basePriceTzs' | 'stockQty' | 'status'>>,
+    patch: Partial<
+      Pick<
+        ProductListing,
+        | 'title'
+        | 'categoryId'
+        | 'vertical'
+        | 'basePriceTzs'
+        | 'stockQty'
+        | 'status'
+        | 'pricingModel'
+        | 'serviceDuration'
+        | 'serviceLocationMode'
+        | 'availabilityNote'
+      >
+    >,
   ): Promise<{ listing: ProductListing }> {
     return apiFetch(`/api/v1/listings/${encodeURIComponent(listingId)}`, {
       method: 'PATCH',

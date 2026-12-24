@@ -1000,4 +1000,74 @@ describe('ITAFUTE API v1 Endpoints', () => {
     assert.ok(dash.wallet);
     assert.ok(Array.isArray(dash.openOpportunities));
   });
+
+  it('separates Product Sellers from Service Providers and filters search by vertical', async () => {
+    // Register a Service Provider via seller auth
+    const svcRegRes = await fetch(`${baseUrl}/api/v1/seller/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        shopName: 'Glamour Studio DSM',
+        businessType: 'service',
+        district: 'Dar es Salaam',
+        ward: 'Mikocheni',
+        whatsappNumber: '+255766112233',
+        pin: '2468',
+      }),
+    });
+    assert.equal(svcRegRes.status, 201);
+    const svcReg = await svcRegRes.json();
+    assert.equal(svcReg.seller.businessType, 'service');
+
+    // Publish a service listing under beauty_salon category
+    const svcListRes = await fetch(`${baseUrl}/api/v1/listings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sellerId: svcReg.seller.id,
+        title: 'Bridal Makeup & Hair Package',
+        categoryId: 'beauty_salon',
+        vertical: 'service',
+        basePriceTzs: 250000,
+        pricingModel: 'starting_from',
+        serviceDuration: '2 hrs',
+        serviceLocationMode: 'mobile_home',
+        availabilityNote: 'Mon–Sun 7am–8pm',
+      }),
+    });
+    assert.equal(svcListRes.status, 201);
+    const svcList = await svcListRes.json();
+    assert.equal(svcList.listing.vertical, 'service');
+    assert.equal(svcList.listing.pricingModel, 'starting_from');
+    assert.equal(svcList.listing.serviceDuration, '2 hrs');
+    assert.equal(svcList.listing.serviceLocationMode, 'mobile_home');
+
+    // Search with vertical=service returns only services
+    const onlySvcRes = await fetch(`${baseUrl}/api/v1/search?vertical=service&registeredOnly=true`);
+    assert.equal(onlySvcRes.status, 200);
+    const onlySvc = await onlySvcRes.json();
+    assert.ok(onlySvc.results.length >= 1);
+    assert.ok(onlySvc.results.every((r: { listing: { vertical?: string } }) => r.listing.vertical === 'service'));
+    assert.ok(onlySvc.results.some((r: { listing: { id: string } }) => r.listing.id === svcList.listing.id));
+
+    // Search with vertical=product excludes services
+    const onlyProdRes = await fetch(`${baseUrl}/api/v1/search?vertical=product&registeredOnly=true`);
+    assert.equal(onlyProdRes.status, 200);
+    const onlyProd = await onlyProdRes.json();
+    assert.ok(onlyProd.results.every((r: { listing: { vertical?: string } }) => (r.listing.vertical ?? 'product') === 'product'));
+    assert.ok(!onlyProd.results.some((r: { listing: { id: string } }) => r.listing.id === svcList.listing.id));
+
+    // AI Assistant (/api/v1/hii/query) recognizes service queries and explains how to access the service
+    const hiiSvcRes = await fetch(`${baseUrl}/api/v1/hii/query`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: 'Looking for bridal makeup salon in Dar es Salaam' }),
+    });
+    assert.equal(hiiSvcRes.status, 200);
+    const hiiSvc = await hiiSvcRes.json();
+    assert.equal(hiiSvc.brief?.vertical, 'service');
+    assert.equal(hiiSvc.brief?.category, 'beauty_salon');
+    assert.ok(Array.isArray(hiiSvc.brief?.howToAccess) && hiiSvc.brief.howToAccess.length >= 3);
+    assert.ok(hiiSvc.matches.some((m: { listing: { id: string } }) => m.listing.id === svcList.listing.id));
+  });
 });

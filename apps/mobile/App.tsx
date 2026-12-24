@@ -28,7 +28,7 @@ import { TOKENS } from './src/theme/tokens';
 type TabKey = 'home' | 'tafuta' | 'requests' | 'orders';
 type SellerNavKey = SellerTabKey | 'creators';
 
-const SELLER_TABS: {
+const SELLER_PRODUCT_TABS: {
   key: SellerNavKey;
   labelEn: string;
   labelSw: string;
@@ -40,6 +40,20 @@ const SELLER_TABS: {
   { key: 'sync', labelEn: 'IG Sync', labelSw: 'Instagram', icon: 'logo-instagram' },
   { key: 'orders', labelEn: 'Orders', labelSw: 'Maagizo', icon: 'bicycle-outline' },
   { key: 'profile', labelEn: 'Shop', labelSw: 'Duka', icon: 'storefront-outline' },
+];
+
+const SELLER_SERVICE_TABS: {
+  key: SellerNavKey;
+  labelEn: string;
+  labelSw: string;
+  icon: keyof typeof Ionicons.glyphMap;
+}[] = [
+  { key: 'inventory', labelEn: 'Services', labelSw: 'Huduma', icon: 'briefcase-outline' },
+  { key: 'creators', labelEn: 'Creators', labelSw: 'Creators', icon: 'sparkles-outline' },
+  { key: 'requests', labelEn: 'Leads', labelSw: 'Maombi', icon: 'chatbubbles-outline' },
+  { key: 'sync', labelEn: 'Portfolio', labelSw: 'Instagram', icon: 'logo-instagram' },
+  { key: 'orders', labelEn: 'Bookings', labelSw: 'Miadi', icon: 'calendar-outline' },
+  { key: 'profile', labelEn: 'Studio', labelSw: 'Ofisi', icon: 'business-outline' },
 ];
 
 const CREATOR_TABS: {
@@ -220,6 +234,7 @@ export default function App() {
                   lang={lang}
                   activeTab={sellerTab}
                   authenticatedSeller={authenticatedSeller}
+                  onSellerUpdated={setAuthenticatedSeller}
                   onSignOut={() => setAuthenticatedSeller(null)}
                 />
               )
@@ -316,8 +331,9 @@ export default function App() {
                 );
               })
             : role === 'seller'
-            ? SELLER_TABS.map((tab) => {
+            ? (authenticatedSeller?.businessType === 'service' ? SELLER_SERVICE_TABS : SELLER_PRODUCT_TABS).map((tab) => {
                 const focused = sellerTab === tab.key;
+                const sellerAccent = authenticatedSeller?.businessType === 'service' ? '#6D28D9' : TOKENS.color.accent;
                 return (
                   <TouchableOpacity
                     key={tab.key}
@@ -325,13 +341,13 @@ export default function App() {
                     onPress={() => setSellerTab(tab.key)}
                     activeOpacity={0.75}
                   >
-                    <View style={[styles.tabRule, focused && styles.tabRuleActive]} />
+                    <View style={[styles.tabRule, focused && { backgroundColor: sellerAccent }]} />
                     <Ionicons
                       name={tab.icon}
                       size={19}
-                      color={focused ? TOKENS.color.accent : TOKENS.color.textMuted}
+                      color={focused ? sellerAccent : TOKENS.color.textMuted}
                     />
-                    <Text style={[styles.tabLabel, focused && styles.tabLabelActive]}>
+                    <Text style={[styles.tabLabel, focused && { color: sellerAccent, fontWeight: '700' }]}>
                       {sw ? tab.labelSw : tab.labelEn}
                     </Text>
                   </TouchableOpacity>
