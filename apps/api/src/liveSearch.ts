@@ -417,14 +417,33 @@ export function hasSpecConflict(rawQuery: string, title: string, description: st
     }
   }
 
-  // 4. iPhone / Galaxy / PS model number conflict
+  // 4. iPhone / Galaxy / Pixel / Redmi / PlayStation / Laptop generation model conflict
   const qIphone = q.match(/\biphone\s*(\d{1,2})\b/);
   if (qIphone) {
     const wantedNum = qIphone[1];
     const tIphone = t.match(/\biphone\s*(\d{1,2})\b/);
     if (!tIphone || tIphone[1] !== wantedNum) return true;
     if (/\bpromax\b/.test(q) && !/\bpromax\b/.test(t)) return true;
+    if (/\bpro\b/.test(q) && !/\bpromax\b/.test(q) && !/\bpro\b/.test(t)) return true;
     if (/\bplain\b/.test(q) && /\b(pro|promax|mini|plus)\b/.test(t)) return true;
+  }
+
+  // Samsung Galaxy S / A / M series (e.g. S23 Ultra must NOT match S24 Ultra or S22)
+  const qGalaxyS = q.match(/\b(s\d{2}|a\d{2}|m\d{2})\b/);
+  if (qGalaxyS && /\b(samsung|galaxy|ultra|plus|fe)\b/.test(q)) {
+    const wantedCode = qGalaxyS[1];
+    const tCodes = [...t.matchAll(/\b(s\d{2}|a\d{2}|m\d{2})\b/g)].map((m) => m[1]);
+    if (tCodes.length === 0 || !tCodes.includes(wantedCode)) return true;
+    if (/\bultra\b/.test(q) && !/\bultra\b/.test(t)) return true;
+  }
+
+  // Console / Pixel / Note / Redmi generation numbers
+  for (const series of ['ps', 'pixel', 'note', 'redmi']) {
+    const m = q.match(new RegExp(`\\b${series}\\s*(\\d{1,2})\\b`));
+    if (m) {
+      const tm = t.match(new RegExp(`\\b${series}\\s*(\\d{1,2})\\b`));
+      if (tm && tm[1] !== m[1]) return true;
+    }
   }
 
   // 5. Color conflict (if user explicitly named a color and listing names a conflicting color without the wanted one)
@@ -725,16 +744,19 @@ const FX_TO_TZS: Record<string, number> = {
 
 function parseTzsPriceFromText(text?: string): number {
   if (!text) return 0;
-  // Match TZS/TSh/TSH prefixed prices or /= suffixed Tanzanian prices
+  // Strictly require word boundaries on TZS/TSh/TShs or /= suffix (never bare "sh" which matches "shoes"/"wash" before phone numbers!)
   const patterns = [
-    /(?:tzs|tsh|tshs|sh)\s*\.?\s*([\d,]+(?:\.\d+)?)/i,
-    /([\d,]{4,})\s*(?:\/=|tzs|tsh)/i,
+    /\b(?:tzs|tsh|tshs)\s*[:.]?\s*([\d,]+(?:\.\d+)?)\b/i,
+    /\b([\d,]{4,})\s*(?:\/=|\btzs\b|\btsh\b|\btshs\b)/i,
   ];
   for (const re of patterns) {
     const m = text.match(re);
     if (m?.[1]) {
+      const rawDigits = m[1].replace(/,/g, '').split('.')[0] ?? '';
+      // Reject 9-12 digit strings that look like Tanzanian phone numbers (06xx, 07xx, 2556xx, 2557xx)
+      if (/^(?:0[67]\d{8}|255[67]\d{8})$/.test(rawDigits)) continue;
       const val = Math.round(Number(m[1].replace(/,/g, '')));
-      if (val >= 5000 && val <= 100_000_000) return val;
+      if (val >= 5000 && val <= 45_000_000) return val;
     }
   }
   return 0;
@@ -771,12 +793,39 @@ export function parsePriceToTzs(text?: string): { priceTzs: number; originalPric
   return { priceTzs: 0 };
 }
 
+function unwrapSearchRedirectUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  try {
+    const u = new URL(trimmed);
+    if ((u.hostname.includes('google.') && u.pathname === '/url') || u.hostname === 'url') {
+      const target = u.searchParams.get('q') || u.searchParams.get('url');
+      if (target && /^https?:\/\//i.test(target)) return target;
+    }
+    if (u.hostname.includes('duckduckgo.com')) {
+      const uddg = u.searchParams.get('uddg');
+      if (uddg && /^https?:\/\//i.test(uddg)) return uddg;
+    }
+    if (u.hostname.includes('bing.com') && u.pathname.startsWith('/ck/')) {
+      const uParam = u.searchParams.get('u');
+      if (uParam && uParam.startsWith('a1')) {
+        const decoded = Buffer.from(uParam.slice(2), 'base64').toString('utf8');
+        if (/^https?:\/\//i.test(decoded)) return decoded;
+      }
+    }
+    return trimmed;
+  } catch {
+    return trimmed;
+  }
+}
+
 function getDomainLabel(urlStr: string): string {
   try {
-    const host = new URL(urlStr).hostname.replace(/^www\./i, '');
+    const unwrapped = unwrapSearchRedirectUrl(urlStr);
+    const host = new URL(unwrapped).hostname.replace(/^www\./i, '').toLowerCase();
+    if (!host || !host.includes('.') || host === 'url') return '';
     return host;
   } catch {
-    return 'Web Store';
+    return '';
   }
 }
 
@@ -924,21 +973,37 @@ interface SerperOrganicItem {
 }
 
 function resolveSerperDomain(link: string, displayedLink?: string): string {
-  const linkDomain = getDomainLabel(link).toLowerCase();
-  if (linkDomain !== 'google.com' && !linkDomain.endsWith('.google.com')) {
+  const cleanLink = unwrapSearchRedirectUrl(link);
+  const linkDomain = getDomainLabel(cleanLink);
+  if (linkDomain && linkDomain !== 'google.com' && !linkDomain.endsWith('.google.com')) {
     return linkDomain;
   }
   if (displayedLink) {
     const firstPart = displayedLink.split(/[›\s]/)[0]?.trim() ?? '';
     if (firstPart) {
       const normalized = /^https?:\/\//i.test(firstPart) ? firstPart : `https://${firstPart}`;
-      const dispDomain = getDomainLabel(normalized).toLowerCase();
-      if (dispDomain && dispDomain !== 'web store' && !dispDomain.includes('google.com')) {
+      const dispDomain = getDomainLabel(normalized);
+      if (dispDomain && !dispDomain.includes('google.com')) {
         return dispDomain;
       }
     }
   }
   return linkDomain;
+}
+
+const FOREIGN_TLD_REGEX = /\.(?:de|at|ch|nl|fr|es|it|pl|ru|cn|jp|br|au|ca|uk|co\.uk|co\.za|co\.ke|ke|ug|ng|gh|in|pk|us|gov|edu|eu|se|no|dk|fi|be|cz|hu|ro|tr|ir|kr|tw|vn|th|id|my|ph|mx|ar|cl|co)$/i;
+
+const FOREIGN_OR_JUNK_CONTENT_REGEX = /\b(cannabis|marijuana|weed\s*strain|samen|hanfsamen|royal\s*queen\s*seeds|cannaconnection|leafly|was\s+ist\s+der\s+unterschied|strom:\s*was|das\s+sind\s+die\s+unterschiede|el\s+paso,?\s*tx|texas|california|london,?\s*uk|johannesburg|nairobi,?\s*kenya|lagos,?\s*nigeria|casino|betting)\b/i;
+
+const TANZANIA_PROOF_REGEX = /\b(tanzania|dar\s*es\s*salaam|\bdsm\b|kinondoni|ilala|temeke|ubungo|kigamboni|sinza|mikocheni|masaki|msasani|kariakoo|mwenge|posta|upanga|mbezi|kimara|tabata|mbagala|kawe|goba|bunju|tegeta|makumbusho|kijitonyama|arusha|mwanza|dodoma|zanzibar|mbeya|morogoro|tanga|moshi|kilimanjaro|iringa|\btzs\b|\btsh\b|\btshs\b)\b|(?:\+?255[\s.-]*[67]\d{2})|(?:@[a-z0-9._]*(?:tz|tanzania|dar|dsm)\b)/i;
+
+function isValidTanzaniaCandidate(domain: string, title: string, desc: string, url: string): boolean {
+  if (!domain || !domain.includes('.')) return false;
+  if (FOREIGN_TLD_REGEX.test(domain)) return false;
+  const combined = `${title} ${desc} ${url}`;
+  if (FOREIGN_OR_JUNK_CONTENT_REGEX.test(combined)) return false;
+  if (domain.endsWith('.co.tz') || domain.endsWith('.tz')) return true;
+  return TANZANIA_PROOF_REGEX.test(combined);
 }
 
 function buildHumanSearchQuery(normalized: string): string {
@@ -1127,14 +1192,15 @@ async function searchSerperTzWeb(query: string, matchAgainst: string): Promise<L
   ];
 
   // Free unlimited fallback: if Serper returned nothing (or credits exhausted), query self-hosted SearXNG
-  if (items.length === 0 && process.env.SEARXNG_URL?.trim()) {
+  const usingSearxFallback = items.length === 0 && Boolean(process.env.SEARXNG_URL?.trim());
+  if (usingSearxFallback) {
     const [sxCoTz, sxTz] = await Promise.all([
       callSearxng(`${shortQuery} site:.co.tz -site:jiji.co.tz`, 'general'),
-      callSearxng(`${query} Tanzania TZS shop`, 'general'),
+      callSearxng(`${query} ("Dar es Salaam" OR Tanzania) (TZS OR TSh OR price OR bei)`, 'general'),
     ]);
     items = [...sxCoTz, ...sxTz].map((r) => ({
       title: r.title,
-      link: r.url,
+      link: r.url ? unwrapSearchRedirectUrl(r.url) : undefined,
       snippet: r.content,
       imageUrl: r.img_src || r.thumbnail_src,
     }));
@@ -1145,12 +1211,20 @@ async function searchSerperTzWeb(query: string, matchAgainst: string): Promise<L
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     if (!item.title || !item.link) continue;
+    item.link = unwrapSearchRedirectUrl(item.link);
     const domain = resolveSerperDomain(item.link, item.displayedLink);
-    if (NON_COMMERCE_DOMAINS.some((blocked) => domain === blocked || domain.endsWith(`.${blocked}`))) {
+    if (!domain || NON_COMMERCE_DOMAINS.some((blocked) => domain === blocked || domain.endsWith(`.${blocked}`))) {
+      continue;
+    }
+    const title = decodeHtml(item.title);
+    const desc = decodeHtml(item.snippet ?? title);
+    if (FOREIGN_TLD_REGEX.test(domain) || FOREIGN_OR_JUNK_CONTENT_REGEX.test(`${title} ${desc}`)) {
+      continue;
+    }
+    if (usingSearxFallback && !isValidTanzaniaCandidate(domain, title, desc, item.link)) {
       continue;
     }
 
-    const title = decodeHtml(item.title);
     const dedupKey = `${domain}|${title.toLowerCase().slice(0, 60)}`;
     if (seenKeys.has(dedupKey)) continue;
     seenKeys.add(dedupKey);
@@ -1169,7 +1243,6 @@ async function searchSerperTzWeb(query: string, matchAgainst: string): Promise<L
       originalPriceLabel = parsedPrice.originalPriceLabel;
     }
 
-    const desc = decodeHtml(item.snippet ?? title);
     const { relevanceScore, matchTier } = computeRelevanceAndTier(matchAgainst, title, desc);
     if (matchTier === 'drop') continue;
 
@@ -1279,7 +1352,15 @@ async function searchSerperSocialVendors(
   const broadQuery = isBroadCategoryQuery(matchAgainst);
 
   // Process Instagram Image results first (highest visual quality — real post/Reel thumbnails!)
-  const imageItems = [...(igImagesTz?.images ?? []), ...(igImagesDar?.images ?? [])];
+  let imageItems = [...(igImagesTz?.images ?? []), ...(igImagesDar?.images ?? [])];
+  if (imageItems.length === 0 && process.env.SEARXNG_URL?.trim()) {
+    const sxIgImgs = await callSearxng(`${shortQuery} Tanzania site:instagram.com`, 'images');
+    imageItems = sxIgImgs.map((r) => ({
+      title: r.title,
+      imageUrl: r.img_src || r.thumbnail_src,
+      link: r.url ? unwrapSearchRedirectUrl(r.url) : undefined,
+    }));
+  }
   for (let i = 0; i < imageItems.length; i++) {
     const img = imageItems[i];
     if (!img.link || !img.link.includes('instagram.com')) continue;
@@ -1355,11 +1436,22 @@ async function searchSerperSocialVendors(
     });
   }
 
-  const items = [...(tzSocial?.organic ?? []), ...(globalSocial?.organic ?? [])];
+  let items: SerperOrganicItem[] = [...(tzSocial?.organic ?? []), ...(globalSocial?.organic ?? [])];
+  if (items.length === 0 && process.env.SEARXNG_URL?.trim()) {
+    const sxIgOrg = await callSearxng(`${shortQuery} ("Dar es Salaam" OR Tanzania OR TZS OR TSh) site:instagram.com`, 'general');
+    items = sxIgOrg.map((r) => ({
+      title: r.title,
+      link: r.url ? unwrapSearchRedirectUrl(r.url) : undefined,
+      snippet: r.content,
+      imageUrl: r.img_src || r.thumbnail_src,
+    }));
+  }
 
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     if (!item.title || !item.link) continue;
+    item.link = unwrapSearchRedirectUrl(item.link);
+    if (/instagram\.com\/(?:popular|explore|tags|directory|accounts)\b/i.test(item.link)) continue;
     const domain = resolveSerperDomain(item.link, item.displayedLink);
     const isIg = domain.includes('instagram.com') || item.link.includes('instagram.com');
     const isFb = domain.includes('facebook.com') || item.link.includes('facebook.com');
@@ -1367,6 +1459,7 @@ async function searchSerperSocialVendors(
 
     const title = decodeHtml(item.title);
     const desc = decodeHtml(item.snippet ?? title);
+    if (!TANZANIA_PROOF_REGEX.test(`${title} ${desc} ${item.link}`)) continue;
     const dedupKey = `${isIg ? 'ig' : 'fb'}|${title.toLowerCase().slice(0, 50)}`;
     if (seenSocial.has(dedupKey)) continue;
     seenSocial.add(dedupKey);
@@ -2156,6 +2249,61 @@ const LISTICLE_OR_JUNK_TITLE = /\b(top\s+\d+\s+best|\d+\s+best\s+|best\s+\d+\s+|
 const UPCOUNTRY_CITIES = /\b(mwanza|arusha|dodoma|mbeya|tanga|moshi|kilimanjaro|iringa|morogoro|tabora|kigoma|shinyanga|bukoba|mtwara|songea|nairobi|kenya|kampala|uganda)\b/i;
 const DAR_DISTRICTS = new Set(['dar es salaam', 'kinondoni', 'ilala', 'temeke', 'ubungo', 'kigamboni', 'sinza', 'mikocheni', 'masaki', 'kariakoo', 'mwenge', 'posta', 'msasani', 'mbezi']);
 
+const GENERIC_SERVICE_WORDS = new Set([
+  'service', 'services', 'huduma', 'repair', 'repairs', 'repaired', 'repairing', 'fix', 'fixed', 'fixing',
+  'maintenance', 'matengenezo', 'kutengeneza', 'fundi', 'mafundi', 'technician', 'specialist', 'expert',
+  'shop', 'store', 'studio', 'salon', 'saloon', 'saluni', 'company', 'companies', 'ltd', 'limited',
+  'agency', 'center', 'centre', 'group', 'enterprise', 'hire', 'booking', 'book', 'provider', 'providers',
+  'professional', 'mobile', 'home', 'house', 'office', 'best', 'top', 'good', 'cheap', 'affordable',
+  'near', 'around', 'local', 'artist', 'maker', 'baker', 'planner', 'cleaner', 'cleaners', 'mover', 'movers',
+]);
+
+const SERVICE_SUBJECT_SYNONYMS: Record<string, RegExp> = {
+  ac: /\b(ac|a\/c|air\s*condition\w*|aircon\w*|hvac|kiyoyozi|cooling|split\s*unit|refrigeration)\b/i,
+  aircon: /\b(ac|a\/c|air\s*condition\w*|aircon\w*|hvac|kiyoyozi)\b/i,
+  fridge: /\b(fridge\w*|refrigerat\w*|freezer\w*|friji|jokofu)\b/i,
+  cake: /\b(cake\w*|keki|bake\w*|pastry|pastries|cupcake\w*|dessert\w*)\b/i,
+  keki: /\b(cake\w*|keki|bake\w*|pastry)\b/i,
+  wedding: /\b(wedding\w*|harusi|bridal|bride|send-?off|engagement|event\w*|sherehe)\b/i,
+  bridal: /\b(bridal|bride\w*|wedding\w*|harusi|send-?off|glam)\b/i,
+  makeup: /\b(makeup|make-up|mua\b|glam|cosmetic\w*|bridal\s*beauty)\b/i,
+  braid: /\b(braid\w*|kusuka|msusi|ususi|knotless|cornrow\w*|dread\w*|locks|locs|twist\w*|hair\s*styl\w*)\b/i,
+  braids: /\b(braid\w*|kusuka|msusi|ususi|knotless|cornrow\w*|hair\s*styl\w*)\b/i,
+  braiding: /\b(braid\w*|kusuka|msusi|ususi|knotless|cornrow\w*|hair\s*styl\w*)\b/i,
+  kusuka: /\b(braid\w*|kusuka|msusi|ususi|nywele|hair)\b/i,
+  nail: /\b(nail\w*|kucha|manicure|pedicure|acrylic|gel\s*polish)\b/i,
+  nails: /\b(nail\w*|kucha|manicure|pedicure|acrylic|gel\s*polish)\b/i,
+  barber: /\b(barber\w*|kinyozi|haircut|fade|shave)\b/i,
+  kinyozi: /\b(barber\w*|kinyozi|haircut)\b/i,
+  massage: /\b(massage|spa|therapy|reflexology|wellness)\b/i,
+  car: /\b(car\w*|auto\w*|vehicle\w*|gari|magari|motor)\b/i,
+  wash: /\b(wash\w*|carwash|kuosha|detailing|valet|cleaning)\b/i,
+  plumber: /\b(plumb\w*|bomba|mabomba|pipe\w*|water\s*leak|drain\w*|toilet)\b/i,
+  plumbing: /\b(plumb\w*|bomba|mabomba|pipe\w*|water\s*leak|drain\w*)\b/i,
+  electrician: /\b(electric\w*|umeme|wiring|power|inverter|generator)\b/i,
+  umeme: /\b(electric\w*|umeme|wiring|solar)\b/i,
+  solar: /\b(solar|inverter|panel\w*|backup\s*power)\b/i,
+  cctv: /\b(cctv|security\s*camera\w*|surveillance|alarm)\b/i,
+  phone: /\b(phone\w*|iphone|samsung|simu|screen\s*replace\w*|mobile\s*repair)\b/i,
+  laptop: /\b(laptop\w*|computer\w*|macbook|pc\s*repair)\b/i,
+  catering: /\b(cater\w*|mapishi|mpishi|buffet|pilau|biryani|chakula|food\s*service|event\s*food)\b/i,
+  pilau: /\b(pilau|biryani|cater\w*|mapishi|mpishi|chakula|swahili\s*food)\b/i,
+  tailor: /\b(tailor\w*|cherehani|kushona|ushonaji|seamstress|bespoke|suit\w*|dressmak\w*)\b/i,
+  tailoring: /\b(tailor\w*|cherehani|kushona|ushonaji|seamstress|bespoke|suit\w*|dressmak\w*)\b/i,
+  kushona: /\b(tailor\w*|cherehani|kushona|ushonaji|nguo)\b/i,
+  cleaning: /\b(clean\w*|usafi|janitor\w*|maid|housekeep\w*|carpet|sofa|hygiene)\b/i,
+  usafi: /\b(clean\w*|usafi|fumigat\w*|dobi|laundry)\b/i,
+  laundry: /\b(laundry|dobi|dry\s*clean\w*|kufua|ironing)\b/i,
+  dobi: /\b(laundry|dobi|dry\s*clean\w*|kufua)\b/i,
+  fumigation: /\b(fumigat\w*|pest\s*control|wadudu)\b/i,
+  photography: /\b(photo\w*|picha|videograph\w*|camera\w*|portrait|shoot|studio)\b/i,
+  photographer: /\b(photo\w*|picha|videograph\w*|portrait|shoot|studio)\b/i,
+  printing: /\b(print\w*|branding|signage|bango|mabango|banner\w*|t-?shirt|embroidery|stationery)\b/i,
+  logo: /\b(logo\w*|graphic\w*|brand\w*|design\w*|creative)\b/i,
+  website: /\b(website\w*|web\s*design\w*|web\s*develop\w*|software|digital\s*agency)\b/i,
+  moving: /\b(movers?|moving|relocat\w*|kuhama|usafirishaji|cargo|truck|lorry|logistics)\b/i,
+};
+
 function matchesServiceTopic(
   rawQuery: string,
   coreKw: string,
@@ -2165,11 +2313,15 @@ function matchesServiceTopic(
   locationHint: string,
 ): boolean {
   const hay = `${title} ${desc}`.toLowerCase();
+  const titleLower = title.toLowerCase();
   if (LISTICLE_OR_JUNK_TITLE.test(title)) return false;
+  if (FOREIGN_OR_JUNK_CONTENT_REGEX.test(hay)) return false;
 
   // Enforce city match: if user is searching in Dar es Salaam, exclude providers explicitly in Mwanza/Arusha/Dodoma/Kenya
   if (DAR_DISTRICTS.has(locationHint.toLowerCase())) {
-    const titleHasOtherCity = UPCOUNTRY_CITIES.test(title) && !/\bdar\b|\bdsm\b|\bkinondoni\b|\bilala\b|\bsinza\b|\bmikocheni\b/i.test(hay);
+    const titleHasOtherCity =
+      UPCOUNTRY_CITIES.test(title) &&
+      !/\bdar\b|\bdsm\b|\bkinondoni\b|\bilala\b|\bsinza\b|\bmikocheni\b|\bmasaki\b|\bkariakoo\b/i.test(hay);
     if (titleHasOtherCity) return false;
   }
 
@@ -2178,22 +2330,48 @@ function matchesServiceTopic(
     return false;
   }
 
-  // Check user's specific query stems first (e.g. "car wash", "pilau", "fumigation", "ac")
-  const kwTokens = coreKw
+  // Extract SPECIFIC subject words from the user's query (excluding generic words like "repair", "service", "salon", "baker")
+  const allQueryTokens = extractCoreServiceKeyword(rawQuery, serviceCat)
     .toLowerCase()
     .split(/\s+/)
-    .filter((w) => w.length >= 2 && !['service', 'services', 'huduma', 'fundi'].includes(w));
+    .filter((w) => w.length >= 2);
+  const specificSubjects = allQueryTokens.filter((w) => !GENERIC_SERVICE_WORDS.has(w));
 
-  const specificHit = kwTokens.some((tok) => {
-    const stem = tok.length >= 5 ? tok.slice(0, 4) : tok;
-    return hay.includes(stem);
-  });
+  if (specificSubjects.length > 0) {
+    // EVERY specific subject concept must match (or if 2+ subjects like "wedding cake" / "bridal makeup",
+    // the primary head noun AND/OR all subjects must match; e.g. "AC" in "AC repair", "cake" in "wedding cake", "car"+"wash" in "car wash")
+    const matchesSubject = (subj: string, targetText: string): boolean => {
+      const syn = SERVICE_SUBJECT_SYNONYMS[subj];
+      if (syn) return syn.test(targetText);
+      const stem = subj.length >= 5 ? subj.slice(0, 4) : subj;
+      return hasTokenMatch(targetText, subj) || (stem.length >= 4 && targetText.includes(stem));
+    };
 
-  if (rule) {
-    // Must match the category's topic vocabulary OR the user's exact specific keyword stem
-    return rule.allow.test(hay) || specificHit;
+    // Primary head subject (usually last specific noun, e.g. "cake" in "wedding cake", "makeup" in "bridal makeup", "ac" in "ac")
+    const headSubject = specificSubjects[specificSubjects.length - 1]!;
+    if (!matchesSubject(headSubject, hay)) {
+      return false;
+    }
+
+    // For 2-word compound subjects like "car wash" or "phone screen", also require the first subject ("car" / "phone")!
+    if (specificSubjects.length >= 2) {
+      const firstSubj = specificSubjects[0]!;
+      const isOptionalOccasionModifier = /^(?:wedding|bridal|event|party|corporate|office|mobile|emergency)$/.test(firstSubj);
+      if (!isOptionalOccasionModifier && !matchesSubject(firstSubj, hay)) {
+        return false;
+      }
+    }
+
+    // Also require at least one specific subject to appear prominently in the TITLE (not buried in an unrelated snippet)
+    const anySubjectInTitle = specificSubjects.some((s) => matchesSubject(s, titleLower));
+    if (!anySubjectInTitle && rule && !rule.allow.test(titleLower)) {
+      return false;
+    }
+    return true;
   }
-  return specificHit;
+
+  // Only when the user typed a broad category with zero specific subject (e.g. tapped a category pill) use category vocabulary
+  return rule ? rule.allow.test(hay) : true;
 }
 
 function cleanMojibake(input: string): string {
@@ -2364,11 +2542,11 @@ export async function searchLiveTanzaniaServices(params: {
           5000,
         )
       : Promise.resolve(null),
-    // Free OpenStreetMap Tanzania physical business locations
-    searchOsmTanzaniaPlaces(primaryKw, locationHint, serviceCat),
+    // Free OpenStreetMap Tanzania physical business locations — pass FULL coreKw (never truncate "ac repair" to "repair"!)
+    searchOsmTanzaniaPlaces(coreKw, locationHint, serviceCat),
     // Free self-hosted SearXNG: 1) Official .co.tz websites, 2) Google local TZ business sites, 3) Instagram TZ accounts, 4) Real Images
     callSearxng(`${coreKw} site:.co.tz -site:jiji.co.tz`, 'general'),
-    callSearxng(`${coreKw} "${locationHint}" Tanzania -site:instagram.com -site:facebook.com -site:jiji.co.tz -site:tiktok.com -site:youtube.com -site:wikipedia.org`, 'general'),
+    callSearxng(`${coreKw} "${locationHint}" "Tanzania" -site:instagram.com -site:facebook.com -site:jiji.co.tz -site:tiktok.com -site:youtube.com -site:wikipedia.org`, 'general'),
     callSearxng(`${coreKw} "${locationHint}" site:instagram.com`, 'general'),
     callSearxng(`${coreKw} "${locationHint}" Tanzania`, 'images'),
   ]);
@@ -2414,14 +2592,17 @@ export async function searchLiveTanzaniaServices(params: {
   for (let i = 0; i < combinedWebOrganic.length; i++) {
     const item = combinedWebOrganic[i];
     if (!item.title || !item.link) continue;
+    item.link = unwrapSearchRedirectUrl(item.link);
     if (/instagram\.com|facebook\.com|tiktok\.com|jiji\.co\.tz|youtube\.com|linkedin\.com|twitter\.com|x\.com|reddit\.com|tripadvisor\.|yelp\./i.test(item.link)) {
       continue;
     }
     const domain = resolveSerperDomain(item.link, item.displayedLink);
-    if (NON_COMMERCE_DOMAINS.some((b) => domain === b || domain.endsWith(`.${b}`))) continue;
+    if (!domain || NON_COMMERCE_DOMAINS.some((b) => domain === b || domain.endsWith(`.${b}`))) continue;
 
     const rawTitle = decodeHtml(item.title);
     const rawDesc = decodeHtml(item.snippet ?? rawTitle);
+    // STRICT TANZANIA GROUNDING: Reject German .de, US, UK, cannabis, and non-Tanzanian websites!
+    if (!isValidTanzaniaCandidate(domain, rawTitle, rawDesc, item.link)) continue;
     if (!matchesServiceTopic(cleanQ, coreKw, serviceCat, rawTitle, rawDesc, locationHint)) continue;
 
     const dedup = `web|${domain}`;
@@ -2429,7 +2610,7 @@ export async function searchLiveTanzaniaServices(params: {
     seenKeys.add(dedup);
 
     const { providerName, headline, summary } = cleanServiceProviderText(rawTitle, rawDesc, undefined, domain);
-    const { district, ward } = normalizeDistrict(`${rawTitle} ${rawDesc} ${locationHint}`);
+    const { district, ward } = normalizeDistrict(`${rawTitle} ${rawDesc}`);
     const phone = extractTzPhone(`${rawTitle} ${rawDesc}`);
     const { priceTzs } = parsePriceToTzs(`${rawTitle} ${rawDesc}`);
     const isTzDomain = domain.endsWith('.co.tz') || domain.endsWith('.tz');
@@ -2492,7 +2673,9 @@ export async function searchLiveTanzaniaServices(params: {
 
   for (let i = 0; i < combinedIgOrganic.length; i++) {
     const item = combinedIgOrganic[i];
-    if (!item.link || !item.link.includes('instagram.com')) continue;
+    if (!item.link) continue;
+    item.link = unwrapSearchRedirectUrl(item.link);
+    if (!item.link.includes('instagram.com')) continue;
     // Reject junk non-account Instagram pages (/popular/, /explore/, /tags/, /directory/, /accounts/)
     if (/instagram\.com\/(?:popular|explore|tags|directory|accounts|about|legal|developer)\b/i.test(item.link)) {
       continue;
@@ -2504,6 +2687,8 @@ export async function searchLiveTanzaniaServices(params: {
 
     const rawTitle = decodeHtml(item.title ?? handle);
     const rawDesc = decodeHtml(item.snippet ?? rawTitle);
+    if (FOREIGN_OR_JUNK_CONTENT_REGEX.test(`${rawTitle} ${rawDesc}`)) continue;
+    if (!TANZANIA_PROOF_REGEX.test(`${rawTitle} ${rawDesc} ${handle} ${item.link}`)) continue;
     if (!matchesServiceTopic(cleanQ, coreKw, serviceCat, rawTitle, rawDesc, locationHint)) continue;
 
     const dedup = `ig|${handle.toLowerCase()}`;

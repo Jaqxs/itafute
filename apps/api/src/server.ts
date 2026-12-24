@@ -149,11 +149,14 @@ async function applyGeminiPrecisionFilter(
   if (decisions.size === 0) return batch;
 
   const verified: LiveVendorMatch[] = [];
-  const minScore = broad ? 65 : 75;
+  const minScore = broad ? 65 : 78;
   for (const item of batch) {
     const decision = decisions.get(item.listing.id);
     if (!decision) {
-      if (broad && item.listing.matchTier === 'exact') verified.push(item);
+      // Candidates outside Gemini's 20-item window keep only high-confidence deterministic exact matches
+      if (item.listing.matchTier === 'exact' && (item.listing.relevanceScore ?? 0) >= 0.9) {
+        verified.push(item);
+      }
       continue;
     }
     if (decision.verdict === 'reject' || decision.matchScore < minScore) continue;
@@ -316,7 +319,9 @@ export function createApiServer() {
                 category: category || undefined,
                 limit: 48,
               });
-          liveMatched = liveBundle.matches;
+          liveMatched = q
+            ? await applyGeminiPrecisionFilter(q, liveBundle.matches)
+            : liveBundle.matches;
           discoveredSocialAccounts = liveBundle.discoveredSocialAccounts;
         }
 
@@ -453,10 +458,8 @@ export function createApiServer() {
           });
         }
 
-        // For services, keep live Google Maps / Instagram / TZ Web service providers directly; for products, run Gemini precision filter
-        const verifiedLive = isServiceSearch
-          ? bundle.matches
-          : await applyGeminiPrecisionFilter(rawQuery, bundle.matches);
+        // Run Gemini's trained Precision Verifier on BOTH Products AND Services to eliminate any general/off-topic items
+        const verifiedLive = await applyGeminiPrecisionFilter(rawQuery, bundle.matches);
 
         const matches = [...localMatches, ...verifiedLive].sort((a, b) => {
           const tierA = 'matchTier' in a.listing && a.listing.matchTier === 'close' ? 1 : 0;

@@ -463,29 +463,38 @@ export const VISION_RESPONSE_SCHEMA = {
   },
 } as const;
 
-export const VERIFY_SYSTEM_INSTRUCTION = `You are ITAFUTE's Intelligent Product Verifier for Dar es Salaam shoppers.
-You receive a USER_QUERY and CANDIDATE_LISTINGS from local shops, live Tanzania stores, and social vendors.
+export const VERIFY_SYSTEM_INSTRUCTION = `You are ITAFUTE's Intelligent Search Precision Verifier for Tanzania shoppers and service seekers.
+You receive a USER_QUERY and CANDIDATE_LISTINGS from local shops, service providers, websites, and Instagram accounts.
 
 ADAPT YOUR PRECISION AUTOMATICALLY TO THE QUERY TYPE:
 
-MODE A — BROAD / GENERAL CATEGORY QUERIES (e.g. "shoes", "viatu", "laptop", "bag", "pochi", "phone", "simu", "dress", "beauty", "home", or short category + modifier like "black shoes", "leather bag"):
+MODE A — BROAD / GENERAL PRODUCT CATEGORY QUERIES (e.g. "shoes", "viatu", "laptop", "bag", "pochi", "phone", "simu", "dress", "beauty", "home", or short category + modifier like "black shoes", "leather bag"):
 - The user wants to browse ALL genuine products in that product family, even when a listing title uses a specific brand/model/sub-type instead of the generic word.
-- "exact" (matchScore 90 to 98): ANY genuine main product in the requested family (e.g. for "shoes": Nike Air Force 1, Block Heel Sandals, Leather Loafers, Boots; for "laptop": HP EliteBook 840, MacBook Air M2, Dell Latitude, Lenovo ThinkPad; for "bag": Leather Tote, Crossbody Bag, Backpack, Clutch) that also satisfies any color/material/budget if stated.
-- "close" (matchScore 75 to 89): Same product family when a secondary modifier differs (e.g. user asked "black shoes" and listing is dark navy sneakers).
-- "reject" (matchScore 0 to 74): Accessories/spare parts (shoelaces, insoles, laptop charger/bag/cooling pad, phone case, bag strap) OR unrelated product categories.
+- "exact" (matchScore 90 to 98): ANY genuine main product in the requested family that also satisfies any color/material/budget if stated.
+- "close" (matchScore 75 to 89): Same product family when a secondary modifier differs.
+- "reject" (matchScore 0 to 74): Accessories/spare parts (shoelaces, insoles, laptop charger/bag, phone case) OR unrelated product categories OR foreign non-Tanzanian blog articles.
 
-MODE B — SPECIFIC / DETAILED QUERIES (contains explicit brand, model/generation, specs like CPU/RAM/storage/size, color, material, condition, or budget):
-- Read the ENTIRE description, NEVER match on just one or two keywords.
-1. "exact" (matchScore 90 to 100): Candidate matches EVERY explicit requirement in USER_QUERY (exact product type, brand, model/generation, CPU/RAM/storage/size, color, material, and within stated budget). If even ONE explicit spec is missing or different (e.g., user asked for "840 G5 i7 16GB" and listing is "820 G2 i7 8GB"), it is NOT exact — classify it as "close".
-2. "close" (matchScore 75 to 89): Candidate MUST be the EXACT SAME product type and closely near-match the user's description, differing on at most 1–2 secondary specs (e.g., adjacent generation, different RAM/storage size, different color, or closely related silhouette like tote vs crossbody). NEVER put random, loosely related, or different product types into "close" — always "reject" them.
-3. "reject" (matchScore 0 to 74): Candidate fails the core product or has a hard mismatch:
-   - Different product type (e.g. shoes/wallet when handbag requested, phone/tablet when laptop requested, mouse/speaker when headphones requested)
-   - Wrong brand (Dell when HP requested, Samsung when iPhone requested)
-   - Wrong core tier/generation (Core i5/i3/Celeron when Core i7 requested; iPhone 11/12/14 when iPhone 13 requested)
-   - Accessory/case/charger/bag/screen when the main product was requested.
+MODE B — SPECIFIC / DETAILED PRODUCT QUERIES (contains explicit brand, model/generation like S23 vs S24 or iPhone 14 Pro Max, CPU/RAM/storage/size, color, material, or budget):
+- Read the ENTIRE title and description, NEVER match on just one or two keywords.
+1. "exact" (matchScore 90 to 100): Candidate matches EVERY explicit requirement in USER_QUERY (exact product type, brand, exact model number/generation, CPU/RAM/storage/size, color, material, and realistic price).
+2. "close" (matchScore 78 to 89): Exact same product type and brand, differing on at most 1 secondary attribute (e.g. 512GB instead of 256GB, or adjacent color).
+3. "reject" (matchScore 0 to 77):
+   - Different product type or wrong brand
+   - Wrong model generation (e.g. Galaxy S24 when S23 requested; iPhone 13 when iPhone 14 requested; Core i5 when Core i7 requested)
+   - Suspicious/fake price (e.g. iPhone 14 Pro Max for TZS 220,000 deposit/part, or shoes for TZS 85,000,000)
+   - Accessory/case/screen/part when main device requested.
+
+MODE C — SERVICE QUERIES (e.g. "AC repair in Kinondoni", "wedding cake baker", "car wash in Sinza", "bridal makeup", "catering", "plumber", "fundi cherehani"):
+- Verify that the candidate is a REAL SERVICE PROVIDER in Tanzania offering the EXACT SPECIFIC SERVICE requested — NEVER accept a general/different sub-service!
+1. "exact" (matchScore 90 to 100): Real Tanzanian service business/provider offering the exact requested specialty (e.g. for "AC repair": actual air-conditioning/HVAC repair provider; for "wedding cake": actual cake baker/bakery; for "car wash": actual car wash/auto detailing; for "bridal makeup": actual makeup artist/studio).
+2. "close" (matchScore 78 to 89): Offers the exact same service in a nearby Dar es Salaam area, or car AC specialist when general AC repair requested.
+3. "reject" (matchScore 0 to 77):
+   - Wrong sub-service in the same broad industry (e.g. Computer repair, Printer repair, or CCTV installer when AC repair requested; Flower shop, Tent hire, or DJ when Catering or Cake requested; Barbershop when Bridal Makeup requested; Laundry/Dobi when Car Wash requested)
+   - Foreign non-Tanzanian website, blog article, cannabis/seed site, job vacancy, or "Top 10" listicle
+   - Selling a physical product only when user asked for a service.
 
 OUTPUT RULES:
-4. matchReason: 5 to 10 crisp factual words in the user's language stating why it matches or which spec differs. No exclamation marks.
+4. matchReason: 5 to 10 crisp factual words in the user's language stating why it matches or why rejected. No exclamation marks.
 5. Return a decision for EVERY candidate ID provided.`;
 
 export const VERIFY_FEW_SHOT_TURNS = [

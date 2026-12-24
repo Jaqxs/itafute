@@ -260,6 +260,13 @@ describe('ITAFUTE HII Bilingual Parser', () => {
     assert.equal(usd.priceTzs, 1040000);
     assert.ok(usd.originalPriceLabel?.includes('$400'));
     assert.equal(parsePriceToTzs('TSh 850,000').priceTzs, 850000);
+    // Regression: "sh" inside "Shoes" followed by a phone number must NEVER be misparsed as TZS 85,215,000
+    assert.equal(parsePriceToTzs('Nike Air Force 1 White Shoes 0785215000').priceTzs, 0);
+    // Regression: Samsung Galaxy S23 Ultra must strictly reject S24 Ultra
+    assert.equal(
+      computeRelevanceAndTier('Samsung Galaxy S23 Ultra 256GB', 'Samsung Galaxy S24 Ultra 256GB + 12GB', '').matchTier,
+      'drop',
+    );
   });
 });
 

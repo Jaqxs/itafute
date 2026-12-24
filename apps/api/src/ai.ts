@@ -673,13 +673,13 @@ export async function verifyAndRankListingsWithAI(
   const map = new Map<string, VerifiedCandidateDecision>();
   if (!isAiEnabled() || candidates.length === 0) return map;
 
-  const compact = candidates.slice(0, 12).map((c) => ({
+  const compact = candidates.slice(0, 20).map((c) => ({
     id: c.id,
-    title: c.title.slice(0, 90),
+    title: c.title.slice(0, 95),
+    desc: (c.description ?? '').slice(0, 115),
     priceTzs: c.priceTzs,
     store: c.store,
     district: c.district,
-    condition: c.condition ?? '',
   }));
 
   const res = await callGeminiStructured<{ decisions?: VerifiedCandidateDecision[] }>(
