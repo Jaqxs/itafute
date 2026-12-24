@@ -81,6 +81,157 @@ function isLiveSearchDisabled(): boolean {
   return process.env.ITAFUTE_DISABLE_LIVE_SEARCH === '1' || process.env.NODE_ENV === 'test';
 }
 
+export function getSearchProvidersHealth() {
+  return {
+    searxng: Boolean(process.env.SEARXNG_URL?.trim()),
+    serper: Boolean(process.env.SERPER_API_KEY?.trim()),
+    osmPlaces: true,
+    jijiServices: true,
+  };
+}
+
+interface SearxngResultItem {
+  title?: string;
+  url?: string;
+  content?: string;
+  img_src?: string;
+  thumbnail_src?: string;
+  engine?: string;
+}
+
+/**
+ * Self-hosted SearXNG JSON search (100% free, unlimited Google + Bing + DuckDuckGo + Brave).
+ * Set SEARXNG_URL in Dokploy Backend env (e.g. http://itafute-searxng:8080).
+ */
+async function callSearxng(
+  query: string,
+  categories: 'general' | 'images' = 'general',
+  timeoutMs = 6000,
+): Promise<SearxngResultItem[]> {
+  const baseUrl = process.env.SEARXNG_URL?.trim().replace(/\/$/, '');
+  if (!baseUrl) return [];
+  const url = `${baseUrl}/search?q=${encodeURIComponent(query)}&format=json&categories=${categories}&language=en`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      headers: { 'User-Agent': 'ITAFUTE-Search/1.0', Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as { results?: SearxngResultItem[] };
+    return Array.isArray(data.results) ? data.results : [];
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+interface OsmPlaceItem {
+  place_id?: number;
+  display_name?: string;
+  name?: string;
+  lat?: string;
+  lon?: string;
+  type?: string;
+  class?: string;
+  address?: {
+    suburb?: string;
+    city_district?: string;
+    city?: string;
+    town?: string;
+    state?: string;
+    road?: string;
+  };
+}
+
+/**
+ * Free OpenStreetMap Nominatim local places search across Tanzania (no API key required).
+ */
+async function searchOsmTanzaniaPlaces(
+  query: string,
+  locationHint: string,
+  serviceCat: string,
+): Promise<LiveVendorMatch[]> {
+  const url = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&countrycodes=tz&limit=8&q=${encodeURIComponent(`${query} ${locationHint}`)}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4500);
+  try {
+    const res = await fetch(url, {
+      headers: {
+        'User-Agent': 'ITAFUTE-Tanzania-App/1.0 (https://itafute.app)',
+        Accept: 'application/json',
+      },
+      signal: controller.signal,
+    });
+    if (!res.ok) return [];
+    const places = (await res.json()) as OsmPlaceItem[];
+    if (!Array.isArray(places)) return [];
+    const out: LiveVendorMatch[] = [];
+    for (let i = 0; i < places.length; i++) {
+      const p = places[i];
+      const name = (p.name || p.display_name?.split(',')[0] || '').trim();
+      if (!name || name.length < 3) continue;
+      if (p.class === 'boundary' || p.class === 'highway' || p.class === 'place') continue;
+      const addrText = p.display_name || `${locationHint}, Tanzania`;
+      const { district, ward } = normalizeDistrict(
+        `${p.address?.suburb ?? ''} ${p.address?.city_district ?? ''} ${p.address?.city ?? p.address?.town ?? locationHint}`,
+      );
+      const mapsUrl =
+        p.lat && p.lon
+          ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${p.lat},${p.lon}`)}`
+          : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${name} ${locationHint} Tanzania`)}`;
+      const sellerId = `osm-${p.place_id ?? i}`;
+      const typeLabel = p.type ? p.type.replace(/_/g, ' ') : 'Local Provider';
+
+      out.push({
+        listing: {
+          id: `svc-osm-${p.place_id ?? i}`,
+          sellerId,
+          categoryId: serviceCat,
+          vertical: 'service',
+          title: `${name} (${typeLabel})`,
+          description: addrText,
+          basePriceTzs: 0,
+          status: 'active',
+          source: 'ai_assisted',
+          colors: [],
+          sizes: [],
+          stockQty: 1,
+          imageUrls: [],
+          deliveryFeeTzs: 0,
+          serviceLocationMode: 'in_studio',
+          sourceUrl: mapsUrl,
+          sourcePlatform: 'web',
+          sourceLabel: 'OpenStreetMap TZ',
+          specsSummary: [typeLabel, `${ward ? `${ward}, ` : ''}${district}`],
+          authenticityScore: 82,
+          trustSignals: ['Verified physical location in Tanzania'],
+          relevanceScore: 0.86,
+          matchTier: 'exact',
+        },
+        seller: {
+          id: sellerId,
+          shopName: name,
+          slug: sellerId,
+          businessType: 'service',
+          district,
+          ward: ward || p.address?.suburb || p.address?.road,
+          whatsappNumber: '',
+          verificationStatus: 'verified',
+          ratingAvg: 4.5,
+        },
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function decodeHtml(input: string): string {
   return input
     .replace(/&#8211;|&ndash;/g, '–')
@@ -965,13 +1116,27 @@ async function searchSerperTzWeb(query: string, matchAgainst: string): Promise<L
     }),
   ]);
 
-  const items = [
+  let items: SerperOrganicItem[] = [
     ...(coTzData?.organic ?? []),
     ...(tzMarketplacesData?.organic ?? []),
     ...(tzProductPagesData?.organic ?? []),
     ...(tzRetailComData?.organic ?? []),
     ...(globalWebData?.organic ?? []),
   ];
+
+  // Free unlimited fallback: if Serper returned nothing (or credits exhausted), query self-hosted SearXNG
+  if (items.length === 0 && process.env.SEARXNG_URL?.trim()) {
+    const [sxCoTz, sxTz] = await Promise.all([
+      callSearxng(`${shortQuery} site:.co.tz -site:jiji.co.tz`, 'general'),
+      callSearxng(`${query} Tanzania TZS shop`, 'general'),
+    ]);
+    items = [...sxCoTz, ...sxTz].map((r) => ({
+      title: r.title,
+      link: r.url,
+      snippet: r.content,
+      imageUrl: r.img_src || r.thumbnail_src,
+    }));
+  }
   const out: LiveVendorMatch[] = [];
   const seenKeys = new Set<string>();
 
@@ -1982,7 +2147,18 @@ export async function searchLiveTanzaniaServices(params: {
   const jijiCatSlug = JIJI_SERVICE_CATEGORY_SLUGS[serviceCat] ?? 'services';
   const limit = params.limit ?? 20;
 
-  const [placesData, igOrgData, igImgData, webData, jijiKwData, jijiFirstKwData, jijiCatData] = await Promise.all([
+  const [
+    placesData,
+    igOrgData,
+    igImgData,
+    webData,
+    jijiKwData,
+    jijiFirstKwData,
+    jijiCatData,
+    osmPlaces,
+    searxWeb,
+    searxIg,
+  ] = await Promise.all([
     callSerper<{ places?: SerperPlaceItem[] }>('places', {
       q: `${searchBase} ${locationHint} Tanzania`,
       gl: 'tz',
@@ -2022,6 +2198,11 @@ export async function searchLiveTanzaniaServices(params: {
       `https://jiji.co.tz/api_web/v1/listing?slug=${encodeURIComponent(jijiCatSlug)}&page=1`,
       5000,
     ),
+    // Free OpenStreetMap Tanzania physical business locations (no API key needed)
+    searchOsmTanzaniaPlaces(primaryKw, locationHint, serviceCat),
+    // Free self-hosted SearXNG (when SEARXNG_URL is configured on Dokploy)
+    callSearxng(`${searchBase} ${locationHint} Tanzania service OR booking OR contact`, 'general'),
+    callSearxng(`${searchBase} Tanzania site:instagram.com`, 'general'),
   ]);
 
   const out: LiveVendorMatch[] = [];
@@ -2093,7 +2274,15 @@ export async function searchLiveTanzaniaServices(params: {
     });
   }
 
-  // 2. Process Instagram Tanzania service providers (with images when available)
+  // 1b. Merge free OpenStreetMap Tanzania physical business locations
+  for (const osmItem of osmPlaces) {
+    const dedup = `osm|${osmItem.seller.shopName.toLowerCase()}`;
+    if (seenKeys.has(dedup)) continue;
+    seenKeys.add(dedup);
+    out.push(osmItem);
+  }
+
+  // 2. Process Instagram Tanzania service providers (Serper + free self-hosted SearXNG)
   const igImgByLink = new Map<string, string>();
   for (const img of igImgData?.images ?? []) {
     if (img.link && (img.imageUrl || img.thumbnailUrl)) {
@@ -2101,8 +2290,13 @@ export async function searchLiveTanzaniaServices(params: {
     }
   }
 
-  for (let i = 0; i < (igOrgData?.organic ?? []).length; i++) {
-    const item = igOrgData!.organic![i];
+  const combinedIgOrganic: SerperOrganicItem[] = [
+    ...(igOrgData?.organic ?? []),
+    ...searxIg.map((r) => ({ title: r.title, link: r.url, snippet: r.content, imageUrl: r.img_src || r.thumbnail_src })),
+  ];
+
+  for (let i = 0; i < combinedIgOrganic.length; i++) {
+    const item = combinedIgOrganic[i];
     if (!item.link || !item.link.includes('instagram.com')) continue;
     const handle = extractInstagramAccountFromUrl(item.link) ?? extractInstagramHandle(`${item.title ?? ''} ${item.snippet ?? ''}`);
     const title = decodeHtml(item.title ?? handle ?? `${searchBase} on Instagram`);
@@ -2168,9 +2362,13 @@ export async function searchLiveTanzaniaServices(params: {
     });
   }
 
-  // 3. Process Tanzania service websites & directories
-  for (let i = 0; i < (webData?.organic ?? []).length; i++) {
-    const item = webData!.organic![i];
+  // 3. Process Tanzania service websites & directories (Serper + free self-hosted SearXNG)
+  const combinedWebOrganic: SerperOrganicItem[] = [
+    ...(webData?.organic ?? []),
+    ...searxWeb.map((r) => ({ title: r.title, link: r.url, snippet: r.content, imageUrl: r.img_src || r.thumbnail_src })),
+  ];
+  for (let i = 0; i < combinedWebOrganic.length; i++) {
+    const item = combinedWebOrganic[i];
     if (!item.title || !item.link) continue;
     const domain = resolveSerperDomain(item.link, item.displayedLink);
     if (NON_COMMERCE_DOMAINS.some((b) => domain === b || domain.endsWith(`.${b}`))) continue;

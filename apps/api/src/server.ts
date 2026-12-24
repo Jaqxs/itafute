@@ -21,6 +21,7 @@ import {
   buildSocialSearchLinks,
   computeRelevanceAndTier,
   detectProductFamily,
+  getSearchProvidersHealth,
   isBroadCategoryQuery,
   LIVE_SOURCES_LIST,
   searchLiveDarVendors,
@@ -194,6 +195,7 @@ export function createApiServer() {
           phase: 2,
           aiConfigured: isOpenAiEnabled(),
           storage: getStoreHealth(),
+          searchProviders: getSearchProvidersHealth(),
         });
       }
 
