@@ -1,0 +1,43 @@
+{
+  "expo": {
+    "name": "ITAFUTE",
+    "slug": "itafute-monorepo",
+    "version": "0.1.0",
+    "icon": "./apps/mobile/assets/icon.png",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "image": "./apps/mobile/assets/icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#FFFFFF"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "tz.co.itafute.app",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "tz.co.itafute.app",
+      "adaptiveIcon": {
+        "foregroundImage": "./apps/mobile/assets/icon.png",
+        "backgroundColor": "#FFFFFF"
+      }
+    },
+    "plugins": [
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow ITAFUTE to access your photos to find matching products in Dar es Salaam.",
+          "cameraPermission": "Allow ITAFUTE to use your camera to scan products."
+        }
+      ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "ce02f406-4bd6-49c4-9441-9b56b43fc154"
+      }
+    }
+  }
+}

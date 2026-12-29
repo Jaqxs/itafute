@@ -2,6 +2,7 @@
   "name": "itafute-monorepo",
   "version": "0.1.0",
   "private": true,
+  "main": "apps/mobile/index.ts",
   "description": "ITAFUTE – Intelligent Shopping & Product Discovery Platform (Dar es Salaam, Tanzania)",
   "workspaces": [
     "packages/shared",
@@ -30,5 +31,20 @@
     "eas:build:ios": "cd apps/mobile && npx eas-cli@latest build --platform ios --profile production",
     "eas:build:android": "cd apps/mobile && npx eas-cli@latest build --platform android --profile production",
     "eas:submit:ios": "cd apps/mobile && npx eas-cli@latest submit --platform ios --profile production"
+  },
+  "dependencies": {
+    "@expo/vector-icons": "^15.0.2",
+    "@itafute/shared": "*",
+    "expo": "~58.1.4",
+    "expo-image-picker": "~58.0.10",
+    "expo-status-bar": "~58.0.6",
+    "react": "19.3.1",
+    "react-native": "0.88.2",
+    "react-native-safe-area-context": "~5.11.1"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.25.2",
+    "@types/react": "~19.3.0",
+    "typescript": "~6.0.3"
   }
 }
