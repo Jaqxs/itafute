@@ -5,6 +5,22 @@ export function formatTzs(amount: number): string {
   return `TZS ${safe.toLocaleString('en-US')}`;
 }
 
+export function formatAmountInput(value: string | number | undefined | null): string {
+  if (value === undefined || value === null) return '';
+  const digits = String(value).replace(/[^\d]/g, '');
+  if (!digits) return '';
+  const cleaned = digits.replace(/^0+(?=\d)/, '');
+  return Number(cleaned).toLocaleString('en-US');
+}
+
+export function parseAmountInput(value: string | number | undefined | null): number {
+  if (value === undefined || value === null) return 0;
+  const digits = String(value).replace(/[^\d]/g, '');
+  if (!digits) return 0;
+  const parsed = Number(digits);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
 export function getTotalPriceTzs(basePriceTzs: number, deliveryFeeTzs = 0): number {
   return Math.max(0, basePriceTzs) + Math.max(0, deliveryFeeTzs);
 }

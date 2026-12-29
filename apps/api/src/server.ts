@@ -332,6 +332,18 @@ export function createApiServer() {
           .split(',')
           .map((b) => b.trim().toLowerCase())
           .filter(Boolean);
+        const followerKey = (url.searchParams.get('followerKey') ?? '').trim();
+        const followedShopIdsParam = (url.searchParams.get('followedShopIds') ?? '')
+          .split(',')
+          .map((id) => id.trim())
+          .filter(Boolean);
+
+        const followedSellerIds = new Set<string>(followedShopIdsParam);
+        if (followerKey) {
+          for (const f of shopFollows) {
+            if (f.followerKey === followerKey) followedSellerIds.add(f.sellerId);
+          }
+        }
 
         const parsedSearch = q ? parseHiiQuery(q) : null;
         const broadSearch = q ? isBroadCategoryQuery(q) : false;
@@ -428,7 +440,7 @@ export function createApiServer() {
           isServiceCategory(category);
         let liveMatched: LiveVendorMatch[] = [];
         let discoveredSocialAccounts: Awaited<ReturnType<typeof searchLiveDarVendorsBundle>>['discoveredSocialAccounts'] = [];
-        if ((q || isServiceCategory(category)) && (isServiceSearch || !registeredOnly || localMatched.length === 0)) {
+        if (!registeredOnly && (q || isServiceCategory(category)) && (isServiceSearch || localMatched.length === 0)) {
           const resolvedSvcCat =
             svcIntent.category || (isServiceCategory(category) ? category : undefined);
           const liveBundle = isServiceSearch
@@ -485,8 +497,10 @@ export function createApiServer() {
         return json(res, 200, {
           count: matched.length,
           results: matched,
-          sourcesSearched: LIVE_SOURCES_LIST,
-          socialLinks: q ? buildSocialSearchLinks(q, [], [], discoveredSocialAccounts) : [],
+          sourcesSearched: registeredOnly
+            ? ['ITAFUTE Sellers, Services & Creators']
+            : LIVE_SOURCES_LIST,
+          socialLinks: !registeredOnly && q ? buildSocialSearchLinks(q, [], [], discoveredSocialAccounts) : [],
         });
       }
 
@@ -1004,6 +1018,98 @@ export function createApiServer() {
         return json(res, 200, { listings: filtered });
       }
 
+      // Product Detail Recommended Products:
+      // Priority 1: Matching/similar products from the SAME shop
+      // Priority 2: Matching products from OTHER shops sharing the same criteria
+      if (req.method === 'GET' && /^\/api\/v1\/listings\/[^/]+\/recommended$/.test(path)) {
+        const listingId = decodeURIComponent(path.split('/')[4]);
+        const target = listings.find((l) => l.id === listingId);
+
+        const targetTitle = (target?.title ?? url.searchParams.get('title') ?? '').trim();
+        const targetCategory = (target?.categoryId ?? url.searchParams.get('categoryId') ?? '').trim().toLowerCase();
+        const targetSellerId = (target?.sellerId ?? url.searchParams.get('sellerId') ?? '').trim();
+        const targetBrand = (target?.brand ?? url.searchParams.get('brand') ?? '').trim().toLowerCase();
+        const targetVertical = target?.vertical ?? 'product';
+        const targetGroup = target?.canonicalGroupId?.trim();
+        const targetPrice = target?.basePriceTzs ?? Number(url.searchParams.get('basePriceTzs') ?? 0);
+        const targetColors = new Set((target?.colors ?? []).map((c) => c.toLowerCase()));
+        const targetSizes = new Set((target?.sizes ?? []).map((s) => s.toLowerCase()));
+
+        const STOP_WORDS = new Set([
+          'the', 'and', 'for', 'with', 'from', 'new', 'original', 'best', 'quality', 'size', 'color',
+        ]);
+        const tokenize = (text: string): Set<string> =>
+          new Set(
+            text
+              .toLowerCase()
+              .replace(/[^a-z0-9\s]/g, ' ')
+              .split(/\s+/)
+              .filter((w) => w.length >= 3 && !STOP_WORDS.has(w)),
+          );
+        const targetTokens = tokenize(`${targetTitle} ${target?.description ?? ''}`);
+
+        const scoreCandidate = (cand: ProductListing): number => {
+          let score = 0;
+          if (targetGroup && cand.canonicalGroupId === targetGroup) score += 50;
+          if (targetCategory && cand.categoryId.toLowerCase() === targetCategory) score += 35;
+          if (targetBrand && cand.brand && cand.brand.toLowerCase() === targetBrand) score += 22;
+
+          const candTokens = tokenize(`${cand.title} ${cand.description}`);
+          let sharedTokens = 0;
+          for (const tok of targetTokens) {
+            if (candTokens.has(tok)) sharedTokens += 1;
+          }
+          score += Math.min(40, sharedTokens * 12);
+
+          let sharedAttr = 0;
+          for (const c of cand.colors) {
+            if (targetColors.has(c.toLowerCase())) sharedAttr += 1;
+          }
+          for (const s of cand.sizes) {
+            if (targetSizes.has(s.toLowerCase())) sharedAttr += 1;
+          }
+          score += Math.min(16, sharedAttr * 8);
+
+          if (targetPrice > 0 && cand.basePriceTzs > 0) {
+            const ratio = Math.abs(cand.basePriceTzs - targetPrice) / targetPrice;
+            if (ratio <= 0.4) score += 10;
+          }
+          return score;
+        };
+
+        const sameShopScored: Array<{ item: DiscoveryListingItem; score: number }> = [];
+        const otherShopsScored: Array<{ item: DiscoveryListingItem; score: number }> = [];
+
+        for (const cand of listings) {
+          if (cand.id === listingId) continue;
+          if (cand.status !== 'active' || cand.stockQty <= 0) continue;
+          if ((cand.vertical ?? 'product') !== targetVertical) continue;
+
+          const seller = sellers.find((s) => s.id === cand.sellerId);
+          if (!seller || seller.verificationStatus === 'suspended') continue;
+
+          const criteriaScore = scoreCandidate(cand);
+          if (cand.sellerId === targetSellerId && targetSellerId) {
+            // Priority 1: Same shop — matching criteria rank highest, followed by other products in this shop
+            sameShopScored.push({ item: { listing: cand, seller }, score: criteriaScore });
+          } else {
+            // Priority 2: Other shops — must match at least one criterion (category, brand, group, or keyword)
+            if (criteriaScore >= 24) {
+              otherShopsScored.push({ item: { listing: cand, seller }, score: criteriaScore });
+            }
+          }
+        }
+
+        sameShopScored.sort((a, b) => b.score - a.score);
+        otherShopsScored.sort((a, b) => b.score - a.score);
+
+        const sameShop = sameShopScored.slice(0, 8).map((x) => x.item);
+        const otherShops = otherShopsScored.slice(0, 12).map((x) => x.item);
+        const recommended = [...sameShop, ...otherShops].slice(0, 16);
+
+        return json(res, 200, { sameShop, otherShops, recommended });
+      }
+
       if (req.method === 'POST' && path === '/api/v1/listings') {
         const body = await readBody<Partial<ProductListing>>(req);
         if (!body.sellerId || !body.title || typeof body.basePriceTzs !== 'number') {
@@ -1212,6 +1318,18 @@ export function createApiServer() {
           .split(',')
           .map((b) => b.trim().toLowerCase())
           .filter(Boolean);
+        const followerKey = (url.searchParams.get('followerKey') ?? '').trim();
+        const followedShopIdsParam = (url.searchParams.get('followedShopIds') ?? '')
+          .split(',')
+          .map((id) => id.trim())
+          .filter(Boolean);
+
+        const followedSellerIds = new Set<string>(followedShopIdsParam);
+        if (followerKey) {
+          for (const f of shopFollows) {
+            if (f.followerKey === followerKey) followedSellerIds.add(f.sellerId);
+          }
+        }
 
         const connectedSellerIds = new Set(
           instagramConnections
@@ -1301,7 +1419,7 @@ export function createApiServer() {
           limit: nonSponsored.length || 12,
         });
 
-        const personalizedCandidates = rankAndDiversifyFeed(nonSponsored, {
+        const personalizedRaw = rankAndDiversifyFeed(nonSponsored, {
           district: district || undefined,
           recentCategories,
           recentQueries,
@@ -1309,6 +1427,14 @@ export function createApiServer() {
           maxPerShop: 2,
           limit: nonSponsored.length || 12,
         });
+
+        const personalizedCandidates =
+          followedSellerIds.size > 0
+            ? [
+                ...personalizedRaw.filter((i) => followedSellerIds.has(i.seller.id)),
+                ...personalizedRaw.filter((i) => !followedSellerIds.has(i.seller.id)),
+              ]
+            : personalizedRaw;
 
         const byCatCandidates = (cats: string[]) =>
           rankAndDiversifyFeed(

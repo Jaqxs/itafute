@@ -50,8 +50,8 @@ function getSourceMeta(
     return {
       label: isTz ? cleanDomain || 'Official .co.tz' : cleanDomain || 'Website',
       icon: 'globe-outline',
-      color: '#1D4ED8',
-      bg: '#EFF6FF',
+      color: '#D24400',
+      bg: '#FFF4EE',
       cta: sw ? 'Tovuti' : 'Website',
     };
   }
@@ -67,8 +67,8 @@ function getSourceMeta(
   return {
     label: sw ? 'ITAFUTE Rasmi' : 'ITAFUTE Studio',
     icon: 'shield-checkmark',
-    color: '#1D4ED8',
-    bg: '#EFF6FF',
+    color: '#D24400',
+    bg: '#FFF4EE',
     cta: sw ? 'Weka Miadi' : 'Details',
   };
 }
@@ -83,6 +83,8 @@ function getInitials(name: string): string {
 
 function formatLocationMode(mode?: string, sw = false): string | null {
   if (mode === 'mobile_home') return sw ? 'Huduma Nyumbani' : 'Home / On-Site';
+  if (mode === 'by_appointment') return sw ? 'Kwa Miadi' : 'By Appointment';
+  if (mode === 'project_based') return sw ? 'Kwa Mradi' : 'Project-Based';
   if (mode === 'online') return sw ? 'Mtandaoni' : 'Online / Remote';
   if (mode === 'in_studio') return sw ? 'Studio / Ofisini' : 'Studio & On-Site';
   return null;

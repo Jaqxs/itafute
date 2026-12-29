@@ -2263,4 +2263,122 @@ describe('ITAFUTE API v1 Endpoints', () => {
     assert.equal(cancelCrtBkg.status, 200);
     assert.equal((await cancelCrtBkg.json()).booking.status, 'cancelled');
   });
+
+  it('ranks Product Detail recommended products with Priority 1 (same shop) before Priority 2 (other shops matching criteria)', async () => {
+    const s1 = (
+      await (
+        await fetch(`${baseUrl}/api/v1/sellers`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            shopName: 'Kariakoo Leather Studio',
+            businessType: 'product',
+            district: 'Ilala',
+            whatsappNumber: '+255712100100',
+          }),
+        })
+      ).json()
+    ).seller;
+
+    const s2 = (
+      await (
+        await fetch(`${baseUrl}/api/v1/sellers`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            shopName: 'Sinza Shoe Palace',
+            businessType: 'product',
+            district: 'Kinondoni',
+            whatsappNumber: '+255712200200',
+          }),
+        })
+      ).json()
+    ).seller;
+
+    const mainProd = (
+      await (
+        await fetch(`${baseUrl}/api/v1/listings`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sellerId: s1.id,
+            title: 'Clarks Brown Leather Loafers',
+            categoryId: 'shoes',
+            brand: 'Clarks',
+            basePriceTzs: 120000,
+            stockQty: 5,
+            colors: ['brown'],
+          }),
+        })
+      ).json()
+    ).listing;
+
+    const sameShopMatch = (
+      await (
+        await fetch(`${baseUrl}/api/v1/listings`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sellerId: s1.id,
+            title: 'Clarks Black Leather Oxford Shoes',
+            categoryId: 'shoes',
+            brand: 'Clarks',
+            basePriceTzs: 130000,
+            stockQty: 4,
+          }),
+        })
+      ).json()
+    ).listing;
+
+    const otherShopMatch = (
+      await (
+        await fetch(`${baseUrl}/api/v1/listings`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sellerId: s2.id,
+            title: 'Classic Brown Leather Loafers',
+            categoryId: 'shoes',
+            brand: 'Clarks',
+            basePriceTzs: 125000,
+            stockQty: 3,
+            colors: ['brown'],
+          }),
+        })
+      ).json()
+    ).listing;
+
+    const unrelatedProd = (
+      await (
+        await fetch(`${baseUrl}/api/v1/listings`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sellerId: s2.id,
+            title: 'Samsung 45W Fast Charger',
+            categoryId: 'electronics',
+            brand: 'Samsung',
+            basePriceTzs: 45000,
+            stockQty: 10,
+          }),
+        })
+      ).json()
+    ).listing;
+
+    const recRes = await fetch(`${baseUrl}/api/v1/listings/${mainProd.id}/recommended`);
+    assert.equal(recRes.status, 200);
+    const rec = await recRes.json();
+
+    assert.ok(rec.sameShop.some((r: { listing: { id: string } }) => r.listing.id === sameShopMatch.id));
+    assert.ok(rec.otherShops.some((r: { listing: { id: string } }) => r.listing.id === otherShopMatch.id));
+    assert.ok(
+      !rec.recommended.some((r: { listing: { id: string } }) => r.listing.id === unrelatedProd.id),
+      'Unrelated electronics must not appear in shoe recommendations',
+    );
+    assert.equal(
+      rec.recommended[0].listing.sellerId,
+      s1.id,
+      'Priority 1 (same shop) must come before other shops',
+    );
+  });
 });

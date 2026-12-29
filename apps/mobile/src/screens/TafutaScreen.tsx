@@ -115,7 +115,7 @@ const styles = StyleSheet.create({
     borderRadius: 11,
   },
   switcherBtnActive: {
-    backgroundColor: '#1D4ED8',
+    backgroundColor: '#D24400',
   },
   switcherText: {
     fontSize: 13,

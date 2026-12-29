@@ -27,6 +27,7 @@ import {
   type SellerProfile,
 } from '@itafute/shared';
 import { creatorApi, type EnrichedCampaign } from '../api/creatorClient';
+import { formatAmountInput } from '../utils/format';
 import { CreatorProfileModal } from '../components/CreatorProfileModal';
 import { formatTzs } from '../utils/format';
 
@@ -147,7 +148,7 @@ export function CreatorsStudioScreen({
   const [campDurationDays, setCampDurationDays] = useState(7);
   const [uploadingRefVideo, setUploadingRefVideo] = useState(false);
   const [checkedInstructions, setCheckedInstructions] = useState<string[]>(DEFAULT_INSTRUCTIONS);
-  const [campBudgetText, setCampBudgetText] = useState('500000');
+  const [campBudgetText, setCampBudgetText] = useState('500,000');
   const [campCreatorsCount, setCampCreatorsCount] = useState(3);
   const [campPaymentMethod, setCampPaymentMethod] = useState<PaymentMethod>('mpesa');
   const [createdCampaignId, setCreatedCampaignId] = useState<string | null>(null);
@@ -803,7 +804,7 @@ export function CreatorsStudioScreen({
                         style={[styles.inviteBtn, isSelected && styles.inviteBtnSelected]}
                         onPress={() => {
                           setInviteCreatorTarget(creator);
-                          setInviteFeeText(String(creator.startingPriceTzs));
+                          setInviteFeeText(formatAmountInput(creator.startingPriceTzs));
                         }}
                       >
                         <Ionicons name="paper-plane-outline" size={15} color="#FFFFFF" />
@@ -961,7 +962,7 @@ export function CreatorsStudioScreen({
                       <TextInput
                         style={styles.textInput}
                         value={campBudgetText}
-                        onChangeText={setCampBudgetText}
+                        onChangeText={(v) => setCampBudgetText(formatAmountInput(v))}
                         keyboardType="numeric"
                       />
                     </View>
@@ -1494,7 +1495,7 @@ export function CreatorsStudioScreen({
           setActiveProfile(null);
           if (campaigns.length > 0) {
             setInviteCreatorTarget(target);
-            setInviteFeeText(String(selectedPriceTzs ?? target.startingPriceTzs));
+            setInviteFeeText(formatAmountInput(selectedPriceTzs ?? target.startingPriceTzs));
           } else {
             if (!selectedCreatorIds.includes(target.id)) {
               setSelectedCreatorIds((prev) => [...prev, target.id]);
@@ -1538,7 +1539,7 @@ export function CreatorsStudioScreen({
               <TextInput
                 style={styles.textInput}
                 value={inviteFeeText}
-                onChangeText={setInviteFeeText}
+                onChangeText={(v) => setInviteFeeText(formatAmountInput(v))}
                 keyboardType="numeric"
               />
 

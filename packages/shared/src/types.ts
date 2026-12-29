@@ -5,7 +5,12 @@ export type VerificationStatus = 'pending' | 'verified' | 'suspended';
 
 export type SellerBusinessType = 'product' | 'service';
 export type ServicePricingModel = 'fixed' | 'starting_from' | 'hourly' | 'daily';
-export type ServiceLocationMode = 'in_studio' | 'mobile_home' | 'online';
+export type ServiceLocationMode =
+  | 'in_studio'
+  | 'mobile_home'
+  | 'online'
+  | 'by_appointment'
+  | 'project_based';
 
 export interface ShopWorker {
   id: string;
@@ -15,7 +20,13 @@ export interface ShopWorker {
 }
 
 export type SellerCoverageScope = 'ward' | 'district' | 'region' | 'nationwide';
-export type SellerWorkLocationType = 'fixed_location' | 'travels_to_customer' | 'both';
+export type SellerWorkLocationType =
+  | 'fixed_location'
+  | 'travels_to_customer'
+  | 'both'
+  | 'by_appointment'
+  | 'project_based'
+  | 'online_remote';
 
 export interface SellerProfile {
   id: string;
@@ -41,6 +52,8 @@ export interface SellerProfile {
   startingPriceTzs?: number;
   availabilityStatus?: 'available' | 'busy';
   availabilityHours?: string;
+  yearsExperience?: number;
+  notableClients?: string[];
   portfolioImageUrls?: string[];
   verificationStatus: VerificationStatus;
   credentialLicenseNumber?: string; // Regulated healthcare / professional license #

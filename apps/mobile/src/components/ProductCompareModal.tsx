@@ -1,15 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
   Modal,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { getCategoryLabel, I18N_STRINGS, type LanguageCode } from '@itafute/shared';
 import { itafuteApi, type ListingWithSeller, type PaymentStatusResponse } from '../api/client';
@@ -30,6 +30,7 @@ interface ProductCompareModalProps {
   onAddToCart?: (offer: ListingWithSeller) => void;
   onBookService?: (offer: ListingWithSeller) => void;
   onOpenShop?: (sellerId: string) => void;
+  onSelectProduct?: (nextItem: ListingWithSeller) => void;
 }
 
 export function ProductCompareModal({
@@ -41,18 +42,24 @@ export function ProductCompareModal({
   onAddToCart,
   onBookService,
   onOpenShop,
+  onSelectProduct,
 }: ProductCompareModalProps) {
   const t = I18N_STRINGS[lang];
   const [offers, setOffers] = useState<ListingWithSeller[]>([]);
+  const [recommendedSameShop, setRecommendedSameShop] = useState<ListingWithSeller[]>([]);
+  const [recommendedOtherShops, setRecommendedOtherShops] = useState<ListingWithSeller[]>([]);
   const [loading, setLoading] = useState(false);
   const [paymentInfo, setPaymentInfo] = useState<PaymentStatusResponse | null>(null);
   const [imgFailed, setImgFailed] = useState(false);
   const [selectedImgIdx, setSelectedImgIdx] = useState(0);
   const [addedListingId, setAddedListingId] = useState<string | null>(null);
+  const [recLoading, setRecLoading] = useState(false);
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
   useEffect(() => {
     setImgFailed(false);
     setSelectedImgIdx(0);
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
   }, [item?.listing.id]);
 
   useEffect(() => {
@@ -83,6 +90,73 @@ export function ProductCompareModal({
       } catch {
         // Ignore offline payment status
       }
+
+      setRecLoading(true);
+      try {
+        const rec = await itafuteApi.getRecommendedProducts(item.listing.id, {
+          title: item.listing.title,
+          categoryId: item.listing.categoryId,
+          sellerId: item.seller.id,
+          brand: item.listing.brand,
+          basePriceTzs: item.listing.basePriceTzs,
+        });
+        if (!cancelled && (rec.sameShop.length > 0 || rec.otherShops.length > 0)) {
+          setRecommendedSameShop(rec.sameShop);
+          setRecommendedOtherShops(rec.otherShops);
+          setRecLoading(false);
+          return;
+        }
+      } catch {
+        // Fall through to client-side fallback using existing endpoints
+      }
+
+      try {
+        const [shopListRes, catSearchRes] = await Promise.all([
+          item.seller.id && !item.seller.id.startsWith('idx-')
+            ? itafuteApi.listSellerListings(item.seller.id).catch(() => ({ listings: [] }))
+            : Promise.resolve({ listings: [] }),
+          itafuteApi
+            .searchListings({
+              category: item.listing.categoryId || undefined,
+              q: item.listing.categoryId ? undefined : item.listing.title.split(' ').slice(0, 2).join(' '),
+              registeredOnly: true,
+            })
+            .catch(() => ({ results: [] as ListingWithSeller[] })),
+        ]);
+        if (!cancelled) {
+          const sameShopFallback: ListingWithSeller[] = shopListRes.listings
+            .filter(
+              (l) =>
+                l.id !== item.listing.id &&
+                l.status === 'active' &&
+                l.stockQty > 0 &&
+                (l.vertical ?? 'product') === (item.listing.vertical ?? 'product'),
+            )
+            .slice(0, 8)
+            .map((l) => ({ listing: l, seller: item.seller }));
+
+          const sameIds = new Set(sameShopFallback.map((x) => x.listing.id));
+          const otherShopsFallback = catSearchRes.results
+            .filter(
+              (r) =>
+                r.listing.id !== item.listing.id &&
+                r.seller.id !== item.seller.id &&
+                !sameIds.has(r.listing.id) &&
+                r.listing.stockQty > 0,
+            )
+            .slice(0, 12);
+
+          setRecommendedSameShop(sameShopFallback);
+          setRecommendedOtherShops(otherShopsFallback);
+        }
+      } catch {
+        if (!cancelled) {
+          setRecommendedSameShop([]);
+          setRecommendedOtherShops([]);
+        }
+      } finally {
+        if (!cancelled) setRecLoading(false);
+      }
     };
 
     load();
@@ -101,23 +175,35 @@ export function ProductCompareModal({
     const total = getTotalPriceTzs(o.listing.basePriceTzs, o.listing.deliveryFeeTzs);
     return total < min ? total : min;
   }, Number.POSITIVE_INFINITY);
+  const primaryOffer = offers[0] ?? item;
+  const primaryIsRegistered = !primaryOffer.seller.id.startsWith('idx-');
+
+  function triggerAddToCart(offerToAdd: ListingWithSeller) {
+    if (!onAddToCart) return;
+    onAddToCart(offerToAdd);
+    setAddedListingId(offerToAdd.listing.id);
+    setTimeout(() => {
+      setAddedListingId((curr) => (curr === offerToAdd.listing.id ? null : curr));
+    }, 1500);
+  }
 
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-      <SafeAreaView style={styles.container}>
-        {/* Quiet Modal Header */}
+    <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
+      <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+        {/* Quiet Full-Page Header */}
         <View style={styles.header}>
-          <Text style={styles.headerTitle}>
+          <TouchableOpacity onPress={onClose} style={styles.closeBtn} activeOpacity={0.75}>
+            <Ionicons name="chevron-back" size={22} color={TOKENS.color.textPrimary} />
+          </TouchableOpacity>
+          <Text style={styles.headerTitle} numberOfLines={1}>
             {isServiceItem
               ? lang === 'sw' ? 'Maelezo ya Huduma' : 'Service Provider Details'
               : t.productDetailTitle}
           </Text>
-          <TouchableOpacity onPress={onClose} style={styles.closeBtn} activeOpacity={0.75}>
-            <Ionicons name="close" size={20} color={TOKENS.color.textPrimary} />
-          </TouchableOpacity>
+          <View style={{ width: 36 }} />
         </View>
 
-        <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+        <ScrollView ref={scrollRef} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
           {/* Unobstructed Product Photo Gallery */}
           <View style={styles.mediaCard}>
             {heroImage && !imgFailed ? (
@@ -225,12 +311,14 @@ export function ProductCompareModal({
             ) : null}
           </View>
 
-          {/* Price Comparison Ledger / Service Booking Card */}
+          {/* Shop & Pricing / Service Booking Section */}
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>
               {isServiceItem
                 ? lang === 'sw' ? 'Jinsi ya Kuwasiliana & Kuweka Miadi' : 'Provider Contact & Booking'
-                : t.comparePrices}
+                : offers.length > 1
+                  ? lang === 'sw' ? 'Chagua Duka & Bei' : 'Available Shops & Pricing'
+                  : lang === 'sw' ? 'Duka & Bei' : 'Shop & Pricing'}
             </Text>
             {!isServiceItem ? (
               <Text style={styles.sectionCount}>
@@ -288,22 +376,6 @@ export function ProductCompareModal({
                         ) : null}
                       </View>
 
-                      {/* Read-only Social & Contact Details (stays inside ITAFUTE) */}
-                      {(offer.seller.whatsappNumber || offer.seller.instagramHandle) ? (
-                        <View style={{ gap: 4, paddingVertical: 8, paddingHorizontal: 10, borderRadius: 10, backgroundColor: '#F7F7F7' }}>
-                          {offer.seller.whatsappNumber ? (
-                            <Text style={{ fontSize: 12.5, color: '#374151' }}>
-                              WhatsApp / Phone: {offer.seller.whatsappNumber}
-                            </Text>
-                          ) : null}
-                          {offer.seller.instagramHandle ? (
-                            <Text style={{ fontSize: 12.5, color: '#374151' }}>
-                              Instagram: {offer.seller.instagramHandle}
-                            </Text>
-                          ) : null}
-                        </View>
-                      ) : null}
-
                       <View style={styles.actionsBlock}>
                         <TouchableOpacity
                           style={styles.buyBtn}
@@ -341,7 +413,7 @@ export function ProductCompareModal({
                     key={offer.listing.id}
                     style={[styles.offerCard, isLowestTotal && styles.offerCardWinning]}
                   >
-                    {/* Shop Header */}
+                    {/* Shop Header + Direct Storefront Pill */}
                     <View style={styles.shopHeader}>
                       <TouchableOpacity
                         style={styles.shopNameRow}
@@ -350,24 +422,44 @@ export function ProductCompareModal({
                           onClose();
                           onOpenShop?.(offer.seller.id);
                         }}
-                        activeOpacity={0.7}
+                        activeOpacity={0.75}
                       >
                         {offer.seller.verificationStatus === 'verified' ? (
-                          <View style={[styles.verifiedDot, { backgroundColor: TOKENS.color.positive }]} />
+                          <Ionicons name="checkmark-circle" size={16} color="#1D4ED8" />
                         ) : null}
                         <Text style={styles.shopName} numberOfLines={1}>
                           {offer.seller.shopName}
                         </Text>
-                        {onOpenShop && isRegisteredSeller ? (
-                          <Ionicons name="chevron-forward" size={14} color={TOKENS.color.textMuted} />
+                        {isLowestTotal ? (
+                          <View style={styles.bestPriceBadge}>
+                            <Text style={styles.bestPriceText}>
+                              {lang === 'sw' ? 'Bei Nafuu' : 'Best Price'}
+                            </Text>
+                          </View>
                         ) : null}
                       </TouchableOpacity>
-                      {isLowestTotal ? <Text style={styles.lowestLabel}>{t.lowestTotal}</Text> : null}
+
+                      {onOpenShop && isRegisteredSeller ? (
+                        <TouchableOpacity
+                          style={styles.visitShopPill}
+                          onPress={() => {
+                            onClose();
+                            onOpenShop(offer.seller.id);
+                          }}
+                          activeOpacity={0.8}
+                        >
+                          <Ionicons name="storefront-outline" size={13} color="#111827" />
+                          <Text style={styles.visitShopPillText}>
+                            {lang === 'sw' ? 'Duka' : 'Visit Shop'}
+                          </Text>
+                          <Ionicons name="chevron-forward" size={12} color="#6B7280" />
+                        </TouchableOpacity>
+                      ) : null}
                     </View>
 
                     <Text style={styles.shopMeta}>
                       {offer.seller.ward ? `${offer.seller.ward}, ` : ''}
-                      {offer.seller.district} · {offer.seller.ratingAvg.toFixed(1)} · {offer.listing.stockQty}{' '}
+                      {offer.seller.district} · ★ {offer.seller.ratingAvg.toFixed(1)} · {offer.listing.stockQty}{' '}
                       {t.inStock}
                     </Text>
 
@@ -395,88 +487,56 @@ export function ProductCompareModal({
                       </Text>
                     ) : null}
 
-                    {/* Actions: In-App Direct Checkout & Visit Seller Shop (no external social redirects) */}
-                    {(offer.seller.whatsappNumber || offer.seller.instagramHandle) ? (
-                      <View style={{ gap: 4, paddingVertical: 8, paddingHorizontal: 10, borderRadius: 10, backgroundColor: '#F7F7F7' }}>
-                        {offer.seller.whatsappNumber ? (
-                          <Text style={{ fontSize: 12.5, color: '#374151' }}>
-                            WhatsApp / Phone: {offer.seller.whatsappNumber}
-                          </Text>
-                        ) : null}
-                        {offer.seller.instagramHandle ? (
-                          <Text style={{ fontSize: 12.5, color: '#374151' }}>
-                            Instagram: {offer.seller.instagramHandle}
-                          </Text>
-                        ) : null}
-                      </View>
-                    ) : null}
-
-                    <View style={styles.actionsBlock}>
-                      <TouchableOpacity
-                        style={styles.buyBtn}
-                        onPress={() => onCheckoutOffer(offer)}
-                        activeOpacity={0.8}
-                      >
-                        <Text style={styles.buyBtnText}>
-                          {t.buyNow} · {formatTzs(total)}
-                        </Text>
-                      </TouchableOpacity>
-
+                    {/* Clean Split Action Row: Add to Bag + Buy Now */}
+                    <View style={styles.splitActionRow}>
                       {onAddToCart && offer.listing.stockQty > 0 ? (
                         <TouchableOpacity
                           style={[
-                            styles.secondaryBtn,
-                            addedListingId === offer.listing.id && {
-                              borderColor: '#059669',
-                              backgroundColor: '#ECFDF5',
-                            },
+                            styles.bagBtn,
+                            addedListingId === offer.listing.id && styles.bagBtnAdded,
                           ]}
-                          onPress={() => {
-                            onAddToCart(offer);
-                            setAddedListingId(offer.listing.id);
-                            setTimeout(() => {
-                              setAddedListingId((curr) => (curr === offer.listing.id ? null : curr));
-                            }, 1500);
-                          }}
-                          activeOpacity={0.8}
+                          onPress={() => triggerAddToCart(offer)}
+                          activeOpacity={0.82}
                         >
                           <Ionicons
                             name={addedListingId === offer.listing.id ? 'checkmark-circle' : 'bag-add-outline'}
-                            size={16}
-                            color={addedListingId === offer.listing.id ? '#059669' : TOKENS.color.textPrimary}
+                            size={17}
+                            color={addedListingId === offer.listing.id ? '#059669' : '#111827'}
                           />
                           <Text
                             style={[
-                              styles.secondaryBtnText,
-                              addedListingId === offer.listing.id && { color: '#059669', fontWeight: '600' },
+                              styles.bagBtnText,
+                              addedListingId === offer.listing.id && styles.bagBtnTextAdded,
                             ]}
                           >
                             {addedListingId === offer.listing.id
                               ? lang === 'sw'
-                                ? 'Imeongezwa Kikapuni ✓'
-                                : 'Added to Bag ✓'
+                                ? 'Imeongezwa'
+                                : 'Added ✓'
                               : lang === 'sw'
-                                ? 'Weka Kikapuni'
+                                ? 'Kikapuni'
                                 : 'Add to Bag'}
                           </Text>
                         </TouchableOpacity>
                       ) : null}
 
-                      {onOpenShop && isRegisteredSeller ? (
-                        <TouchableOpacity
-                          style={styles.secondaryBtn}
-                          onPress={() => {
-                            onClose();
-                            onOpenShop(offer.seller.id);
-                          }}
-                          activeOpacity={0.8}
-                        >
-                          <Ionicons name="storefront-outline" size={16} color={TOKENS.color.textPrimary} />
-                          <Text style={styles.secondaryBtnText}>
-                            {lang === 'sw' ? `Nunua Dukani · ${offer.seller.shopName}` : `Shop ${offer.seller.shopName}`}
-                          </Text>
-                        </TouchableOpacity>
-                      ) : null}
+                      <TouchableOpacity
+                        style={[
+                          styles.buyNowBtn,
+                          offer.listing.stockQty <= 0 && { opacity: 0.45 },
+                        ]}
+                        disabled={offer.listing.stockQty <= 0}
+                        onPress={() => onCheckoutOffer(offer)}
+                        activeOpacity={0.86}
+                      >
+                        <Text style={styles.buyNowBtnText}>
+                          {offer.listing.stockQty <= 0
+                            ? lang === 'sw'
+                              ? 'Imeisha'
+                              : 'Out of Stock'
+                            : `${t.buyNow} · ${formatTzs(total)}`}
+                        </Text>
+                      </TouchableOpacity>
                     </View>
                   </View>
                 );
@@ -484,12 +544,136 @@ export function ProductCompareModal({
             </View>
           )}
 
+          {/* Recommended Products: Priority 1 (Same Shop) -> Priority 2 (Other Shops Matching Criteria) */}
+          {(recLoading || recommendedSameShop.length > 0 || recommendedOtherShops.length > 0) ? (
+            <View style={styles.recSection}>
+              <View style={styles.sectionHeader}>
+                <Text style={styles.sectionTitle}>
+                  {lang === 'sw' ? 'Bidhaa Zinazopendekezwa' : 'Recommended Products'}
+                </Text>
+                {!recLoading ? (
+                  <Text style={styles.sectionCount}>
+                    {recommendedSameShop.length + recommendedOtherShops.length}
+                  </Text>
+                ) : null}
+              </View>
+
+              {recLoading ? (
+                <ActivityIndicator size="small" color={TOKENS.color.accent} style={{ marginVertical: 12 }} />
+              ) : (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.recRow}
+                >
+                {[
+                  ...recommendedSameShop.map((r) => ({ item: r, isSameShop: true })),
+                  ...recommendedOtherShops.map((r) => ({ item: r, isSameShop: false })),
+                ].map(({ item: rec, isSameShop }) => {
+                  const thumb = rec.listing.imageUrls[0] || rec.listing.videoThumbnailUrl;
+                  return (
+                    <TouchableOpacity
+                      key={`rec-${rec.listing.id}`}
+                      style={styles.recCard}
+                      onPress={() => {
+                        if (onSelectProduct) {
+                          onSelectProduct(rec);
+                        } else {
+                          onCheckoutOffer(rec);
+                        }
+                      }}
+                      activeOpacity={0.85}
+                    >
+                      <View style={styles.recImgWrap}>
+                        {thumb ? (
+                          <Image source={{ uri: thumb }} style={styles.recImg} resizeMode="cover" />
+                        ) : (
+                          <View style={styles.recImgFallback}>
+                            <Ionicons name="cube-outline" size={20} color="#9CA3AF" />
+                          </View>
+                        )}
+                        <View
+                          style={[
+                            styles.recSourceBadge,
+                            isSameShop ? styles.recSourceSame : styles.recSourceOther,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.recSourceText,
+                              isSameShop && { color: '#FFFFFF' },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {isSameShop
+                              ? lang === 'sw'
+                                ? 'Duka Hili'
+                                : 'Same Shop'
+                              : rec.seller.shopName}
+                          </Text>
+                        </View>
+                      </View>
+
+                      <View style={styles.recBody}>
+                        <Text style={styles.recTitle} numberOfLines={2}>
+                          {rec.listing.title}
+                        </Text>
+                        <Text style={styles.recShop} numberOfLines={1}>
+                          {rec.seller.shopName} · ★ {rec.seller.ratingAvg.toFixed(1)}
+                        </Text>
+                        <Text style={styles.recPrice}>
+                          {formatTzs(rec.listing.basePriceTzs)}
+                        </Text>
+                      </View>
+                    </TouchableOpacity>
+                  );
+                })}
+                </ScrollView>
+              )}
+            </View>
+          ) : null}
+
           {/* Quiet Phase 2 Note */}
           <View style={styles.phase2Box}>
             <Text style={styles.phase2Title}>{t.phase2Title}</Text>
             <Text style={styles.phase2Desc}>{paymentInfo?.message ?? t.phase2Desc}</Text>
           </View>
         </ScrollView>
+
+        {/* Bottom Trust & Storefront Bar */}
+        {!isServiceItem ? (
+          <View style={styles.stickyBar}>
+            <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 9 }}>
+              <View style={styles.shieldCircle}>
+                <Ionicons name="shield-checkmark-outline" size={17} color="#059669" />
+              </View>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={styles.stickyTrustTitle} numberOfLines={1}>
+                  {lang === 'sw' ? 'Ulinzi wa Mnunuzi' : 'ITAFUTE Buyer Protection'}
+                </Text>
+                <Text style={styles.stickySub} numberOfLines={1}>
+                  {primaryOffer.seller.shopName} · {primaryOffer.seller.district}
+                </Text>
+              </View>
+            </View>
+
+            {onOpenShop && primaryIsRegistered ? (
+              <TouchableOpacity
+                style={styles.stickyShopBtn}
+                onPress={() => {
+                  onClose();
+                  onOpenShop(primaryOffer.seller.id);
+                }}
+                activeOpacity={0.86}
+              >
+                <Ionicons name="storefront-outline" size={15} color="#FFFFFF" />
+                <Text style={styles.stickyBuyText}>
+                  {lang === 'sw' ? 'Tembelea Duka' : 'Visit Shop'}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        ) : null}
       </SafeAreaView>
     </Modal>
   );
@@ -825,5 +1009,208 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 18,
     color: TOKENS.color.textSecondary,
+  },
+  bestPriceBadge: {
+    backgroundColor: '#ECFDF5',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  bestPriceText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: '#059669',
+  },
+  visitShopPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+  },
+  visitShopPillText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#111827',
+  },
+  contactStrip: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    paddingVertical: 7,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    backgroundColor: '#F7F7F7',
+  },
+  contactItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  contactText: {
+    fontSize: 12,
+    color: '#4B5563',
+  },
+  splitActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 2,
+  },
+  bagBtn: {
+    flex: 1,
+    height: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#D1D5DB',
+    backgroundColor: '#FFFFFF',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  bagBtnAdded: {
+    borderColor: '#059669',
+    backgroundColor: '#ECFDF5',
+  },
+  bagBtnText: {
+    fontSize: 13.5,
+    fontWeight: '600',
+    color: '#111827',
+  },
+  bagBtnTextAdded: {
+    color: '#059669',
+  },
+  buyNowBtn: {
+    flex: 1.35,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: '#111827',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+  },
+  buyNowBtnText: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    fontVariant: TOKENS.type.tabular,
+  },
+  stickyBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    backgroundColor: '#FFFFFF',
+    borderTopWidth: 1,
+    borderTopColor: '#EBEBEB',
+  },
+  stickySub: {
+    fontSize: 11.5,
+    color: '#6B7280',
+  },
+  shieldCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#ECFDF5',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stickyTrustTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#111827',
+  },
+  stickyShopBtn: {
+    height: 42,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    backgroundColor: '#111827',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  stickyBuyText: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  recSection: {
+    gap: 10,
+    marginTop: 4,
+  },
+  recRow: {
+    gap: 10,
+    paddingVertical: 2,
+  },
+  recCard: {
+    width: 152,
+    borderRadius: 14,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#EBEBEB',
+    overflow: 'hidden',
+  },
+  recImgWrap: {
+    width: '100%',
+    height: 118,
+    backgroundColor: '#F3F4F6',
+    position: 'relative',
+  },
+  recImg: {
+    width: '100%',
+    height: '100%',
+  },
+  recImgFallback: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  recSourceBadge: {
+    position: 'absolute',
+    left: 6,
+    bottom: 6,
+    maxWidth: 136,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  recSourceSame: {
+    backgroundColor: '#111827',
+  },
+  recSourceOther: {
+    backgroundColor: 'rgba(255,255,255,0.94)',
+  },
+  recSourceText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#111827',
+  },
+  recBody: {
+    padding: 10,
+    gap: 3,
+  },
+  recTitle: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#111827',
+    lineHeight: 17,
+  },
+  recShop: {
+    fontSize: 11,
+    color: '#6B7280',
+  },
+  recPrice: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#111827',
+    marginTop: 2,
   },
 });

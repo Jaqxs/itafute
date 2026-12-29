@@ -285,7 +285,11 @@ export function computeProviderLocationRelevance(
   const sellerDistrict = normalizeText(seller.districtName ?? seller.district ?? '');
   const sellerRegion = normalizeText(seller.region ?? seller.district ?? '');
   const coveredAreas = (seller.areasCovered ?? []).map(normalizeText).filter(Boolean);
-  const travels = seller.workLocationType === 'travels_to_customer' || seller.workLocationType === 'both';
+  const travels =
+    seller.workLocationType === 'travels_to_customer' ||
+    seller.workLocationType === 'both' ||
+    seller.workLocationType === 'project_based' ||
+    seller.workLocationType === 'by_appointment';
 
   // 1. Ward or explicit Areas Covered match (e.g. customer in Kawe -> plumbers based in Kawe OR covering Kawe first!)
   if (fWard) {
@@ -393,7 +397,15 @@ export function syncServiceProviderDirectoryListing(seller: SellerProfile): void
       basePriceTzs: seller.startingPriceTzs ?? 0,
       pricingModel: seller.startingPriceTzs ? 'starting_from' : 'starting_from',
       serviceLocationMode:
-        seller.workLocationType === 'fixed_location' ? 'in_studio' : 'mobile_home',
+        seller.workLocationType === 'fixed_location'
+          ? 'in_studio'
+          : seller.workLocationType === 'by_appointment'
+            ? 'by_appointment'
+            : seller.workLocationType === 'project_based'
+              ? 'project_based'
+              : seller.workLocationType === 'online_remote'
+                ? 'online'
+                : 'mobile_home',
       availabilityNote: seller.availabilityHours || 'Mon–Sat, 8:00 AM – 6:00 PM',
       status: seller.availabilityStatus === 'busy' ? 'out_of_stock' : 'active',
       source: 'manual',
@@ -424,7 +436,17 @@ export function applySellerProfileFields(
   if (body.coverageScope && ['ward', 'district', 'region', 'nationwide'].includes(body.coverageScope)) {
     target.coverageScope = body.coverageScope as SellerCoverageScope;
   }
-  if (body.workLocationType && ['fixed_location', 'travels_to_customer', 'both'].includes(body.workLocationType)) {
+  if (
+    body.workLocationType &&
+    [
+      'fixed_location',
+      'travels_to_customer',
+      'both',
+      'by_appointment',
+      'project_based',
+      'online_remote',
+    ].includes(body.workLocationType)
+  ) {
     target.workLocationType = body.workLocationType as SellerWorkLocationType;
   }
   if (Array.isArray(body.professionIds)) {
@@ -456,6 +478,12 @@ export function applySellerProfileFields(
   }
   if (typeof body.availabilityHours === 'string') {
     target.availabilityHours = body.availabilityHours.trim() || undefined;
+  }
+  if (typeof body.yearsExperience === 'number' && Number.isFinite(body.yearsExperience) && body.yearsExperience >= 0) {
+    target.yearsExperience = Math.round(body.yearsExperience) || undefined;
+  }
+  if (Array.isArray(body.notableClients)) {
+    target.notableClients = body.notableClients.map((c) => String(c).trim()).filter(Boolean);
   }
   if (Array.isArray(body.portfolioImageUrls)) {
     target.portfolioImageUrls = body.portfolioImageUrls.map((u) => String(u).trim()).filter(Boolean);

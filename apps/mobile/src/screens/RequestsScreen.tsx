@@ -24,7 +24,7 @@ import {
 } from '@itafute/shared';
 import { getApiBaseUrl, itafuteApi, type ListingWithSeller } from '../api/client';
 import { TOKENS } from '../theme/tokens';
-import { formatTzs, getTotalPriceTzs } from '../utils/format';
+import { formatAmountInput, formatTzs, getTotalPriceTzs, parseAmountInput } from '../utils/format';
 
 export interface RequestPrefill {
   descriptionText?: string;
@@ -132,7 +132,7 @@ export function RequestsScreen({ lang, customer, prefill, onConsumePrefill, onSe
     setStatusBanner('');
     setErrorMsg('');
     try {
-      const budget = Number(budgetText.replace(/[^\d]/g, '')) || undefined;
+      const budget = parseAmountInput(budgetText) || undefined;
       await itafuteApi.createRequest({
         customerId: customer?.id,
         customerPhone: customer?.phone,
@@ -228,7 +228,7 @@ export function RequestsScreen({ lang, customer, prefill, onConsumePrefill, onSe
           <TextInput
             style={styles.input}
             value={budgetText}
-            onChangeText={setBudgetText}
+            onChangeText={(v) => setBudgetText(formatAmountInput(v))}
             placeholder={t.budgetPlaceholder}
             placeholderTextColor={TOKENS.color.textMuted}
             keyboardType="numeric"

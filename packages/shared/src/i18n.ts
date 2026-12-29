@@ -62,7 +62,8 @@ export const I18N_STRINGS: Record<LanguageCode, Record<string, string>> = {
     contactSeller: 'Contact seller',
     checkoutPhase2: 'In-app checkout (Phase 2)',
     // Navigation tabs
-    tabHome: 'Explore',
+    tabHome: 'Home',
+    tabExplore: 'Explore',
     tabTafuta: 'Tafuta',
     tabHii: 'Assistant',
     tabVisual: 'Scan',
@@ -79,7 +80,7 @@ export const I18N_STRINGS: Record<LanguageCode, Record<string, string>> = {
     catHome: 'Home',
     sortLowest: 'Lowest price',
     sortHighest: 'Highest price',
-    featuredShops: 'Dar es Salaam listings',
+    featuredShops: 'ITAFUTE Listings',
     deliveryLabel: 'Delivery',
     inStock: 'in stock',
     verifiedSeller: 'Verified shop',
@@ -103,8 +104,8 @@ export const I18N_STRINGS: Record<LanguageCode, Record<string, string>> = {
     categoryHintLabel: 'Category filter',
     matchScore: 'match',
     scanningPhoto: 'Matching against verified shops',
-    // Price Comparison & Product Detail
-    productDetailTitle: 'Price comparison',
+    // Product Detail
+    productDetailTitle: 'Product Details',
     bestPrice: 'Lowest item',
     lowestTotal: 'Lowest total',
     totalWithDelivery: 'Landed total',
@@ -192,7 +193,8 @@ export const I18N_STRINGS: Record<LanguageCode, Record<string, string>> = {
     contactSeller: 'Wasiliana na muuzaji',
     checkoutPhase2: 'Malipo ndani ya app (Awamu ya 2)',
     // Navigation tabs
-    tabHome: 'Gundua',
+    tabHome: 'Nyumbani',
+    tabExplore: 'Gundua',
     tabTafuta: 'Tafuta',
     tabHii: 'Msaidizi',
     tabVisual: 'Picha',
@@ -209,7 +211,7 @@ export const I18N_STRINGS: Record<LanguageCode, Record<string, string>> = {
     catHome: 'Nyumbani',
     sortLowest: 'Bei ndogo',
     sortHighest: 'Bei kubwa',
-    featuredShops: 'Bidhaa za Dar es Salaam',
+    featuredShops: 'Orodha za ITAFUTE',
     deliveryLabel: 'Usafiri',
     inStock: 'zipo',
     verifiedSeller: 'Duka lililothibitishwa',
@@ -233,8 +235,8 @@ export const I18N_STRINGS: Record<LanguageCode, Record<string, string>> = {
     categoryHintLabel: 'Kategoria',
     matchScore: 'ufanano',
     scanningPhoto: 'Inalinganisha na maduka yaliyothibitishwa',
-    // Price Comparison & Product Detail
-    productDetailTitle: 'Ulinganisho wa bei',
+    // Product Detail
+    productDetailTitle: 'Maelezo ya Bidhaa',
     bestPrice: 'Bei ndogo',
     lowestTotal: 'Jumla ndogo',
     totalWithDelivery: 'Jumla na usafiri',

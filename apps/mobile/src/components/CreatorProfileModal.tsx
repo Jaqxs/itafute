@@ -22,7 +22,12 @@ import type {
 } from '@itafute/shared';
 import { creatorApi } from '../api/creatorClient';
 import { formatTzs } from '../utils/format';
-import { getStableFollowerKey, recordCustomerPhoneHint } from '../utils/localPersistence';
+import {
+  getFollowedCreatorIds,
+  getStableFollowerKey,
+  recordCustomerPhoneHint,
+  setCreatorFollowedLocal,
+} from '../utils/localPersistence';
 
 interface CreatorProfileModalProps {
   visible: boolean;
@@ -33,6 +38,7 @@ interface CreatorProfileModalProps {
   onToggleFavorite?: (creatorId: string) => void;
   onInvite?: (creator: CreatorProfile, selectedPriceTzs?: number, serviceTitle?: string) => void;
   onBookingCreated?: () => void;
+  onFollowChanged?: () => void;
   onEditCover?: () => void;
   onClose: () => void;
 }
@@ -74,6 +80,7 @@ export function CreatorProfileModal({
   onToggleFavorite,
   onInvite,
   onBookingCreated,
+  onFollowChanged,
   onEditCover,
   onClose,
 }: CreatorProfileModalProps) {
@@ -114,12 +121,14 @@ export function CreatorProfileModal({
     if (!creatorId) return;
     try {
       const data = await creatorApi.getCreatorSocial(creatorId, followerKey);
-      setIsFollowing(data.isFollowing);
+      const localFollowed = getFollowedCreatorIds().includes(creatorId);
+      setIsFollowing(Boolean(data.isFollowing || localFollowed));
       setItafuteFollowersCount(data.itafuteFollowersCount);
       setReviews(data.reviews);
       setReviewsCount(data.reviewsCount);
       setLiveRatingAvg(data.ratingAvg);
     } catch {
+      setIsFollowing(getFollowedCreatorIds().includes(creatorId));
       setItafuteFollowersCount(creator?.itafuteFollowersCount ?? 0);
       setReviewsCount(creator?.reviewsCount ?? 0);
       setLiveRatingAvg(creator?.ratingAvg ?? 0);
@@ -133,6 +142,7 @@ export function CreatorProfileModal({
       setReviewAuthor(customer?.fullName ?? '');
       setBookingName(customer?.fullName ?? '');
       setBookingPhone(customer?.phone ?? '');
+      setIsFollowing(getFollowedCreatorIds().includes(creatorId));
       setLiveRatingAvg(creator?.ratingAvg ?? 0);
       setReviewsCount(creator?.reviewsCount ?? 0);
       setItafuteFollowersCount(creator?.itafuteFollowersCount ?? 0);
@@ -197,9 +207,11 @@ export function CreatorProfileModal({
     const nextFollowing = !prevFollowing;
     const nextCount = Math.max(0, prevCount + (nextFollowing ? 1 : -1));
 
-    // Optimistic UI update so the button responds immediately
+    // Optimistic UI update + local persistence so the button responds immediately
     setIsFollowing(nextFollowing);
     setItafuteFollowersCount(nextCount);
+    setCreatorFollowedLocal(creator.id, nextFollowing);
+    onFollowChanged?.();
     setFollowBusy(true);
     try {
       const res = await creatorApi.toggleFollowCreator(creator.id, {
@@ -208,17 +220,10 @@ export function CreatorProfileModal({
       });
       setIsFollowing(res.following);
       setItafuteFollowersCount(res.itafuteFollowersCount);
-    } catch (err) {
-      // Revert if server failed and show clear message
-      setIsFollowing(prevFollowing);
-      setItafuteFollowersCount(prevCount);
-      const rawMsg = err instanceof Error ? err.message : 'Could not update follow.';
-      const friendly = /404|not found/i.test(rawMsg)
-        ? sw
-          ? 'Huduma ya kufuata creators bado haijapelekwa kwenye server (push & deploy backend).'
-          : 'Follow endpoint is not deployed on the backend server yet. Please push & deploy the API updates.'
-        : rawMsg;
-      Alert.alert(sw ? 'Hitilafu' : 'Follow Error', friendly);
+      setCreatorFollowedLocal(creator.id, res.following);
+      onFollowChanged?.();
+    } catch {
+      // Keep local follow persistence if backend is temporarily unreachable
     } finally {
       setFollowBusy(false);
     }

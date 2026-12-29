@@ -20,6 +20,7 @@ import {
   type DirectoryProfessionalResult,
   type DiscoveryFeedResponse,
   type LanguageCode,
+  type SellerProfile,
 } from '@itafute/shared';
 import {
   getApiBaseUrl,
@@ -33,15 +34,25 @@ import { DiscoveryFeedSection } from '../components/DiscoveryFeedSection';
 import { ListingCard } from '../components/ListingCard';
 import { ServiceProviderProfileModal } from '../components/ServiceProviderProfileModal';
 import { TOKENS } from '../theme/tokens';
+import {
+  getCachedHomeSnapshot,
+  getFollowedCreatorIds,
+  getFollowedShopIds,
+  getStableFollowerKey,
+  mergeServerFollowIds,
+  saveHomeSnapshot,
+} from '../utils/localPersistence';
 
 interface HomeScreenProps {
   lang: LanguageCode;
   customer?: CustomerProfile | null;
+  followRefreshSignal?: number;
   onSelectListing: (item: ListingWithSeller) => void;
   onOpenHii: () => void;
   onOpenVisual: () => void;
   onOpenCreators?: () => void;
   onOpenDirectory?: () => void;
+  onOpenFollowing?: () => void;
   onOpenShop?: (sellerId: string) => void;
   onBookService?: (offer: ListingWithSeller) => void;
   onStartRequest: (prefill: { descriptionText: string; district?: string }) => void;
@@ -50,11 +61,13 @@ interface HomeScreenProps {
 export function HomeScreen({
   lang,
   customer,
+  followRefreshSignal = 0,
   onSelectListing,
   onOpenHii,
   onOpenVisual,
   onOpenCreators,
   onOpenDirectory,
+  onOpenFollowing,
   onOpenShop,
   onBookService,
   onStartRequest,
@@ -65,22 +78,39 @@ export function HomeScreen({
   const [category, setCategory] = useState<string>('');
   const [bannerIdx, setBannerIdx] = useState(0);
   const [sort, setSort] = useState<'recommended' | 'price_asc' | 'price_desc'>('recommended');
-  const [results, setResults] = useState<ListingWithSeller[]>([]);
-  const [discoveryFeed, setDiscoveryFeed] = useState<DiscoveryFeedResponse | null>(null);
-  const [trendingCreators, setTrendingCreators] = useState<CreatorProfile[]>([]);
+  const initialCache = React.useMemo(() => getCachedHomeSnapshot(), []);
+  const [results, setResults] = useState<ListingWithSeller[]>(initialCache?.results ?? []);
+  const [discoveryFeed, setDiscoveryFeed] = useState<DiscoveryFeedResponse | null>(
+    initialCache?.discoveryFeed ?? null,
+  );
+  const [trendingCreators, setTrendingCreators] = useState<CreatorProfile[]>(
+    initialCache?.trendingCreators ?? [],
+  );
   const [selectedCreatorProfile, setSelectedCreatorProfile] = useState<CreatorProfile | null>(null);
-  const [serviceProviders, setServiceProviders] = useState<DirectoryProfessionalResult[]>([]);
+  const [registeredShops, setRegisteredShops] = useState<SellerProfile[]>(
+    initialCache?.registeredShops ?? [],
+  );
+  const [followedShops, setFollowedShops] = useState<SellerProfile[]>(
+    initialCache?.followedShops ?? [],
+  );
+  const [followedCreators, setFollowedCreators] = useState<CreatorProfile[]>(
+    initialCache?.followedCreators ?? [],
+  );
+  const [localFollowTick, setLocalFollowTick] = useState(0);
+  const [serviceProviders, setServiceProviders] = useState<DirectoryProfessionalResult[]>(
+    initialCache?.serviceProviders ?? [],
+  );
   const [selectedProviderId, setSelectedProviderId] = useState<string | null>(null);
   const [recentCategories, setRecentCategories] = useState<string[]>([]);
   const [recentQueries, setRecentQueries] = useState<string[]>([]);
   const [recentBrands, setRecentBrands] = useState<string[]>([]);
 
-  useEffect(() => {
-    creatorApi
-      .listCreators({ sort: 'featured' })
-      .then((res) => setTrendingCreators(res.creators.slice(0, 6)))
-      .catch(() => {});
-  }, []);
+  const hasCachedContent = Boolean(
+    initialCache &&
+      (initialCache.results.length > 0 ||
+        initialCache.registeredShops.length > 0 ||
+        initialCache.discoveryFeed),
+  );
 
   function handleSelectListingWithTaste(item: ListingWithSeller) {
     const cat = item.listing.categoryId?.toLowerCase();
@@ -125,7 +155,7 @@ export function HomeScreen({
   }, [dynamicSlides.length]);
   const [sourcesSearched, setSourcesSearched] = useState<string[]>([]);
   const [exactOnly, setExactOnly] = useState(true);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!hasCachedContent);
   const [refreshing, setRefreshing] = useState(false);
   const [offline, setOffline] = useState(false);
   const [editingApi, setEditingApi] = useState(false);
@@ -134,7 +164,9 @@ export function HomeScreen({
   const loadListings = useCallback(
     async (isRefresh = false) => {
       if (isRefresh) setRefreshing(true);
-      else setLoading(true);
+      else if (results.length === 0 && registeredShops.length === 0 && !discoveryFeed) {
+        setLoading(true);
+      }
       setOffline(false);
 
       try {
@@ -142,7 +174,11 @@ export function HomeScreen({
         if (trimmedQ.length >= 3) {
           setRecentQueries((prev) => [trimmedQ, ...prev.filter((x) => x !== trimmedQ)].slice(0, 5));
         }
-        const [data, feed, crtRes, proRes] = await Promise.all([
+        const followerKey = getStableFollowerKey(customer);
+        const localShopIds = getFollowedShopIds();
+        const localCreatorIds = getFollowedCreatorIds();
+
+        const [data, feed, crtRes, proRes, sellersRes, flwRes] = await Promise.all([
           itafuteApi.searchListings({
             q: searchText,
             district: district || undefined,
@@ -151,7 +187,7 @@ export function HomeScreen({
             recentCategories,
             recentQueries,
             recentBrands,
-            registeredOnly: searchText.trim().length === 0,
+            registeredOnly: true,
           }),
           searchText.trim().length === 0 && !category
             ? itafuteApi
@@ -160,6 +196,8 @@ export function HomeScreen({
                   recentCategories,
                   recentQueries,
                   recentBrands,
+                  followerKey,
+                  followedShopIds: localShopIds,
                 })
                 .catch(() => null)
             : Promise.resolve(null),
@@ -170,28 +208,147 @@ export function HomeScreen({
               scope: district ? 'region' : 'nationwide',
             })
             .catch(() => null),
+          itafuteApi.listSellers().catch(() => null),
+          itafuteApi
+            .getFollowing({ followerKey, customerId: customer?.id })
+            .catch(() => null),
         ]);
-        setResults(data.results);
-        if (feed) setDiscoveryFeed(feed);
-        if (crtRes) setTrendingCreators(crtRes.creators.slice(0, 6));
-        if (proRes) setServiceProviders(proRes.professionals.slice(0, 10));
+
+        const allShops = sellersRes
+          ? sellersRes.sellers.filter(
+              (s) =>
+                !s.id.startsWith('idx-') &&
+                s.verificationStatus !== 'suspended' &&
+                s.businessType !== 'service',
+            )
+          : [];
+        const allCreators = crtRes ? crtRes.creators : [];
+
+        if (flwRes) {
+          mergeServerFollowIds(flwRes.shopIds, flwRes.creatorIds);
+        }
+        const mergedShopIds = new Set<string>([
+          ...localShopIds,
+          ...(flwRes?.shopIds ?? []),
+        ]);
+        const mergedCreatorIds = new Set<string>([
+          ...localCreatorIds,
+          ...(flwRes?.creatorIds ?? []),
+        ]);
+
+        // Boost products from followed shops to the front of personalizedForYou recommendations
+        if (feed) {
+          const boostedFeed: DiscoveryFeedResponse =
+            mergedShopIds.size > 0
+              ? {
+                  ...feed,
+                  personalizedForYou: [
+                    ...feed.personalizedForYou.filter((i) => mergedShopIds.has(i.seller.id)),
+                    ...feed.personalizedForYou.filter((i) => !mergedShopIds.has(i.seller.id)),
+                  ],
+                }
+              : feed;
+          setDiscoveryFeed(boostedFeed);
+        }
+
+        // Strict: Home listings section only shows registered ITAFUTE sellers, services & creators
+        const registeredResults = data.results.filter(
+          (r) =>
+            !r.seller.id.startsWith('idx-') &&
+            !r.listing.id.startsWith('live-') &&
+            !r.listing.id.startsWith('svc-live-'),
+        );
+
+        // Order search results on browse so followed shops also appear first
+        const orderedResults =
+          searchText.trim().length === 0 && mergedShopIds.size > 0
+            ? [
+                ...registeredResults.filter((r) => mergedShopIds.has(r.seller.id)),
+                ...registeredResults.filter((r) => !mergedShopIds.has(r.seller.id)),
+              ]
+            : registeredResults;
+        setResults(orderedResults);
+
+        const nextTrending = crtRes ? allCreators.slice(0, 6) : trendingCreators;
+        const nextPros = proRes ? proRes.professionals.slice(0, 10) : serviceProviders;
+        const nextShops = sellersRes ? allShops : registeredShops;
+
+        if (crtRes) setTrendingCreators(nextTrending);
+        if (proRes) setServiceProviders(nextPros);
+        if (sellersRes) setRegisteredShops(nextShops);
+
+        // Merge server-returned followed accounts with local fallback matched against loaded lists
+        const shopMap = new Map<string, SellerProfile>();
+        for (const s of flwRes?.shops ?? []) shopMap.set(s.id, s);
+        for (const s of sellersRes?.sellers ?? []) {
+          if (mergedShopIds.has(s.id)) shopMap.set(s.id, s);
+        }
+        const nextFollowedShops = Array.from(shopMap.values());
+        setFollowedShops(nextFollowedShops);
+
+        const crtMap = new Map<string, CreatorProfile>();
+        for (const c of flwRes?.creators ?? []) crtMap.set(c.id, c);
+        for (const c of allCreators) {
+          if (mergedCreatorIds.has(c.id)) crtMap.set(c.id, c);
+        }
+        const nextFollowedCreators = Array.from(crtMap.values());
+        setFollowedCreators(nextFollowedCreators);
+
+        if (searchText.trim().length === 0 && !category && !district) {
+          saveHomeSnapshot({
+            results: orderedResults,
+            discoveryFeed:
+              feed && mergedShopIds.size > 0
+                ? {
+                    ...feed,
+                    personalizedForYou: [
+                      ...feed.personalizedForYou.filter((i) => mergedShopIds.has(i.seller.id)),
+                      ...feed.personalizedForYou.filter((i) => !mergedShopIds.has(i.seller.id)),
+                    ],
+                  }
+                : feed ?? discoveryFeed,
+            trendingCreators: nextTrending,
+            registeredShops: nextShops,
+            serviceProviders: nextPros,
+            followedShops: nextFollowedShops,
+            followedCreators: nextFollowedCreators,
+          });
+        }
+
         setSourcesSearched(data.sourcesSearched ?? []);
       } catch {
-        setOffline(true);
+        if (results.length === 0 && registeredShops.length === 0) {
+          setOffline(true);
+        }
       } finally {
         setLoading(false);
         setRefreshing(false);
       }
     },
-    [searchText, district, category, sort, recentCategories, recentQueries, recentBrands],
+    [
+      searchText,
+      district,
+      category,
+      sort,
+      recentCategories,
+      recentQueries,
+      recentBrands,
+      customer,
+      followRefreshSignal,
+      localFollowTick,
+    ],
   );
 
   useEffect(() => {
+    if (!searchText.trim()) {
+      void loadListings();
+      return;
+    }
     const timer = setTimeout(() => {
-      loadListings();
-    }, 650);
+      void loadListings();
+    }, 280);
     return () => clearTimeout(timer);
-  }, [loadListings]);
+  }, [loadListings, searchText]);
 
   function handleSaveApiUrl() {
     setCustomApiBaseUrl(apiUrlInput);
@@ -291,7 +448,7 @@ export function HomeScreen({
                             ? 'Tazama Sasa'
                             : 'View Deal'}
                       </Text>
-                      <Ionicons name="arrow-forward" size={14} color="#0F172A" />
+                      <Ionicons name="arrow-forward" size={14} color="#FFFFFF" />
                     </View>
                   </View>
                   <Image
@@ -367,7 +524,7 @@ export function HomeScreen({
                     </View>
                     <View style={styles.promoCta}>
                       <Text style={styles.promoCtaText}>{slide.cta}</Text>
-                      <Ionicons name="arrow-forward" size={14} color="#0F172A" />
+                      <Ionicons name="arrow-forward" size={14} color="#FFFFFF" />
                     </View>
                   </View>
                   <Image source={{ uri: slide.image }} style={styles.promoImage} resizeMode="cover" />
@@ -410,7 +567,7 @@ export function HomeScreen({
                 key={c.id}
                 style={[
                   styles.popCatCard,
-                  { backgroundColor: c.bg },
+                  { backgroundColor: '#FAF0E8' },
                   active && (isSvc ? styles.popCatCardServiceActive : styles.popCatCardActive),
                 ]}
                 onPress={() => {
@@ -471,6 +628,156 @@ export function HomeScreen({
           })}
         </ScrollView>
       </View>
+
+      {/* Following Section (Quick Access to Followed Shops & Creators right on Home) */}
+      {(followedShops.length > 0 || followedCreators.length > 0) && !searchText.trim() ? (
+        <View style={styles.creatorsHomeWrap}>
+          <View style={styles.popCatHeader}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Ionicons name="heart" size={16} color="#111827" />
+              <Text style={styles.popCatTitle}>
+                {lang === 'sw' ? 'Unaowafuata' : 'Following'}
+              </Text>
+            </View>
+            {onOpenFollowing ? (
+              <TouchableOpacity onPress={onOpenFollowing} activeOpacity={0.7}>
+                <Text style={{ fontSize: 13, fontWeight: '600', color: '#111827' }}>
+                  {lang === 'sw' ? 'Tazama Wote →' : 'See All →'}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.creatorsAvatarRow}
+          >
+            {followedShops.map((shop) => {
+              const initials = shop.shopName.slice(0, 2).toUpperCase();
+              return (
+                <TouchableOpacity
+                  key={`flw-shop-${shop.id}`}
+                  style={styles.homeShopCard}
+                  onPress={() => onOpenShop?.(shop.id)}
+                  activeOpacity={0.82}
+                >
+                  <View style={styles.homeShopAvatarWrap}>
+                    {shop.avatarUrl ? (
+                      <Image source={{ uri: shop.avatarUrl }} style={styles.homeShopAvatarImg} resizeMode="cover" />
+                    ) : (
+                      <View style={styles.homeShopAvatarFallback}>
+                        <Text style={styles.homeShopAvatarInitials}>{initials}</Text>
+                      </View>
+                    )}
+                    {shop.verificationStatus === 'verified' ? (
+                      <View style={styles.homeShopVerifyDot}>
+                        <Ionicons name="checkmark" size={9} color="#FFFFFF" />
+                      </View>
+                    ) : null}
+                  </View>
+                  <Text style={styles.creatorTileHandle} numberOfLines={1}>
+                    {shop.shopName}
+                  </Text>
+                  <Text style={styles.creatorTileFollowers} numberOfLines={1}>
+                    {lang === 'sw' ? 'Duka' : 'Shop'} · {shop.district}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+
+            {followedCreators.map((crt) => (
+              <TouchableOpacity
+                key={`flw-crt-${crt.id}`}
+                style={styles.homeShopCard}
+                onPress={() => setSelectedCreatorProfile(crt)}
+                activeOpacity={0.82}
+              >
+                <View style={styles.homeShopAvatarWrap}>
+                  {crt.avatarUrl ? (
+                    <Image source={{ uri: crt.avatarUrl }} style={styles.homeShopAvatarImg} resizeMode="cover" />
+                  ) : (
+                    <View style={[styles.homeShopAvatarFallback, { backgroundColor: '#6D28D9' }]}>
+                      <Text style={styles.homeShopAvatarInitials}>
+                        {crt.displayName.slice(0, 2).toUpperCase()}
+                      </Text>
+                    </View>
+                  )}
+                  {crt.verificationStatus === 'verified' ? (
+                    <View style={[styles.homeShopVerifyDot, { backgroundColor: '#6D28D9' }]}>
+                      <Ionicons name="checkmark" size={9} color="#FFFFFF" />
+                    </View>
+                  ) : null}
+                </View>
+                <Text style={styles.creatorTileHandle} numberOfLines={1}>
+                  {crt.displayName}
+                </Text>
+                <Text style={styles.creatorTileFollowers} numberOfLines={1}>
+                  {crt.handle}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        </View>
+      ) : null}
+
+      {/* Shops on ITAFUTE Section (Real Registered Shops Only) */}
+      {registeredShops.length > 0 && !searchText.trim() ? (
+        <View style={styles.creatorsHomeWrap}>
+          <View style={styles.popCatHeader}>
+            <Text style={styles.popCatTitle}>
+              {lang === 'sw' ? 'Maduka Kwenye ITAFUTE' : 'Shops on ITAFUTE'}
+            </Text>
+            <Text style={{ fontSize: 12.5, fontWeight: '600', color: TOKENS.color.textMuted }}>
+              {registeredShops.length}
+            </Text>
+          </View>
+
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.creatorsAvatarRow}
+          >
+            {registeredShops.map((shop) => {
+              const initials = shop.shopName.slice(0, 2).toUpperCase();
+              return (
+                <TouchableOpacity
+                  key={shop.id}
+                  style={styles.homeShopCard}
+                  onPress={() => onOpenShop?.(shop.id)}
+                  activeOpacity={0.82}
+                >
+                  <View style={styles.homeShopAvatarWrap}>
+                    {shop.avatarUrl ? (
+                      <Image source={{ uri: shop.avatarUrl }} style={styles.homeShopAvatarImg} resizeMode="cover" />
+                    ) : (
+                      <View style={styles.homeShopAvatarFallback}>
+                        <Text style={styles.homeShopAvatarInitials}>{initials}</Text>
+                      </View>
+                    )}
+                    {shop.verificationStatus === 'verified' ? (
+                      <View style={styles.homeShopVerifyDot}>
+                        <Ionicons name="checkmark" size={9} color="#FFFFFF" />
+                      </View>
+                    ) : null}
+                  </View>
+                  <Text style={styles.creatorTileHandle} numberOfLines={1}>
+                    {shop.shopName}
+                  </Text>
+                  <Text style={styles.creatorTileFollowers} numberOfLines={1}>
+                    {shop.ward ? `${shop.ward}, ` : ''}
+                    {shop.district}
+                  </Text>
+                  <View style={styles.homeShopRatingRow}>
+                    <Ionicons name="star" size={10} color="#111827" />
+                    <Text style={styles.homeShopRatingText}>{shop.ratingAvg.toFixed(1)}</Text>
+                  </View>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        </View>
+      ) : null}
 
       {/* Service Providers & Fundis Profile Section (Real Registered Providers Only, styled like Creators) */}
       {onOpenDirectory && !searchText.trim() ? (
@@ -550,7 +857,7 @@ export function HomeScreen({
               activeOpacity={0.8}
             >
               <View style={styles.directoryEntryIcon}>
-                <Ionicons name="construct-outline" size={20} color="#111827" />
+                <Ionicons name="construct-outline" size={20} color="#D24400" />
               </View>
               <View style={{ flex: 1, gap: 2 }}>
                 <Text style={styles.directoryEntryTitle}>
@@ -562,7 +869,7 @@ export function HomeScreen({
                     : 'Registered pros & fundis appear here as they join'}
                 </Text>
               </View>
-              <Ionicons name="chevron-forward" size={18} color="#6B7280" />
+              <Ionicons name="chevron-forward" size={18} color="#D24400" />
             </TouchableOpacity>
           )}
         </View>
@@ -583,73 +890,46 @@ export function HomeScreen({
           </View>
 
           {trendingCreators.length > 0 ? (
-            <>
-              {/* Instagram-Style Story Rings */}
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.creatorsAvatarRow}
-              >
-                {trendingCreators.map((c) => (
-                  <TouchableOpacity
-                    key={c.id}
-                    style={styles.creatorAvatarTile}
-                    onPress={() => setSelectedCreatorProfile(c)}
-                    activeOpacity={0.8}
-                  >
-                    <View style={styles.creatorAvatarRing}>
-                      {c.avatarUrl ? (
-                        <Image source={{ uri: c.avatarUrl }} style={styles.creatorAvatarImg} />
-                      ) : (
-                        <View
-                          style={[
-                            styles.creatorAvatarImg,
-                            { backgroundColor: '#6D28D9', alignItems: 'center', justifyContent: 'center' },
-                          ]}
-                        >
-                          <Text style={{ color: '#FFFFFF', fontSize: 18, fontWeight: '800' }}>
-                            {c.displayName.slice(0, 2).toUpperCase()}
-                          </Text>
-                        </View>
-                      )}
-                      {c.verificationStatus === 'verified' ? (
-                        <View style={styles.creatorVerifyDot}>
-                          <Ionicons name="checkmark" size={9} color="#FFFFFF" />
-                        </View>
-                      ) : null}
-                    </View>
-                    <Text style={styles.creatorTileHandle} numberOfLines={1}>
-                      {c.handle}
-                    </Text>
-                    <Text style={styles.creatorTileFollowers}>{c.location}</Text>
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
-
-              {/* Instagram-Style 3-Column Visual Discovery Grid */}
-              <View style={styles.igDiscoverGrid}>
-                {trendingCreators.slice(0, 6).map((c) => (
-                  <TouchableOpacity
-                    key={`grid-${c.id}`}
-                    style={styles.igDiscoverTile}
-                    onPress={() => setSelectedCreatorProfile(c)}
-                    activeOpacity={0.85}
-                  >
-                    <Image
-                      source={{
-                        uri: c.portfolio[0]?.thumbnailUrl || c.coverImageUrl || c.avatarUrl,
-                      }}
-                      style={styles.igDiscoverImg}
-                    />
-                    <View style={styles.igDiscoverOverlay}>
-                      <Text style={styles.igDiscoverHandle} numberOfLines={1}>
-                        {c.handle}
-                      </Text>
-                    </View>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            </>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.creatorsAvatarRow}
+            >
+              {trendingCreators.map((c) => (
+                <TouchableOpacity
+                  key={c.id}
+                  style={styles.creatorAvatarTile}
+                  onPress={() => setSelectedCreatorProfile(c)}
+                  activeOpacity={0.8}
+                >
+                  <View style={styles.creatorAvatarRing}>
+                    {c.avatarUrl ? (
+                      <Image source={{ uri: c.avatarUrl }} style={styles.creatorAvatarImg} />
+                    ) : (
+                      <View
+                        style={[
+                          styles.creatorAvatarImg,
+                          { backgroundColor: '#6D28D9', alignItems: 'center', justifyContent: 'center' },
+                        ]}
+                      >
+                        <Text style={{ color: '#FFFFFF', fontSize: 18, fontWeight: '800' }}>
+                          {c.displayName.slice(0, 2).toUpperCase()}
+                        </Text>
+                      </View>
+                    )}
+                    {c.verificationStatus === 'verified' ? (
+                      <View style={styles.creatorVerifyDot}>
+                        <Ionicons name="checkmark" size={9} color="#FFFFFF" />
+                      </View>
+                    ) : null}
+                  </View>
+                  <Text style={styles.creatorTileHandle} numberOfLines={1}>
+                    {c.handle}
+                  </Text>
+                  <Text style={styles.creatorTileFollowers}>{c.location}</Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
           ) : (
             <TouchableOpacity
               style={{
@@ -718,6 +998,8 @@ export function HomeScreen({
         <DiscoveryFeedSection
           feed={discoveryFeed}
           lang={lang}
+          cityName={district || customer?.district || 'Dar es Salaam'}
+          prioritizePersonalized={followedShops.length > 0}
           onSelectListing={handleSelectListingWithTaste}
           onSelectCategory={(cat) => {
             setCategory(cat);
@@ -729,7 +1011,12 @@ export function HomeScreen({
       {/* Section Header + Exact / Similar Toggle + Sort */}
       <View style={styles.sectionHeader}>
         <View style={styles.sectionTitleGroup}>
-          <Text style={styles.sectionTitle}>{t.featuredShops}</Text>
+          <Text style={styles.sectionTitle}>
+            {(() => {
+              const activeCity = district || customer?.district || 'Dar es Salaam';
+              return lang === 'sw' ? `Bidhaa za ${activeCity}` : `${activeCity} listings`;
+            })()}
+          </Text>
           <Text style={styles.sectionCount}>
             {searchText.trim().length > 0
               ? exactOnly
@@ -818,10 +1105,6 @@ export function HomeScreen({
             ...discoveryFeed.sponsoredProducts,
             ...discoveryFeed.newFromConnectedShops,
             ...discoveryFeed.trendingProducts,
-            ...discoveryFeed.categorySpotlights.fashion,
-            ...discoveryFeed.categorySpotlights.beauty,
-            ...discoveryFeed.categorySpotlights.electronics,
-            ...discoveryFeed.categorySpotlights.home,
             ...discoveryFeed.personalizedForYou,
           ]) {
             shownInFeedIds.add(x.listing.id);
@@ -850,11 +1133,75 @@ export function HomeScreen({
           </View>
         );
       })()}
+
+      {/* Registered ITAFUTE Creators included in ITAFUTE Listings when matching */}
+      {(() => {
+        const q = searchText.trim().toLowerCase();
+        const dLow = district.trim().toLowerCase();
+        const catLow = category.trim().toLowerCase();
+        const matchingCreators = trendingCreators.filter((c) => {
+          if (dLow && !c.location.toLowerCase().includes(dLow) && !c.district.toLowerCase().includes(dLow)) {
+            return false;
+          }
+          if (catLow && !c.categories.some((cat) => cat.toLowerCase() === catLow)) {
+            return false;
+          }
+          if (q) {
+            const hay = `${c.displayName} ${c.handle} ${c.bio} ${c.location} ${c.categories.join(' ')}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        });
+        if (matchingCreators.length === 0) return null;
+        return (
+          <View style={styles.list}>
+            {matchingCreators.map((crt) => (
+              <TouchableOpacity
+                key={`lst-crt-${crt.id}`}
+                style={styles.creatorListingCard}
+                onPress={() => setSelectedCreatorProfile(crt)}
+                activeOpacity={0.85}
+              >
+                {crt.avatarUrl ? (
+                  <Image source={{ uri: crt.avatarUrl }} style={styles.creatorListingImg} resizeMode="cover" />
+                ) : (
+                  <View style={[styles.creatorListingImg, styles.creatorListingFallback]}>
+                    <Text style={{ color: '#FFFFFF', fontSize: 18, fontWeight: '700' }}>
+                      {crt.displayName.slice(0, 2).toUpperCase()}
+                    </Text>
+                  </View>
+                )}
+                <View style={{ flex: 1, gap: 3 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <Text style={styles.creatorListingBadge}>
+                      {lang === 'sw' ? 'Creator' : 'Creator'}
+                    </Text>
+                    <Text style={styles.creatorListingLoc} numberOfLines={1}>
+                      {crt.location}
+                    </Text>
+                  </View>
+                  <Text style={styles.creatorListingTitle} numberOfLines={1}>
+                    {crt.displayName} ({crt.handle})
+                  </Text>
+                  <Text style={styles.creatorListingBio} numberOfLines={2}>
+                    {crt.bio}
+                  </Text>
+                  <Text style={styles.creatorListingPrice}>
+                    {lang === 'sw' ? 'Kuanzia ' : 'From '}
+                    TZS {Math.max(10000, crt.startingPriceTzs).toLocaleString('en-US')}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            ))}
+          </View>
+        );
+      })()}
       <CreatorProfileModal
         visible={selectedCreatorProfile !== null}
         creator={selectedCreatorProfile}
         customer={customer}
         lang={lang}
+        onFollowChanged={() => setLocalFollowTick((n) => n + 1)}
         onClose={() => setSelectedCreatorProfile(null)}
       />
       <ServiceProviderProfileModal
@@ -924,11 +1271,11 @@ const styles = StyleSheet.create({
   },
   promoBanner: {
     flexDirection: 'row',
-    backgroundColor: '#1340A8',
+    backgroundColor: '#0B1F45',
     borderRadius: 20,
     overflow: 'hidden',
     minHeight: 148,
-    shadowColor: '#1340A8',
+    shadowColor: '#0B1F45',
     shadowOpacity: 0.16,
     shadowRadius: 12,
     shadowOffset: { width: 0, height: 4 },
@@ -942,9 +1289,9 @@ const styles = StyleSheet.create({
   },
   promoTag: {
     alignSelf: 'flex-start',
-    backgroundColor: 'rgba(255, 255, 255, 0.18)',
-    paddingHorizontal: 9,
-    paddingVertical: 3,
+    backgroundColor: '#D24400',
+    paddingHorizontal: 10,
+    paddingVertical: 3.5,
     borderRadius: 999,
   },
   promoTagText: {
@@ -970,19 +1317,20 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     alignSelf: 'flex-start',
     gap: 6,
-    backgroundColor: '#FFFFFF',
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+    backgroundColor: '#D24400',
+    paddingHorizontal: 15,
+    paddingVertical: 8.5,
     borderRadius: 999,
   },
   promoCtaText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#0F172A',
+    color: '#FFFFFF',
   },
   promoImage: {
     width: 132,
     height: '100%',
+    backgroundColor: '#F25C05',
   },
   dotsRow: {
     flexDirection: 'row',
@@ -998,7 +1346,7 @@ const styles = StyleSheet.create({
   },
   dotActive: {
     width: 18,
-    backgroundColor: '#1D4ED8',
+    backgroundColor: '#D24400',
   },
   popCatHeader: {
     flexDirection: 'row',
@@ -1010,12 +1358,12 @@ const styles = StyleSheet.create({
     fontSize: 17,
     fontWeight: '700',
     letterSpacing: -0.2,
-    color: '#0F172A',
+    color: '#0B1F45',
   },
   seeAllLink: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#1D4ED8',
+    color: '#D24400',
   },
   popCatRow: {
     gap: 10,
@@ -1031,7 +1379,7 @@ const styles = StyleSheet.create({
     borderColor: 'transparent',
   },
   popCatCardActive: {
-    borderColor: '#1D4ED8',
+    borderColor: '#D24400',
   },
   popCatImg: {
     width: 76,
@@ -1041,11 +1389,11 @@ const styles = StyleSheet.create({
   popCatLabel: {
     fontSize: 11,
     fontWeight: '600',
-    color: '#0F172A',
+    color: '#0B1F45',
     textAlign: 'center',
   },
   popCatLabelActive: {
-    color: '#1D4ED8',
+    color: '#D24400',
   },
   searchRow: {
     flexDirection: 'row',
@@ -1234,8 +1582,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   districtTabActive: {
-    backgroundColor: TOKENS.color.textPrimary,
-    borderColor: TOKENS.color.textPrimary,
+    backgroundColor: '#D24400',
+    borderColor: '#D24400',
   },
   districtText: {
     fontSize: 12,
@@ -1537,14 +1885,14 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: '#F7F7F7',
+    backgroundColor: '#FDF0E8',
     alignItems: 'center',
     justifyContent: 'center',
   },
   directoryEntryTitle: {
     fontSize: 14.5,
     fontWeight: '600',
-    color: '#111827',
+    color: '#0B1F45',
   },
   directoryEntrySub: {
     fontSize: 12.5,
@@ -1635,37 +1983,6 @@ const styles = StyleSheet.create({
     fontSize: 10,
     color: TOKENS.color.textSecondary,
   },
-  igDiscoverGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  igDiscoverTile: {
-    width: '31.8%',
-    aspectRatio: 0.85,
-    borderRadius: 12,
-    overflow: 'hidden',
-    position: 'relative',
-    backgroundColor: '#E2E8F0',
-  },
-  igDiscoverImg: {
-    width: '100%',
-    height: '100%',
-  },
-  igDiscoverOverlay: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    paddingHorizontal: 6,
-    paddingVertical: 5,
-    backgroundColor: 'rgba(15,23,42,0.58)',
-  },
-  igDiscoverHandle: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
   verticalSwitchTrack: {
     flexDirection: 'row',
     backgroundColor: '#F1F5F9',
@@ -1685,7 +2002,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   verticalSwitchBtnProduct: {
-    backgroundColor: '#1D4ED8',
+    backgroundColor: '#D24400',
   },
   verticalSwitchBtnService: {
     backgroundColor: '#6D28D9',
@@ -1722,5 +2039,115 @@ const styles = StyleSheet.create({
     fontSize: 8.5,
     fontWeight: '700',
     color: '#6D28D9',
+  },
+  homeShopCard: {
+    width: 112,
+    padding: 10,
+    borderRadius: 14,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#EBEBEB',
+    alignItems: 'center',
+    gap: 3,
+  },
+  homeShopAvatarWrap: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    position: 'relative',
+    marginBottom: 3,
+  },
+  homeShopAvatarImg: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: '#F3F4F6',
+  },
+  homeShopAvatarFallback: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: '#111827',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  homeShopAvatarInitials: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  homeShopVerifyDot: {
+    position: 'absolute',
+    right: -1,
+    bottom: -1,
+    width: 17,
+    height: 17,
+    borderRadius: 8.5,
+    backgroundColor: '#D24400',
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  homeShopRatingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    marginTop: 1,
+  },
+  homeShopRatingText: {
+    fontSize: 10.5,
+    fontWeight: '600',
+    color: '#111827',
+  },
+  creatorListingCard: {
+    flexDirection: 'row',
+    gap: 12,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#EBEBEB',
+    alignItems: 'center',
+  },
+  creatorListingImg: {
+    width: 78,
+    height: 78,
+    borderRadius: 12,
+    backgroundColor: '#F3F4F6',
+  },
+  creatorListingFallback: {
+    backgroundColor: '#6D28D9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  creatorListingBadge: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: '#6D28D9',
+    backgroundColor: '#F3E8FF',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  creatorListingLoc: {
+    fontSize: 11.5,
+    color: '#6B7280',
+  },
+  creatorListingTitle: {
+    fontSize: 14.5,
+    fontWeight: '700',
+    color: '#111827',
+  },
+  creatorListingBio: {
+    fontSize: 12.5,
+    color: '#4B5563',
+    lineHeight: 17,
+  },
+  creatorListingPrice: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: '#111827',
+    marginTop: 2,
   },
 });

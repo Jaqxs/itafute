@@ -4,7 +4,6 @@ import {
   KeyboardAvoidingView,
   Modal,
   Platform,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -12,6 +11,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import {
   TANZANIA_REGIONS,
@@ -46,11 +46,50 @@ const LOCATION_OPTIONS: {
   id: ServiceLocationMode;
   labelEn: string;
   labelSw: string;
+  subEn: string;
+  subSw: string;
   icon: keyof typeof Ionicons.glyphMap;
 }[] = [
-  { id: 'in_studio', labelEn: 'At Studio / Office', labelSw: 'Ofisini / Studio', icon: 'business-outline' },
-  { id: 'mobile_home', labelEn: 'Home / On-Site Visit', labelSw: 'Huduma Nyumbani', icon: 'home-outline' },
-  { id: 'online', labelEn: 'Online / Remote', labelSw: 'Mtandaoni', icon: 'laptop-outline' },
+  {
+    id: 'in_studio',
+    labelEn: 'At Studio / Shop',
+    labelSw: 'Studio / Ofisini',
+    subEn: 'Visit provider',
+    subSw: 'Ofisini kwa mtaalamu',
+    icon: 'business-outline',
+  },
+  {
+    id: 'mobile_home',
+    labelEn: 'Home / On-Site',
+    labelSw: 'Nyumbani / Eneo',
+    subEn: 'Comes to you',
+    subSw: 'Anakuja ulipo',
+    icon: 'home-outline',
+  },
+  {
+    id: 'by_appointment',
+    labelEn: 'By Appointment',
+    labelSw: 'Kwa Miadi',
+    subEn: 'Reserved slot',
+    subSw: 'Muda maalum',
+    icon: 'calendar-outline',
+  },
+  {
+    id: 'project_based',
+    labelEn: 'Project / Site',
+    labelSw: 'Kwa Mradi',
+    subEn: 'Survey or contract',
+    subSw: 'Ukaguzi / mkataba',
+    icon: 'construct-outline',
+  },
+  {
+    id: 'online',
+    labelEn: 'Online / Remote',
+    labelSw: 'Mtandaoni',
+    subEn: 'Video or phone',
+    subSw: 'Simu au video',
+    icon: 'laptop-outline',
+  },
 ];
 
 const PAYMENT_METHODS: { id: PaymentMethod; label: string }[] = [
@@ -125,6 +164,22 @@ export function ServiceBookingModal({
   if (!offer) return null;
 
   const baseRate = offer.listing.basePriceTzs;
+  const pricingUnit =
+    offer.listing.pricingModel === 'hourly'
+      ? sw ? ' / saa' : ' / hr'
+      : offer.listing.pricingModel === 'daily'
+        ? sw ? ' / siku' : ' / day'
+        : '';
+  const rateCaption =
+    baseRate > 0
+      ? offer.listing.pricingModel === 'starting_from'
+        ? sw ? 'Kuanzia' : 'Starting from'
+        : offer.listing.pricingModel === 'hourly'
+          ? sw ? 'Kwa saa' : 'Hourly rate'
+          : offer.listing.pricingModel === 'daily'
+            ? sw ? 'Kwa siku' : 'Daily rate'
+            : sw ? 'Gharama' : 'Service rate'
+      : sw ? 'Makadirio' : 'Quote';
 
   async function handleSubmitBooking() {
     if (!offer) return;
@@ -199,22 +254,23 @@ export function ServiceBookingModal({
   }
 
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-      <SafeAreaView style={styles.root}>
+    <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
+      <SafeAreaView style={styles.root} edges={['top', 'bottom']}>
         <KeyboardAvoidingView
           style={styles.root}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
           <View style={styles.header}>
-            <Text style={styles.headerTitle}>
-              {sw ? 'Weka Miadi ya Huduma' : 'Book Service Appointment'}
-            </Text>
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-              <Ionicons name="close" size={20} color="#0F172A" />
+            <TouchableOpacity onPress={onClose} style={styles.closeBtn} activeOpacity={0.75}>
+              <Ionicons name="chevron-back" size={20} color="#0B1F45" />
             </TouchableOpacity>
+            <Text style={styles.headerTitle}>
+              {sw ? 'Weka Miadi ya Huduma' : 'Book Appointment'}
+            </Text>
+            <View style={{ width: 36 }} />
           </View>
 
-          <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+          <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
             {createdBooking ? (
               <View style={styles.confirmCard}>
                 <View style={styles.successIconWrap}>
@@ -305,21 +361,19 @@ export function ServiceBookingModal({
               <>
                 {/* Provider & Service Banner */}
                 <View style={styles.serviceBanner}>
-                  <View style={{ flex: 1, gap: 3 }}>
-                    <Text style={styles.providerName}>{offer.seller.shopName}</Text>
+                  <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+                    <Text style={styles.providerName} numberOfLines={1}>{offer.seller.shopName}</Text>
                     <Text style={styles.serviceTitle} numberOfLines={2}>{offer.listing.title}</Text>
-                    <Text style={styles.providerLoc}>
+                    <Text style={styles.providerLoc} numberOfLines={1}>
                       {offer.seller.ward ? `${offer.seller.ward}, ` : ''}
                       {offer.seller.district}
                       {offer.listing.serviceDuration ? ` · ${offer.listing.serviceDuration}` : ''}
                     </Text>
                   </View>
                   <View style={styles.rateTag}>
-                    <Text style={styles.rateTagCaption}>
-                      {baseRate > 0 ? (sw ? 'Gharama' : 'Rate') : sw ? 'Makadirio' : 'Quote'}
-                    </Text>
-                    <Text style={styles.rateTagVal}>
-                      {baseRate > 0 ? formatTzs(baseRate) : sw ? 'Bure' : 'Custom'}
+                    <Text style={styles.rateTagCaption}>{rateCaption}</Text>
+                    <Text style={styles.rateTagVal} numberOfLines={1}>
+                      {baseRate > 0 ? `${formatTzs(baseRate)}${pricingUnit}` : sw ? 'Omba Bei' : 'Custom quote'}
                     </Text>
                   </View>
                 </View>
@@ -354,18 +408,23 @@ export function ServiceBookingModal({
                 {/* Time Slot Picker */}
                 <View style={styles.fieldGroup}>
                   <Text style={styles.sectionLabel}>
-                    {sw ? 'Chagua Muda *' : 'Select Time Slot *'}
+                    {sw ? 'Chagua Muda *' : 'Select Time *'}
                   </Text>
-                  <View style={styles.wrapRow}>
+                  <View style={styles.slotGrid}>
                     {TIME_SLOTS.map((slot) => {
                       const active = timeSlot === slot;
                       return (
                         <TouchableOpacity
                           key={slot}
-                          style={[styles.slotPill, active && styles.slotPillActive]}
+                          style={[styles.slotCard, active && styles.slotCardActive]}
                           onPress={() => setTimeSlot(slot)}
                           activeOpacity={0.8}
                         >
+                          <Ionicons
+                            name="time-outline"
+                            size={14}
+                            color={active ? '#FFFFFF' : '#6B7280'}
+                          />
                           <Text style={[styles.slotText, active && styles.slotTextActive]}>{slot}</Text>
                         </TouchableOpacity>
                       );
@@ -378,7 +437,7 @@ export function ServiceBookingModal({
                   <Text style={styles.sectionLabel}>
                     {sw ? 'Mahali pa Huduma *' : 'Where do you need the service? *'}
                   </Text>
-                  <View style={styles.locModesCol}>
+                  <View style={styles.locModesGrid}>
                     {LOCATION_OPTIONS.map((opt) => {
                       const active = locationMode === opt.id;
                       return (
@@ -388,26 +447,34 @@ export function ServiceBookingModal({
                           onPress={() => setLocationMode(opt.id)}
                           activeOpacity={0.8}
                         >
-                          <Ionicons
-                            name={opt.icon}
-                            size={18}
-                            color={active ? '#1D4ED8' : '#475569'}
-                          />
-                          <Text style={[styles.locModeText, active && styles.locModeTextActive]}>
-                            {sw ? opt.labelSw : opt.labelEn}
-                          </Text>
-                          {active ? (
-                            <Ionicons name="checkmark-circle" size={18} color="#1D4ED8" style={{ marginLeft: 'auto' }} />
-                          ) : null}
+                          <View style={[styles.locIconWrap, active && styles.locIconWrapActive]}>
+                            <Ionicons
+                              name={opt.icon}
+                              size={15}
+                              color={active ? '#FFFFFF' : '#D24400'}
+                            />
+                          </View>
+                          <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+                            <Text style={[styles.locModeText, active && styles.locModeTextActive]} numberOfLines={1}>
+                              {sw ? opt.labelSw : opt.labelEn}
+                            </Text>
+                            <Text style={styles.locModeSub} numberOfLines={1}>
+                              {sw ? opt.subSw : opt.subEn}
+                            </Text>
+                          </View>
                         </TouchableOpacity>
                       );
                     })}
                   </View>
                 </View>
 
-                {locationMode === 'mobile_home' ? (
+                {(locationMode === 'mobile_home' || locationMode === 'project_based') ? (
                   <View style={styles.fieldGroup}>
-                    <Text style={styles.sectionLabel}>{sw ? 'Mkoa & Anwani Yako *' : 'Region & Street Address *'}</Text>
+                    <Text style={styles.sectionLabel}>
+                      {locationMode === 'project_based'
+                        ? sw ? 'Mkoa & Eneo la Mradi' : 'Region & Project Site Location'
+                        : sw ? 'Mkoa & Anwani Yako *' : 'Region & Street Address *'}
+                    </Text>
                     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.rowGap}>
                       {TANZANIA_REGIONS.slice(0, 12).map((reg) => {
                         const active = district === reg;
@@ -477,24 +544,36 @@ export function ServiceBookingModal({
                 </View>
 
                 {errorMsg ? <Text style={styles.errorText}>{errorMsg}</Text> : null}
-
-                <TouchableOpacity
-                  style={[styles.primaryBtn, submitting && { opacity: 0.65 }]}
-                  onPress={handleSubmitBooking}
-                  disabled={submitting}
-                  activeOpacity={0.85}
-                >
-                  {submitting ? (
-                    <ActivityIndicator size="small" color="#FFFFFF" />
-                  ) : (
-                    <Text style={styles.primaryBtnText}>
-                      {sw ? 'Tuma Ombi la Miadi' : 'Request Appointment'}
-                    </Text>
-                  )}
-                </TouchableOpacity>
               </>
             )}
           </ScrollView>
+
+          {!createdBooking ? (
+            <View style={styles.stickyFooter}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={styles.footerDateLine} numberOfLines={1}>
+                  {days.find((d) => d.value === selectedDate)?.dayLabel ?? selectedDate} · {timeSlot}
+                </Text>
+                <Text style={styles.footerRateLine} numberOfLines={1}>
+                  {baseRate > 0 ? `${formatTzs(baseRate)}${pricingUnit}` : sw ? 'Makadirio baada ya kuthibitisha' : 'Custom quote'}
+                </Text>
+              </View>
+              <TouchableOpacity
+                style={[styles.footerSubmitBtn, submitting && { opacity: 0.65 }]}
+                onPress={handleSubmitBooking}
+                disabled={submitting}
+                activeOpacity={0.85}
+              >
+                {submitting ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.primaryBtnText}>
+                    {sw ? 'Tuma Miadi' : 'Confirm Booking'}
+                  </Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          ) : null}
         </KeyboardAvoidingView>
       </SafeAreaView>
     </Modal>
@@ -507,31 +586,31 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
   },
   header: {
-    height: 56,
-    paddingHorizontal: 20,
+    height: 54,
+    paddingHorizontal: 18,
     borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
+    borderBottomColor: '#EBEBEB',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
   headerTitle: {
-    fontSize: 17,
+    fontSize: 16,
     fontWeight: '700',
-    color: '#0F172A',
+    color: '#0B1F45',
   },
   closeBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: '#F8FAFC',
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#FAF0E8',
     alignItems: 'center',
     justifyContent: 'center',
   },
   content: {
     padding: 20,
-    paddingBottom: 48,
-    gap: 18,
+    paddingBottom: 36,
+    gap: 20,
   },
   serviceBanner: {
     flexDirection: 'row',
@@ -540,166 +619,189 @@ const styles = StyleSheet.create({
     gap: 12,
     padding: 14,
     borderRadius: 16,
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
+    backgroundColor: '#0B1F45',
   },
   providerName: {
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: '700',
-    color: '#1D4ED8',
+    color: 'rgba(255,255,255,0.75)',
     textTransform: 'uppercase',
     letterSpacing: 0.4,
   },
   serviceTitle: {
     fontSize: 15.5,
     fontWeight: '700',
-    color: '#0F172A',
+    color: '#FFFFFF',
   },
   providerLoc: {
     fontSize: 12.5,
-    color: '#64748B',
+    color: 'rgba(255,255,255,0.8)',
   },
   rateTag: {
+    flexShrink: 0,
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 12,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
+    backgroundColor: '#D24400',
     alignItems: 'flex-end',
   },
   rateTagCaption: {
-    fontSize: 10,
-    color: '#64748B',
+    fontSize: 10.5,
+    color: 'rgba(255,255,255,0.88)',
     fontWeight: '600',
+    textTransform: 'uppercase',
+    letterSpacing: 0.3,
   },
   rateTagVal: {
-    fontSize: 14,
+    fontSize: 14.5,
     fontWeight: '700',
-    color: '#0F172A',
+    color: '#FFFFFF',
+    marginTop: 1,
   },
   fieldGroup: {
-    gap: 8,
+    gap: 9,
   },
   sectionLabel: {
-    fontSize: 13,
+    fontSize: 13.5,
     fontWeight: '700',
-    color: '#0F172A',
+    color: '#0B1F45',
   },
   rowGap: {
     gap: 8,
   },
   dateCard: {
-    minWidth: 78,
+    minWidth: 74,
     paddingVertical: 10,
     paddingHorizontal: 12,
     borderRadius: 14,
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1.5,
-    borderColor: '#E2E8F0',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#EBEBEB',
     alignItems: 'center',
     gap: 2,
   },
   dateCardActive: {
-    backgroundColor: '#0F172A',
-    borderColor: '#0F172A',
+    backgroundColor: '#D24400',
+    borderColor: '#D24400',
   },
   dateDayText: {
     fontSize: 11.5,
-    fontWeight: '600',
+    fontWeight: '500',
     color: '#64748B',
   },
   dateNumText: {
     fontSize: 13.5,
     fontWeight: '700',
-    color: '#0F172A',
+    color: '#0B1F45',
   },
   dateTextActive: {
     color: '#FFFFFF',
   },
-  wrapRow: {
+  slotGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
   },
-  slotPill: {
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 999,
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1.5,
-    borderColor: '#E2E8F0',
+  slotCard: {
+    width: '31.5%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 11,
+    borderRadius: 12,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#EBEBEB',
   },
-  slotPillActive: {
-    backgroundColor: '#EFF6FF',
-    borderColor: '#1D4ED8',
+  slotCardActive: {
+    backgroundColor: '#D24400',
+    borderColor: '#D24400',
   },
   slotText: {
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: '600',
-    color: '#334155',
+    color: '#374151',
   },
   slotTextActive: {
-    color: '#1D4ED8',
+    color: '#FFFFFF',
     fontWeight: '700',
   },
-  locModesCol: {
+  locModesGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 8,
   },
   locModeCard: {
+    width: '48.5%',
+    flexGrow: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    borderRadius: 14,
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1.5,
-    borderColor: '#E2E8F0',
+    gap: 9,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+    borderRadius: 12,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#EBEBEB',
   },
   locModeCardActive: {
-    backgroundColor: '#EFF6FF',
-    borderColor: '#1D4ED8',
+    backgroundColor: '#FFF4EE',
+    borderColor: '#D24400',
+    borderWidth: 1.5,
+  },
+  locIconWrap: {
+    width: 28,
+    height: 28,
+    borderRadius: 8,
+    backgroundColor: '#FAF0E8',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  locIconWrapActive: {
+    backgroundColor: '#D24400',
   },
   locModeText: {
-    fontSize: 13.5,
+    fontSize: 12.5,
     fontWeight: '600',
-    color: '#334155',
+    color: '#0B1F45',
   },
   locModeTextActive: {
-    color: '#1D4ED8',
     fontWeight: '700',
+  },
+  locModeSub: {
+    fontSize: 10.5,
+    color: '#6B7280',
   },
   regionChip: {
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: 999,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#F7F7F7',
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: '#EBEBEB',
   },
   regionChipActive: {
-    backgroundColor: '#1D4ED8',
-    borderColor: '#1D4ED8',
+    backgroundColor: '#D24400',
+    borderColor: '#D24400',
   },
   regionChipText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#334155',
+    color: '#374151',
   },
   regionChipTextActive: {
     color: '#FFFFFF',
   },
   input: {
-    height: 48,
-    backgroundColor: '#F8FAFC',
+    height: 46,
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 14,
+    borderColor: '#D1D5DB',
+    borderRadius: 12,
     paddingHorizontal: 14,
     fontSize: 14.5,
-    color: '#0F172A',
+    color: '#111827',
   },
   errorText: {
     fontSize: 13,
@@ -707,22 +809,50 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   primaryBtn: {
-    height: 50,
-    borderRadius: 999,
-    backgroundColor: '#1D4ED8',
+    height: 48,
+    borderRadius: 12,
+    backgroundColor: '#D24400',
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 4,
   },
   primaryBtnText: {
-    fontSize: 15,
+    fontSize: 14.5,
     fontWeight: '700',
     color: '#FFFFFF',
+  },
+  stickyFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#EBEBEB',
+    backgroundColor: '#FFFFFF',
+  },
+  footerDateLine: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: '#0B1F45',
+  },
+  footerRateLine: {
+    fontSize: 12,
+    color: '#64748B',
+    marginTop: 1,
+  },
+  footerSubmitBtn: {
+    height: 46,
+    paddingHorizontal: 20,
+    borderRadius: 12,
+    backgroundColor: '#D24400',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   secondaryBtn: {
     height: 48,
     borderRadius: 999,
-    backgroundColor: '#0F172A',
+    backgroundColor: '#0B1F45',
     alignItems: 'center',
     justifyContent: 'center',
   },

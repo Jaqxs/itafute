@@ -298,12 +298,16 @@ export const itafuteApi = {
     recentCategories?: string[];
     recentQueries?: string[];
     recentBrands?: string[];
+    followerKey?: string;
+    followedShopIds?: string[];
   }): Promise<DiscoveryFeedResponse> {
     const query = new URLSearchParams();
     if (params?.district) query.set('district', params.district);
     if (params?.recentCategories?.length) query.set('recentCategories', params.recentCategories.join(','));
     if (params?.recentQueries?.length) query.set('recentQueries', params.recentQueries.join(','));
     if (params?.recentBrands?.length) query.set('recentBrands', params.recentBrands.join(','));
+    if (params?.followerKey) query.set('followerKey', params.followerKey);
+    if (params?.followedShopIds?.length) query.set('followedShopIds', params.followedShopIds.join(','));
     const qs = query.toString();
     return apiFetch<DiscoveryFeedResponse>(`/api/v1/discovery/feed${qs ? `?${qs}` : ''}`);
   },
@@ -328,6 +332,30 @@ export const itafuteApi = {
 
   comparePrices(canonicalGroupId: string): Promise<CompareResponse> {
     return apiFetch<CompareResponse>(`/api/v1/compare/${encodeURIComponent(canonicalGroupId)}`);
+  },
+
+  getRecommendedProducts(
+    listingId: string,
+    params?: {
+      title?: string;
+      categoryId?: string;
+      sellerId?: string;
+      brand?: string;
+      basePriceTzs?: number;
+    },
+  ): Promise<{
+    sameShop: ListingWithSeller[];
+    otherShops: ListingWithSeller[];
+    recommended: ListingWithSeller[];
+  }> {
+    const q = new URLSearchParams();
+    if (params?.title) q.set('title', params.title);
+    if (params?.categoryId) q.set('categoryId', params.categoryId);
+    if (params?.sellerId) q.set('sellerId', params.sellerId);
+    if (params?.brand) q.set('brand', params.brand);
+    if (params?.basePriceTzs) q.set('basePriceTzs', String(params.basePriceTzs));
+    const qs = q.toString();
+    return apiFetch(`/api/v1/listings/${encodeURIComponent(listingId)}/recommended${qs ? `?${qs}` : ''}`);
   },
 
   listRequests(): Promise<RequestsResponse> {

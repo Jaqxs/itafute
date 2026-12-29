@@ -25,15 +25,18 @@ import { formatTzs } from '../utils/format';
 interface DiscoveryFeedSectionProps {
   feed: DiscoveryFeedResponse;
   lang: LanguageCode;
+  cityName?: string;
+  prioritizePersonalized?: boolean;
   onSelectListing: (item: ListingWithSeller) => void;
-  onSelectCategory: (categoryId: string) => void;
+  onSelectCategory?: (categoryId: string) => void;
 }
 
 export function DiscoveryFeedSection({
   feed,
   lang,
+  cityName,
+  prioritizePersonalized = false,
   onSelectListing,
-  onSelectCategory,
 }: DiscoveryFeedSectionProps) {
   const t = I18N_STRINGS[lang];
   const [activeVideo, setActiveVideo] = useState<DiscoveryVideoItem | null>(null);
@@ -134,41 +137,36 @@ export function DiscoveryFeedSection({
     feed.newFromConnectedShops.length > 0 ||
     feed.trendingProducts.length > 0 ||
     feed.sponsoredProducts.length > 0 ||
-    feed.personalizedForYou.length > 0 ||
-    feed.categorySpotlights.fashion.length > 0 ||
-    feed.categorySpotlights.beauty.length > 0 ||
-    feed.categorySpotlights.electronics.length > 0 ||
-    feed.categorySpotlights.home.length > 0;
+    feed.personalizedForYou.length > 0;
 
   if (!hasAnyContent) return null;
 
+  const trendingTitle = cityName
+    ? lang === 'sw'
+      ? `Zinazovuma ${cityName}`
+      : `Trending in ${cityName}`
+    : t.discoverTrendingTitle;
+
   return (
     <View style={styles.wrapper}>
-      {/* 1. Sponsored Products (Clearly Labelled) */}
+      {/* 1. Personalised Recommendations at the top when following shops */}
+      {prioritizePersonalized
+        ? renderHorizontalShelf(t.discoverPersonalizedTitle, feed.personalizedForYou)
+        : null}
+
+      {/* 2. Sponsored Products (Clearly Labelled) */}
       {renderHorizontalShelf(t.discoverSponsoredTitle, feed.sponsoredProducts, { sponsored: true })}
 
       {/* 3. New from Connected Shops */}
       {renderHorizontalShelf(t.discoverNewTitle, feed.newFromConnectedShops)}
 
-      {/* 4. Trending Products */}
-      {renderHorizontalShelf(t.discoverTrendingTitle, feed.trendingProducts)}
+      {/* 4. Trending Products in Current City */}
+      {renderHorizontalShelf(trendingTitle, feed.trendingProducts)}
 
-      {/* 5. Category Spotlights: Fashion, Beauty, Electronics, Home */}
-      {renderHorizontalShelf(t.catFashion, feed.categorySpotlights.fashion, {
-        onSeeAll: () => onSelectCategory('fashion'),
-      })}
-      {renderHorizontalShelf(t.catBeauty, feed.categorySpotlights.beauty, {
-        onSeeAll: () => onSelectCategory('beauty'),
-      })}
-      {renderHorizontalShelf(t.catElectronics, feed.categorySpotlights.electronics, {
-        onSeeAll: () => onSelectCategory('electronics'),
-      })}
-      {renderHorizontalShelf(t.catHome, feed.categorySpotlights.home, {
-        onSeeAll: () => onSelectCategory('home'),
-      })}
-
-      {/* 6. Personalised Recommendations */}
-      {renderHorizontalShelf(t.discoverPersonalizedTitle, feed.personalizedForYou)}
+      {/* 5. Personalised Recommendations */}
+      {!prioritizePersonalized
+        ? renderHorizontalShelf(t.discoverPersonalizedTitle, feed.personalizedForYou)
+        : null}
 
       {/* In-App Video / Reel Preview Modal with Shoppable Extracted Products */}
       <Modal

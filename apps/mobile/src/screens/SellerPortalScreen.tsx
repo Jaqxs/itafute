@@ -32,16 +32,19 @@ import {
   type SellerBusinessType,
   type SellerOffer,
   type SellerProfile,
+  type SellerWorkLocationType,
   type ServiceBooking,
   type ServiceLocationMode,
+  type ServiceMainCategory,
   type ServicePricingModel,
+  type ServiceProfession,
   type ShopWorker,
 } from '@itafute/shared';
 import { getApiBaseUrl, sellerApi, type SellerAnalyticsResponse } from '../api/sellerClient';
 import { ServiceProfessionSelector } from '../components/ServiceProfessionSelector';
 import { resolveOrderStage, ShopOrderCard } from '../components/ShopOrderCard';
 import { TOKENS } from '../theme/tokens';
-import { formatTzs } from '../utils/format';
+import { formatAmountInput, formatTzs, parseAmountInput } from '../utils/format';
 
 export type SellerTabKey = 'inventory' | 'requests' | 'sync' | 'orders' | 'profile';
 type InventoryFilter = 'all' | 'active' | 'out_of_stock' | 'draft';
@@ -66,6 +69,8 @@ const SERVICE_DURATIONS = ['30 min', '1 hr', '2 hrs', 'Half Day', 'Full Day'] as
 const SERVICE_LOCATION_MODES: { id: ServiceLocationMode; labelEn: string; labelSw: string }[] = [
   { id: 'in_studio', labelEn: 'At Studio / Shop', labelSw: 'Ofisini / Studio' },
   { id: 'mobile_home', labelEn: 'Mobile / Home Visit', labelSw: 'Huduma Nyumbani' },
+  { id: 'by_appointment', labelEn: 'By Appointment', labelSw: 'Kwa Miadi' },
+  { id: 'project_based', labelEn: 'Project-Based', labelSw: 'Kwa Mradi' },
   { id: 'online', labelEn: 'Online / Remote', labelSw: 'Mtandaoni' },
 ];
 
@@ -150,12 +155,13 @@ export function SellerPortalScreen({
 
   // Add product / service modal + Camera/Gallery photo
   const [showAddModal, setShowAddModal] = useState(false);
+  const [serviceAddMode, setServiceAddMode] = useState<'package' | 'new_service'>('package');
   const [prodTitle, setProdTitle] = useState('');
   const [prodBrand, setProdBrand] = useState('');
   const [prodCategory, setProdCategory] = useState('electronics');
   const [prodPrice, setProdPrice] = useState('');
   const [prodStock, setProdStock] = useState('3');
-  const [prodDeliveryFee, setProdDeliveryFee] = useState('5000');
+  const [prodDeliveryFee, setProdDeliveryFee] = useState('5,000');
   const [prodDesc, setProdDesc] = useState('');
   const [prodPhotos, setProdPhotos] = useState<Array<{ uri: string; dataUri: string; base64?: string }>>([]);
 
@@ -168,8 +174,14 @@ export function SellerPortalScreen({
   // Send offer fields
   const [offerReqId, setOfferReqId] = useState<string | null>(null);
   const [offerPrice, setOfferPrice] = useState('');
-  const [offerDelivery, setOfferDelivery] = useState('5000');
+  const [offerDelivery, setOfferDelivery] = useState('5,000');
   const [offerEta, setOfferEta] = useState('60');
+
+  const [shopYearsExp, setShopYearsExp] = useState('');
+  const [shopAvailabilityHours, setShopAvailabilityHours] = useState('');
+  const [newClientInput, setNewClientInput] = useState('');
+  const [serviceMainCats, setServiceMainCats] = useState<ServiceMainCategory[]>([]);
+  const [serviceProfs, setServiceProfs] = useState<ServiceProfession[]>([]);
 
   // Instagram & Website sync fields
   const [igCaption, setIgCaption] = useState('');
@@ -180,13 +192,78 @@ export function SellerPortalScreen({
   const selectedSeller = loggedOut ? null : (sellers.find((s) => s.id === selectedSellerId) ?? null);
   const isServiceProvider = selectedSeller?.businessType === 'service';
   const activeCategories = isServiceProvider ? SERVICE_CATEGORIES : PRODUCT_CATEGORIES;
+  const registeredProfessions = useMemo(() => {
+    if (!selectedSeller || !isServiceProvider) return [] as ServiceProfession[];
+    const ids = new Set(selectedSeller.professionIds ?? []);
+    return serviceProfs.filter((p) => ids.has(p.id));
+  }, [selectedSeller, isServiceProvider, serviceProfs]);
+
+  const registeredServiceCategoryIds = useMemo(() => {
+    if (!selectedSeller) return [] as string[];
+    const ids = new Set<string>(selectedSeller.mainCategoryIds ?? []);
+    for (const p of registeredProfessions) {
+      if (p.mainCategoryId) ids.add(p.mainCategoryId);
+    }
+    if (ids.size === 0) {
+      for (const l of listings) {
+        if (l.vertical === 'service' && l.categoryId) ids.add(l.categoryId);
+      }
+    }
+    return Array.from(ids);
+  }, [selectedSeller, registeredProfessions, listings]);
+
+  const resolveServiceCatLabel = useCallback(
+    (catId: string): string => {
+      const dirCat = serviceMainCats.find((c) => c.id === catId);
+      if (dirCat) return sw ? dirCat.nameSw : dirCat.nameEn;
+      return getCategoryLabel(catId, lang);
+    },
+    [serviceMainCats, sw, lang],
+  );
+
+  const allDirectoryServiceOptions = useMemo(() => {
+    if (serviceMainCats.length > 0) {
+      return serviceMainCats.map((c) => ({
+        id: c.id,
+        labelEn: c.nameEn,
+        labelSw: c.nameSw,
+      }));
+    }
+    return SERVICE_CATEGORIES.map((c) => ({
+      id: c.id,
+      labelEn: c.labelEn,
+      labelSw: c.labelSw,
+    }));
+  }, [serviceMainCats]);
+
+  const industryMatchedCategories = useMemo(() => {
+    if (!isServiceProvider) return activeCategories;
+    if (registeredServiceCategoryIds.length === 0) return allDirectoryServiceOptions;
+    const matched = registeredServiceCategoryIds.map((id) => {
+      const dir = serviceMainCats.find((c) => c.id === id);
+      if (dir) return { id: dir.id, labelEn: dir.nameEn, labelSw: dir.nameSw };
+      const shared = SERVICE_CATEGORIES.find((c) => c.id === id);
+      if (shared) return { id: shared.id, labelEn: shared.labelEn, labelSw: shared.labelSw };
+      return { id, labelEn: resolveServiceCatLabel(id), labelSw: resolveServiceCatLabel(id) };
+    });
+    return matched;
+  }, [isServiceProvider, activeCategories, registeredServiceCategoryIds, allDirectoryServiceOptions, serviceMainCats, resolveServiceCatLabel]);
+
   const themeAccent = isServiceProvider ? '#6D28D9' : TOKENS.color.accent;
   const themeAccentSoft = isServiceProvider ? '#F5F3FF' : TOKENS.color.accentSoft;
 
-  function openAddModalForCategory(categoryId?: string) {
-    const defaultCat = categoryId && activeCategories.some((c) => c.id === categoryId)
+  function openAddModalForCategory(categoryId?: string, mode: 'package' | 'new_service' = 'package') {
+    const pool =
+      isServiceProvider && mode === 'package'
+        ? industryMatchedCategories
+        : isServiceProvider && mode === 'new_service'
+          ? allDirectoryServiceOptions.filter((c) => !registeredServiceCategoryIds.includes(c.id))
+          : activeCategories;
+    const effectivePool = pool.length > 0 ? pool : allDirectoryServiceOptions;
+    const defaultCat = categoryId && effectivePool.some((c) => c.id === categoryId)
       ? categoryId
-      : activeCategories[0].id;
+      : effectivePool[0].id;
+    setServiceAddMode(mode);
     setProdCategory(defaultCat);
     setShowAddModal(true);
   }
@@ -279,6 +356,13 @@ export function SellerPortalScreen({
 
   useEffect(() => {
     loadSellers();
+    sellerApi
+      .getServiceDirectory()
+      .then((res) => {
+        setServiceMainCats(res.mainCategories);
+        setServiceProfs(res.professions);
+      })
+      .catch(() => {});
   }, [loadSellers]);
 
   useEffect(() => {
@@ -348,7 +432,7 @@ export function SellerPortalScreen({
 
   function openRegisterModal() {
     setShopName('');
-    setShopBusinessType('product');
+    setShopBusinessType(isServiceProvider ? 'service' : 'product');
     setShopDistrict('Dar es Salaam');
     setShopDistrictName('');
     setShopWard('');
@@ -356,6 +440,8 @@ export function SellerPortalScreen({
     setShopProfessionIds([]);
     setShopBio('');
     setShopStartingPrice('');
+    setShopYearsExp('');
+    setShopAvailabilityHours('');
     setShopWhatsapp('');
     setShopInstagram('');
     setShopReturnPolicy('7-day exchange for unused items with receipt');
@@ -372,7 +458,9 @@ export function SellerPortalScreen({
     setShopAreasCovered((selectedSeller.areasCovered ?? []).join(', '));
     setShopProfessionIds(selectedSeller.professionIds ?? []);
     setShopBio(selectedSeller.bio ?? '');
-    setShopStartingPrice(selectedSeller.startingPriceTzs ? String(selectedSeller.startingPriceTzs) : '');
+    setShopStartingPrice(selectedSeller.startingPriceTzs ? formatAmountInput(selectedSeller.startingPriceTzs) : '');
+    setShopYearsExp(selectedSeller.yearsExperience ? String(selectedSeller.yearsExperience) : '');
+    setShopAvailabilityHours(selectedSeller.availabilityHours ?? '');
     setShopWhatsapp(selectedSeller.whatsappNumber);
     setShopInstagram(selectedSeller.instagramHandle ?? '');
     setShopReturnPolicy(selectedSeller.returnPolicy ?? '7-day exchange for unused items with receipt');
@@ -388,7 +476,8 @@ export function SellerPortalScreen({
       .split(',')
       .map((a) => a.trim())
       .filter(Boolean);
-    const startingPriceNum = Number(shopStartingPrice.replace(/[^\d]/g, '')) || undefined;
+    const startingPriceNum = parseAmountInput(shopStartingPrice) || undefined;
+    const yearsExpNum = Number(shopYearsExp.replace(/[^\d]/g, '')) || undefined;
     setBusy(true);
     setNotice(null);
     try {
@@ -403,11 +492,13 @@ export function SellerPortalScreen({
           whatsappNumber: shopWhatsapp.trim(),
           instagramHandle: shopInstagram.trim() || undefined,
           returnPolicy: shopReturnPolicy.trim() || undefined,
+          bio: shopBio.trim() || undefined,
+          yearsExperience: yearsExpNum,
+          availabilityHours: shopAvailabilityHours.trim() || undefined,
           ...(shopBusinessType === 'service'
             ? {
                 professionIds: shopProfessionIds,
                 areasCovered: areasArr,
-                bio: shopBio.trim() || undefined,
                 startingPriceTzs: startingPriceNum,
               }
             : {}),
@@ -448,6 +539,112 @@ export function SellerPortalScreen({
       }
     } catch (err) {
       setNotice({ kind: 'error', text: err instanceof Error ? err.message : 'Shop save failed.' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handlePickStorefrontImage(field: 'coverImageUrl' | 'avatarUrl') {
+    if (!selectedSeller) return;
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) return;
+      const res = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        quality: 0.65,
+        base64: true,
+      });
+      if (res.canceled || !res.assets[0]) return;
+      const asset = res.assets[0];
+      const dataUri = asset.base64
+        ? `data:${asset.mimeType || 'image/jpeg'};base64,${asset.base64}`
+        : asset.uri;
+      setBusy(true);
+      const updated = await sellerApi.updateSeller(selectedSeller.id, { [field]: dataUri });
+      setSellers((prev) => prev.map((s) => (s.id === updated.seller.id ? updated.seller : s)));
+      onSellerUpdated?.(updated.seller);
+      setNotice({
+        kind: 'info',
+        text: field === 'coverImageUrl'
+          ? sw ? 'Picha ya jalada imesasishwa.' : 'Storefront cover photo updated.'
+          : sw ? 'Nembo ya biashara imesasishwa.' : 'Storefront logo updated.',
+      });
+    } catch {
+      setNotice({ kind: 'error', text: sw ? 'Imeshindwa kupakia picha.' : 'Failed to upload image.' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handlePickPortfolioPhoto() {
+    if (!selectedSeller) return;
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) return;
+      const res = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        quality: 0.65,
+        base64: true,
+      });
+      if (res.canceled || !res.assets[0]) return;
+      const asset = res.assets[0];
+      const dataUri = asset.base64
+        ? `data:${asset.mimeType || 'image/jpeg'};base64,${asset.base64}`
+        : asset.uri;
+      const next = [...(selectedSeller.portfolioImageUrls ?? []), dataUri];
+      setBusy(true);
+      const updated = await sellerApi.updateSeller(selectedSeller.id, { portfolioImageUrls: next });
+      setSellers((prev) => prev.map((s) => (s.id === updated.seller.id ? updated.seller : s)));
+      onSellerUpdated?.(updated.seller);
+      setNotice({ kind: 'info', text: sw ? 'Picha ya kazi imeongezwa.' : 'Portfolio photo added.' });
+    } catch {
+      setNotice({ kind: 'error', text: sw ? 'Imeshindwa kuongeza picha.' : 'Could not add portfolio photo.' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRemovePortfolioPhoto(index: number) {
+    if (!selectedSeller) return;
+    const next = (selectedSeller.portfolioImageUrls ?? []).filter((_, i) => i !== index);
+    setBusy(true);
+    try {
+      const updated = await sellerApi.updateSeller(selectedSeller.id, { portfolioImageUrls: next });
+      setSellers((prev) => prev.map((s) => (s.id === updated.seller.id ? updated.seller : s)));
+      onSellerUpdated?.(updated.seller);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleAddNotableClient() {
+    if (!selectedSeller || !newClientInput.trim()) return;
+    const clean = newClientInput.trim();
+    const existing = selectedSeller.notableClients ?? [];
+    if (existing.some((c) => c.toLowerCase() === clean.toLowerCase())) {
+      setNewClientInput('');
+      return;
+    }
+    const next = [...existing, clean];
+    setBusy(true);
+    try {
+      const updated = await sellerApi.updateSeller(selectedSeller.id, { notableClients: next });
+      setSellers((prev) => prev.map((s) => (s.id === updated.seller.id ? updated.seller : s)));
+      onSellerUpdated?.(updated.seller);
+      setNewClientInput('');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRemoveNotableClient(client: string) {
+    if (!selectedSeller) return;
+    const next = (selectedSeller.notableClients ?? []).filter((c) => c !== client);
+    setBusy(true);
+    try {
+      const updated = await sellerApi.updateSeller(selectedSeller.id, { notableClients: next });
+      setSellers((prev) => prev.map((s) => (s.id === updated.seller.id ? updated.seller : s)));
+      onSellerUpdated?.(updated.seller);
     } finally {
       setBusy(false);
     }
@@ -517,7 +714,7 @@ export function SellerPortalScreen({
         if (activeCategories.some((c) => c.id === res.brief?.category)) {
           setProdCategory(res.brief.category);
         }
-        if (res.brief.priceMinTzs > 0) setProdPrice(String(res.brief.priceMinTzs));
+        if (res.brief.priceMinTzs > 0) setProdPrice(formatAmountInput(res.brief.priceMinTzs));
         if (res.brief.visualDetails) setProdDesc(res.brief.visualDetails);
         setNotice({
           kind: 'info',
@@ -532,7 +729,8 @@ export function SellerPortalScreen({
   }
 
   async function handleAddProduct() {
-    if (!selectedSellerId || !prodTitle.trim() || !Number(prodPrice)) {
+    const parsedProdPrice = parseAmountInput(prodPrice);
+    if (!selectedSellerId || !prodTitle.trim() || !parsedProdPrice) {
       setNotice({
         kind: 'error',
         text: isServiceProvider
@@ -554,9 +752,9 @@ export function SellerPortalScreen({
         brand: isServiceProvider ? undefined : prodBrand.trim() || undefined,
         categoryId: prodCategory,
         vertical: isServiceProvider ? 'service' : 'product',
-        basePriceTzs: Number(prodPrice),
+        basePriceTzs: parseAmountInput(prodPrice),
         stockQty: isServiceProvider ? 1 : Math.max(1, Number(prodStock) || 1),
-        deliveryFeeTzs: isServiceProvider ? 0 : Math.max(0, Number(prodDeliveryFee) || 0),
+        deliveryFeeTzs: isServiceProvider ? 0 : Math.max(0, parseAmountInput(prodDeliveryFee)),
         description: prodDesc.trim(),
         imageUrls: prodPhotos.map((p) => p.dataUri),
         ...(isServiceProvider
@@ -568,6 +766,17 @@ export function SellerPortalScreen({
             }
           : {}),
       });
+      if (
+        isServiceProvider &&
+        serviceAddMode === 'new_service' &&
+        selectedSeller &&
+        !registeredServiceCategoryIds.includes(prodCategory)
+      ) {
+        const nextCats = [...registeredServiceCategoryIds, prodCategory];
+        const updated = await sellerApi.updateSeller(selectedSeller.id, { mainCategoryIds: nextCats });
+        setSellers((prev) => prev.map((s) => (s.id === updated.seller.id ? updated.seller : s)));
+        onSellerUpdated?.(updated.seller);
+      }
       setProdTitle('');
       setProdBrand('');
       setProdPrice('');
@@ -610,7 +819,7 @@ export function SellerPortalScreen({
   function openEditingListing(item: ProductListing) {
     setEditingListingId(item.id);
     setEditTitle(item.title);
-    setEditPrice(String(item.basePriceTzs));
+    setEditPrice(formatAmountInput(item.basePriceTzs));
     setEditStock(String(item.stockQty));
     setEditImages([...(item.imageUrls ?? [])]);
   }
@@ -690,7 +899,7 @@ export function SellerPortalScreen({
   }
 
   async function handleSaveInlineEdit(item: ProductListing) {
-    const p = Number(editPrice);
+    const p = parseAmountInput(editPrice);
     const s = Math.max(0, Number(editStock));
     if (!p || p <= 0) return;
     setBusy(true);
@@ -733,14 +942,15 @@ export function SellerPortalScreen({
   }
 
   async function handleSendOffer(requestId: string) {
-    if (!selectedSellerId || !Number(offerPrice)) return;
+    const parsedOfferPrice = parseAmountInput(offerPrice);
+    if (!selectedSellerId || !parsedOfferPrice) return;
     setBusy(true);
     setNotice(null);
     try {
       await sellerApi.submitRequestOffer(requestId, {
         sellerId: selectedSellerId,
-        offeredPriceTzs: Number(offerPrice),
-        deliveryFeeTzs: Math.max(0, Number(offerDelivery) || 0),
+        offeredPriceTzs: parsedOfferPrice,
+        deliveryFeeTzs: Math.max(0, parseAmountInput(offerDelivery)),
         etaMinutes: Math.max(15, Number(offerEta) || 60),
       });
       setOfferReqId(null);
@@ -828,7 +1038,7 @@ export function SellerPortalScreen({
         caption: igCaption.trim(),
       });
       setIgCaption('');
-      setDraftPrices((p) => ({ ...p, [res.draft.id]: String(res.draft.basePriceTzs || '') }));
+      setDraftPrices((p) => ({ ...p, [res.draft.id]: formatAmountInput(res.draft.basePriceTzs) }));
       setDraftStocks((p) => ({ ...p, [res.draft.id]: String(res.draft.stockQty || 3) }));
       await loadWorkspace(selectedSellerId);
       setNotice({
@@ -843,7 +1053,7 @@ export function SellerPortalScreen({
   }
 
   async function handleApproveDraft(draft: ProductListing) {
-    const priceTzs = Number(draftPrices[draft.id] ?? draft.basePriceTzs);
+    const priceTzs = draftPrices[draft.id] !== undefined ? parseAmountInput(draftPrices[draft.id]) : draft.basePriceTzs;
     const stockQty = Math.max(1, Number(draftStocks[draft.id] ?? draft.stockQty) || 1);
     if (!priceTzs || priceTzs <= 0) {
       setNotice({ kind: 'error', text: sw ? 'Weka bei sahihi ya TZS.' : 'Enter a valid TZS price.' });
@@ -1037,7 +1247,7 @@ export function SellerPortalScreen({
 
             <TouchableOpacity style={[styles.primaryBtn, { width: '100%', flexDirection: 'row', gap: 6 }]} onPress={openRegisterModal}>
               <Ionicons name="add" size={18} color={TOKENS.color.white} />
-              <Text style={styles.primaryBtnText}>{sw ? 'Ongeza Duka Jipya' : 'Add Shop'}</Text>
+              <Text style={styles.primaryBtnText}>{sw ? 'Sajili Biashara Mpya' : 'Register Seller'}</Text>
             </TouchableOpacity>
           </View>
         )}
@@ -1080,16 +1290,16 @@ export function SellerPortalScreen({
                     </Text>
                   </View>
                 </View>
-                <TouchableOpacity
-                  style={[styles.addHeaderBtn, { backgroundColor: themeAccent }]}
-                  onPress={() => openAddModalForCategory(selectedCategoryFilter === 'all' ? undefined : selectedCategoryFilter)}
-                  activeOpacity={0.8}
-                >
-                  <Ionicons name="add" size={16} color={TOKENS.color.white} />
-                  <Text style={styles.addHeaderBtnText}>
-                    {isServiceProvider ? (sw ? 'Huduma' : 'Service') : sw ? 'Bidhaa' : 'Product'}
-                  </Text>
-                </TouchableOpacity>
+                {!isServiceProvider ? (
+                  <TouchableOpacity
+                    style={[styles.addHeaderBtn, { backgroundColor: themeAccent }]}
+                    onPress={() => openAddModalForCategory(selectedCategoryFilter === 'all' ? undefined : selectedCategoryFilter)}
+                    activeOpacity={0.8}
+                  >
+                    <Ionicons name="add" size={16} color={TOKENS.color.white} />
+                    <Text style={styles.addHeaderBtnText}>{sw ? 'Bidhaa' : 'Product'}</Text>
+                  </TouchableOpacity>
+                ) : null}
               </View>
 
               <View style={styles.ledgerMetrics}>
@@ -1160,7 +1370,7 @@ export function SellerPortalScreen({
                       : `${sw ? 'Bidhaa Zote' : 'All Products'} (${listings.length})`}
                   </Text>
                 </TouchableOpacity>
-                {activeCategories.map((cat) => {
+                {(isServiceProvider ? industryMatchedCategories : activeCategories).map((cat) => {
                   const count = categoryCounts[cat.id] ?? 0;
                   const active = selectedCategoryFilter === cat.id;
                   return (
@@ -1242,11 +1452,11 @@ export function SellerPortalScreen({
                 </Text>
                 <TouchableOpacity
                   style={[styles.primaryBtn, { marginTop: 8, backgroundColor: themeAccent }]}
-                  onPress={() => openAddModalForCategory(selectedCategoryFilter === 'all' ? undefined : selectedCategoryFilter)}
+                  onPress={() => openAddModalForCategory(selectedCategoryFilter === 'all' ? undefined : selectedCategoryFilter, 'package')}
                 >
                   <Text style={styles.primaryBtnText}>
                     {isServiceProvider
-                      ? sw ? '+ Ongeza Huduma' : '+ Publish Service'
+                      ? sw ? '+ Ongeza Kifurushi cha Huduma' : '+ Add Service Package'
                       : sw ? '+ Pakia Bidhaa' : '+ Publish Product'}
                   </Text>
                 </TouchableOpacity>
@@ -1278,7 +1488,7 @@ export function SellerPortalScreen({
                         );
                       })()}
                       <Text style={styles.catSectionTitle}>
-                        {getCategoryLabel(section.categoryId, lang)}
+                        {isServiceProvider ? resolveServiceCatLabel(section.categoryId) : getCategoryLabel(section.categoryId, lang)}
                       </Text>
                       <View style={styles.catCountPill}>
                         <Text style={styles.catCountText}>{section.items.length}</Text>
@@ -1286,11 +1496,11 @@ export function SellerPortalScreen({
                     </View>
                     <TouchableOpacity
                       style={[styles.catAddMiniBtn, { borderColor: themeAccent }]}
-                      onPress={() => openAddModalForCategory(section.categoryId)}
+                      onPress={() => openAddModalForCategory(section.categoryId, isServiceProvider ? 'new_service' : 'package')}
                     >
                       <Ionicons name="add" size={13} color={themeAccent} />
                       <Text style={[styles.catAddMiniText, { color: themeAccent }]}>
-                        {sw ? 'Ongeza' : 'Add'}
+                        {isServiceProvider ? (sw ? 'Huduma' : 'Add Service') : sw ? 'Ongeza' : 'Add'}
                       </Text>
                     </TouchableOpacity>
                   </View>
@@ -1558,7 +1768,7 @@ export function SellerPortalScreen({
                                   style={[styles.input, { marginBottom: 0 }]}
                                   keyboardType="numeric"
                                   value={editPrice}
-                                  onChangeText={setEditPrice}
+                                  onChangeText={(v) => setEditPrice(formatAmountInput(v))}
                                 />
                               </View>
                               {!isServiceItem && (
@@ -1591,26 +1801,42 @@ export function SellerPortalScreen({
           </View>
         )}
 
-        {/* TAB 2: BUYER REQUESTS */}
+        {/* TAB 2: BUYER REQUESTS / SERVICE LEADS */}
         {selectedSeller && activeTab === 'requests' && (
           <View style={styles.stack}>
             <View style={styles.sectionHeader}>
-              <Text style={styles.pageTitle}>{sw ? 'Maombi ya Wateja' : 'Buyer Requests'}</Text>
+              <Text style={styles.pageTitle}>
+                {isServiceProvider
+                  ? sw ? 'Maombi ya Huduma (Leads)' : 'Service Leads & Inquiries'
+                  : sw ? 'Maombi ya Wateja' : 'Buyer Requests'}
+              </Text>
               <Text style={styles.pageSub}>
-                {sw
-                  ? 'Wateja wanaotafuta bidhaa Dar es Salaam. Tuma bei yako moja kwa moja.'
-                  : 'Live ITAFUTE HII requests from Dar es Salaam buyers. Send your quote directly.'}
+                {isServiceProvider
+                  ? sw
+                    ? 'Wateja wanaotafuta huduma kama zako. Tuma makadirio yako moja kwa moja.'
+                    : 'Live client requests looking for services like yours. Send your service quote directly.'
+                  : sw
+                    ? 'Wateja wanaotafuta bidhaa Dar es Salaam. Tuma bei yako moja kwa moja.'
+                    : 'Live ITAFUTE HII requests from Dar es Salaam buyers. Send your quote directly.'}
               </Text>
             </View>
 
             {requests.length === 0 ? (
               <View style={styles.emptyCard}>
                 <Ionicons name="document-text-outline" size={26} color={TOKENS.color.textMuted} />
-                <Text style={styles.emptyTitle}>{sw ? 'Hakuna maombi bado' : 'No open requests yet'}</Text>
+                <Text style={styles.emptyTitle}>
+                  {isServiceProvider
+                    ? sw ? 'Hakuna maombi ya huduma bado' : 'No open service leads yet'
+                    : sw ? 'Hakuna maombi bado' : 'No open requests yet'}
+                </Text>
                 <Text style={styles.emptySub}>
-                  {sw
-                    ? 'Wateja watakapotuma maombi ya bidhaa kwenye app, yataonekana hapa.'
-                    : 'When buyers submit ITAFUTE HII requests, they appear here in real time.'}
+                  {isServiceProvider
+                    ? sw
+                      ? 'Wateja watakapotuma maombi ya huduma kwenye app, yataonekana hapa.'
+                      : 'When clients submit service requests on ITAFUTE, they appear here in real time.'
+                    : sw
+                      ? 'Wateja watakapotuma maombi ya bidhaa kwenye app, yataonekana hapa.'
+                      : 'When buyers submit ITAFUTE HII requests, they appear here in real time.'}
                 </Text>
               </View>
             ) : (
@@ -1638,38 +1864,54 @@ export function SellerPortalScreen({
                         style={[styles.outlineBtn, { alignSelf: 'flex-start', marginTop: 12 }]}
                         onPress={() => {
                           setOfferReqId(offerReqId === r.id ? null : r.id);
-                          setOfferPrice(r.budgetMaxTzs ? String(r.budgetMaxTzs) : '');
+                          setOfferPrice(r.budgetMaxTzs ? formatAmountInput(r.budgetMaxTzs) : '');
                         }}
                       >
                         <Text style={styles.outlineBtnText}>
-                          {offerReqId === r.id ? (sw ? 'Ghairi' : 'Cancel') : sw ? 'Tuma Ofa Yako' : 'Send Quote'}
+                          {offerReqId === r.id
+                            ? sw ? 'Ghairi' : 'Cancel'
+                            : isServiceProvider
+                              ? sw ? 'Tuma Makadirio' : 'Send Service Quote'
+                              : sw ? 'Tuma Ofa Yako' : 'Send Quote'}
                         </Text>
                       </TouchableOpacity>
                     ) : null}
 
                     {offerReqId === r.id && (
                       <View style={styles.inlinePanel}>
-                        <Text style={styles.miniLabel}>{sw ? 'Bei yako (TZS)' : 'Your Price (TZS)'}</Text>
+                        <Text style={styles.miniLabel}>
+                          {isServiceProvider
+                            ? sw ? 'Gharama ya Huduma (TZS)' : 'Service Fee / Quote (TZS)'
+                            : sw ? 'Bei yako (TZS)' : 'Your Price (TZS)'}
+                        </Text>
                         <TextInput
                           style={styles.input}
                           keyboardType="numeric"
-                          placeholder="e.g. 85000"
+                          placeholder="e.g. 85,000"
                           placeholderTextColor={TOKENS.color.textMuted}
                           value={offerPrice}
-                          onChangeText={setOfferPrice}
+                          onChangeText={(v) => setOfferPrice(formatAmountInput(v))}
                         />
                         <View style={styles.twoCol}>
                           <View style={{ flex: 1 }}>
-                            <Text style={styles.miniLabel}>Delivery (TZS)</Text>
+                            <Text style={styles.miniLabel}>
+                              {isServiceProvider
+                                ? sw ? 'Nauli / Usafiri (TZS)' : 'Visit / Transport (TZS)'
+                                : 'Delivery (TZS)'}
+                            </Text>
                             <TextInput
                               style={styles.input}
                               keyboardType="numeric"
                               value={offerDelivery}
-                              onChangeText={setOfferDelivery}
+                              onChangeText={(v) => setOfferDelivery(formatAmountInput(v))}
                             />
                           </View>
                           <View style={{ flex: 1 }}>
-                            <Text style={styles.miniLabel}>ETA (min)</Text>
+                            <Text style={styles.miniLabel}>
+                              {isServiceProvider
+                                ? sw ? 'Muda wa Kufika (dak)' : 'Arrival / Turnaround (min)'
+                                : 'ETA (min)'}
+                            </Text>
                             <TextInput
                               style={styles.input}
                               keyboardType="numeric"
@@ -1679,7 +1921,11 @@ export function SellerPortalScreen({
                           </View>
                         </View>
                         <TouchableOpacity style={styles.primaryBtn} disabled={busy} onPress={() => handleSendOffer(r.id)}>
-                          <Text style={styles.primaryBtnText}>{sw ? 'Tuma Ofa Kwa Mteja' : 'Send Offer to Buyer'}</Text>
+                          <Text style={styles.primaryBtnText}>
+                            {isServiceProvider
+                              ? sw ? 'Tuma Makadirio ya Huduma' : 'Send Service Quote'
+                              : sw ? 'Tuma Ofa Kwa Mteja' : 'Send Offer to Buyer'}
+                          </Text>
                         </TouchableOpacity>
                       </View>
                     )}
@@ -1830,8 +2076,8 @@ export function SellerPortalScreen({
                         placeholder="Price TZS"
                         placeholderTextColor={TOKENS.color.textMuted}
                         keyboardType="numeric"
-                        value={draftPrices[d.id] ?? (d.basePriceTzs ? String(d.basePriceTzs) : '')}
-                        onChangeText={(val) => setDraftPrices((p) => ({ ...p, [d.id]: val }))}
+                        value={draftPrices[d.id] ?? (d.basePriceTzs ? formatAmountInput(d.basePriceTzs) : '')}
+                        onChangeText={(val) => setDraftPrices((p) => ({ ...p, [d.id]: formatAmountInput(val) }))}
                       />
                       <TextInput
                         style={[styles.input, { width: 64, marginBottom: 0 }]}
@@ -1962,10 +2208,10 @@ export function SellerPortalScreen({
                           <TextInput
                             style={styles.input}
                             keyboardType="numeric"
-                            placeholder={rate > 0 ? String(rate) : 'e.g. 85000'}
+                            placeholder={rate > 0 ? formatAmountInput(rate) : 'e.g. 85,000'}
                             placeholderTextColor={TOKENS.color.textMuted}
                             value={bookingQuotes[bkg.id] ?? ''}
-                            onChangeText={(v) => setBookingQuotes((prev) => ({ ...prev, [bkg.id]: v }))}
+                            onChangeText={(v) => setBookingQuotes((prev) => ({ ...prev, [bkg.id]: formatAmountInput(v) }))}
                           />
                           <Text style={styles.miniLabel}>
                             {sw ? 'Ujumbe kwa Mteja (Hiari)' : 'Note to Client (Optional)'}
@@ -2209,65 +2455,216 @@ export function SellerPortalScreen({
           <View style={styles.stack}>
             {selectedSeller && (
               <>
-                <View style={styles.card}>
-                  <View style={[styles.rowGap, { marginBottom: 14 }]}>
-                    <View style={styles.avatarLg}>
-                      <Text style={styles.avatarLgText}>{getInitials(selectedSeller.shopName)}</Text>
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.profileShopName}>{selectedSeller.shopName}</Text>
-                      <View style={[styles.rowGap, { marginTop: 4 }]}>
-                        <View
-                          style={[
-                            styles.dot,
-                            { backgroundColor: selectedSeller.verificationStatus === 'verified' ? TOKENS.color.positive : TOKENS.color.textMuted },
-                          ]}
-                        />
-                        <Text style={styles.itemMeta}>
-                          {selectedSeller.verificationStatus === 'verified'
-                            ? sw ? 'Duka Lililothibitishwa' : 'Verified Shop'
-                            : sw ? 'Linasubiri Uthibitisho' : 'Pending Verification'}{' '}
-                          · {selectedSeller.ratingAvg.toFixed(1)} ★
-                        </Text>
+                {/* Storefront Hero Card */}
+                <View style={[styles.card, { padding: 0, overflow: 'hidden' }]}>
+                  <View style={styles.storeCoverWrap}>
+                    {selectedSeller.coverImageUrl ? (
+                      <Image source={{ uri: selectedSeller.coverImageUrl }} style={styles.storeCoverImg} resizeMode="cover" />
+                    ) : (
+                      <View style={[styles.storeCoverImg, styles.storeCoverPlaceholder]}>
+                        <Ionicons name="storefront-outline" size={28} color="#94A3B8" />
                       </View>
-                    </View>
-                  </View>
-
-                  <View style={styles.profileRow}>
-                    <Text style={styles.profileLabel}>{sw ? 'Aina ya Biashara' : 'Business Type'}</Text>
-                    <Text style={[styles.profileValue, { color: themeAccent }]}>
-                      {isServiceProvider
-                        ? sw ? 'Mtoa Huduma (Service)' : 'Service Provider'
-                        : sw ? 'Duka la Bidhaa (Product)' : 'Product Shop'}
-                    </Text>
-                  </View>
-                  <View style={styles.profileRow}>
-                    <Text style={styles.profileLabel}>{sw ? 'Mkoa / Eneo' : 'Region / Location'}</Text>
-                    <Text style={styles.profileValue}>
-                      {selectedSeller.ward ? `${selectedSeller.ward}, ` : ''}
-                      {selectedSeller.district}
-                    </Text>
-                  </View>
-                  <View style={styles.profileRow}>
-                    <Text style={styles.profileLabel}>WhatsApp</Text>
-                    <Text style={styles.profileValue}>{selectedSeller.whatsappNumber}</Text>
-                  </View>
-                  <View style={styles.profileRow}>
-                    <Text style={styles.profileLabel}>Instagram</Text>
-                    <Text style={styles.profileValue}>{selectedSeller.instagramHandle || '—'}</Text>
-                  </View>
-                  <View style={styles.profileRow}>
-                    <Text style={styles.profileLabel}>{sw ? 'Sera' : 'Returns'}</Text>
-                    <Text style={[styles.profileValue, { flex: 1, textAlign: 'right' }]} numberOfLines={2}>
-                      {selectedSeller.returnPolicy || '—'}
-                    </Text>
-                  </View>
-
-                  <View style={[styles.rowGap, { marginTop: 14 }]}>
-                    <TouchableOpacity style={[styles.primaryBtn, { flex: 1 }]} onPress={openEditModal}>
-                      <Text style={styles.primaryBtnText}>{sw ? 'Hariri Wasifu' : 'Edit Profile'}</Text>
+                    )}
+                    <TouchableOpacity
+                      style={styles.coverEditBtn}
+                      onPress={() => void handlePickStorefrontImage('coverImageUrl')}
+                      disabled={busy}
+                      activeOpacity={0.85}
+                    >
+                      <Ionicons name="camera-outline" size={14} color="#FFFFFF" />
+                      <Text style={styles.coverEditText}>
+                        {selectedSeller.coverImageUrl
+                          ? sw ? 'Badili Jalada' : 'Change Cover'
+                          : sw ? 'Weka Jalada' : 'Add Cover'}
+                      </Text>
                     </TouchableOpacity>
                   </View>
+
+                  <View style={styles.storeHeroBody}>
+                    <View style={styles.storeAvatarRow}>
+                      <TouchableOpacity
+                        style={styles.storeAvatarWrap}
+                        onPress={() => void handlePickStorefrontImage('avatarUrl')}
+                        disabled={busy}
+                        activeOpacity={0.85}
+                      >
+                        {selectedSeller.avatarUrl ? (
+                          <Image source={{ uri: selectedSeller.avatarUrl }} style={styles.storeAvatarImg} />
+                        ) : (
+                          <View style={[styles.storeAvatarImg, styles.avatarLg]}>
+                            <Text style={styles.avatarLgText}>{getInitials(selectedSeller.shopName)}</Text>
+                          </View>
+                        )}
+                        <View style={styles.avatarCamBadge}>
+                          <Ionicons name="camera" size={11} color="#FFFFFF" />
+                        </View>
+                      </TouchableOpacity>
+
+                      <View style={{ flex: 1, paddingTop: 6 }}>
+                        <Text style={styles.profileShopName}>{selectedSeller.shopName}</Text>
+                        <View style={[styles.rowGap, { marginTop: 4 }]}>
+                          <View
+                            style={[
+                              styles.dot,
+                              { backgroundColor: selectedSeller.verificationStatus === 'verified' ? TOKENS.color.positive : TOKENS.color.textMuted },
+                            ]}
+                          />
+                          <Text style={styles.itemMeta}>
+                            {selectedSeller.verificationStatus === 'verified'
+                              ? sw ? 'Biashara Iliyothibitishwa' : 'Verified Storefront'
+                              : sw ? 'Inasubiri Uthibitisho' : 'Pending Verification'}{' '}
+                            · {selectedSeller.ratingAvg.toFixed(1)} ★
+                          </Text>
+                        </View>
+                      </View>
+                    </View>
+
+                    {selectedSeller.bio ? (
+                      <Text style={styles.storeBioPreview} numberOfLines={3}>
+                        {selectedSeller.bio}
+                      </Text>
+                    ) : null}
+
+                    <View style={styles.profileRow}>
+                      <Text style={styles.profileLabel}>{sw ? 'Aina ya Biashara' : 'Business Type'}</Text>
+                      <Text style={[styles.profileValue, { color: themeAccent }]}>
+                        {isServiceProvider
+                          ? sw ? 'Mtoa Huduma (Service)' : 'Service Provider'
+                          : sw ? 'Duka la Bidhaa (Product)' : 'Product Shop'}
+                      </Text>
+                    </View>
+                    <View style={styles.profileRow}>
+                      <Text style={styles.profileLabel}>{sw ? 'Mkoa / Eneo' : 'Region / Location'}</Text>
+                      <Text style={styles.profileValue}>
+                        {selectedSeller.ward ? `${selectedSeller.ward}, ` : ''}
+                        {selectedSeller.district}
+                      </Text>
+                    </View>
+                    {selectedSeller.availabilityHours ? (
+                      <View style={styles.profileRow}>
+                        <Text style={styles.profileLabel}>{sw ? 'Saa za Kazi' : 'Hours'}</Text>
+                        <Text style={styles.profileValue}>{selectedSeller.availabilityHours}</Text>
+                      </View>
+                    ) : null}
+                    {selectedSeller.yearsExperience ? (
+                      <View style={styles.profileRow}>
+                        <Text style={styles.profileLabel}>{sw ? 'Uzoefu' : 'Experience'}</Text>
+                        <Text style={styles.profileValue}>
+                          {selectedSeller.yearsExperience}+ {sw ? 'miaka' : 'years'}
+                        </Text>
+                      </View>
+                    ) : null}
+                    <View style={styles.profileRow}>
+                      <Text style={styles.profileLabel}>WhatsApp</Text>
+                      <Text style={styles.profileValue}>{selectedSeller.whatsappNumber}</Text>
+                    </View>
+                    {!isServiceProvider ? (
+                      <View style={styles.profileRow}>
+                        <Text style={styles.profileLabel}>{sw ? 'Sera' : 'Returns'}</Text>
+                        <Text style={[styles.profileValue, { flex: 1, textAlign: 'right' }]} numberOfLines={2}>
+                          {selectedSeller.returnPolicy || '—'}
+                        </Text>
+                      </View>
+                    ) : null}
+
+                    <View style={[styles.rowGap, { marginTop: 14 }]}>
+                      <TouchableOpacity style={[styles.primaryBtn, { flex: 1 }]} onPress={openEditModal}>
+                        <Text style={styles.primaryBtnText}>{sw ? 'Hariri Storefront' : 'Edit Storefront Details'}</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                </View>
+
+                {/* Portfolio / Work Gallery Card */}
+                <View style={styles.card}>
+                  <View style={[styles.rowGap, { justifyContent: 'space-between', marginBottom: 10 }]}>
+                    <View>
+                      <Text style={[styles.sectionTitle, { marginBottom: 2 }]}>
+                        {sw ? 'Picha za Kazi / Portfolio' : 'Portfolio & Work Gallery'}
+                      </Text>
+                      <Text style={styles.itemMeta}>
+                        {sw ? 'Onyesha kazi zako au duka lako kwa wateja' : 'Showcase past work, projects, or your shop'}
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      style={[styles.secondaryBtn, { paddingHorizontal: 12, paddingVertical: 8 }]}
+                      onPress={() => void handlePickPortfolioPhoto()}
+                      disabled={busy}
+                    >
+                      <Text style={styles.secondaryBtnText}>+ {sw ? 'Ongeza' : 'Add Photo'}</Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  {selectedSeller.portfolioImageUrls?.length ? (
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
+                      {selectedSeller.portfolioImageUrls.map((uri, idx) => (
+                        <View key={`${uri}-${idx}`} style={styles.portfolioThumbWrap}>
+                          <Image source={{ uri }} style={styles.portfolioThumb} resizeMode="cover" />
+                          <TouchableOpacity
+                            style={styles.portfolioRemoveBtn}
+                            onPress={() => void handleRemovePortfolioPhoto(idx)}
+                          >
+                            <Ionicons name="close" size={12} color="#FFFFFF" />
+                          </TouchableOpacity>
+                        </View>
+                      ))}
+                    </ScrollView>
+                  ) : (
+                    <TouchableOpacity
+                      style={styles.editEmptyPhotoStrip}
+                      onPress={() => void handlePickPortfolioPhoto()}
+                      disabled={busy}
+                    >
+                      <Ionicons name="images-outline" size={18} color="#64748B" />
+                      <Text style={{ fontSize: 12.5, fontWeight: '600', color: '#475569' }}>
+                        {sw ? 'Bonyeza kuongeza picha za kazi zako' : 'Tap to add portfolio or storefront photos'}
+                      </Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+
+                {/* Notable Clients & Projects Card */}
+                <View style={styles.card}>
+                  <Text style={[styles.sectionTitle, { marginBottom: 2 }]}>
+                    {sw ? 'Wateja & Miradi Maarufu' : 'Clients & Past Projects'}
+                  </Text>
+                  <Text style={[styles.itemMeta, { marginBottom: 10 }]}>
+                    {sw
+                      ? 'Ongeza majina ya wateja au kampuni ulizowahi kufanya nazo kazi'
+                      : 'Add clients, brands, or notable projects you have delivered for'}
+                  </Text>
+
+                  <View style={[styles.rowGap, { marginBottom: 10 }]}>
+                    <TextInput
+                      style={[styles.input, { flex: 1, marginBottom: 0 }]}
+                      value={newClientInput}
+                      onChangeText={setNewClientInput}
+                      placeholder={sw ? 'mf. Serena Hotel, Azam, Vodacom...' : 'e.g. Serena Hotel, Azam, Vodacom...'}
+                      placeholderTextColor={TOKENS.color.textMuted}
+                      onSubmitEditing={() => void handleAddNotableClient()}
+                    />
+                    <TouchableOpacity
+                      style={[styles.primaryBtn, { height: 42 }]}
+                      onPress={() => void handleAddNotableClient()}
+                      disabled={busy || !newClientInput.trim()}
+                    >
+                      <Text style={styles.primaryBtnText}>{sw ? 'Ongeza' : 'Add'}</Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  {selectedSeller.notableClients?.length ? (
+                    <View style={styles.clientChipWrap}>
+                      {selectedSeller.notableClients.map((client) => (
+                        <View key={client} style={styles.clientManageChip}>
+                          <Ionicons name="business-outline" size={13} color={TOKENS.color.textPrimary} />
+                          <Text style={styles.clientManageChipText}>{client}</Text>
+                          <TouchableOpacity onPress={() => void handleRemoveNotableClient(client)}>
+                            <Ionicons name="close-circle" size={15} color="#94A3B8" />
+                          </TouchableOpacity>
+                        </View>
+                      ))}
+                    </View>
+                  ) : null}
                 </View>
 
                 <View style={styles.card}>
@@ -2297,11 +2694,15 @@ export function SellerPortalScreen({
             <View style={styles.card}>
               <View style={[styles.rowGap, { justifyContent: 'space-between', marginBottom: 10 }]}>
                 <Text style={[styles.sectionTitle, { marginBottom: 0 }]}>
-                  {sw ? `Maduka Yako (${sellers.length})` : `Your Shops (${sellers.length})`}
+                  {isServiceProvider
+                    ? sw ? `Wasifu Wako wa Huduma (${sellers.length})` : `Your Service Profiles (${sellers.length})`
+                    : sw ? `Maduka Yako (${sellers.length})` : `Your Shops (${sellers.length})`}
                 </Text>
                 <TouchableOpacity onPress={openRegisterModal}>
-                  <Text style={{ fontSize: 13, fontWeight: '600', color: TOKENS.color.accent }}>
-                    {sw ? '+ Ongeza' : '+ Add Shop'}
+                  <Text style={{ fontSize: 13, fontWeight: '600', color: themeAccent }}>
+                    {isServiceProvider
+                      ? sw ? '+ Ongeza Huduma' : '+ Add Service'
+                      : sw ? '+ Ongeza' : '+ Add Shop'}
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -2322,18 +2723,22 @@ export function SellerPortalScreen({
                       <Text style={styles.itemTitle}>{s.shopName}</Text>
                       <Text style={styles.itemMeta}>{s.district} · {s.verificationStatus}</Text>
                     </View>
-                    {active && <Ionicons name="checkmark-circle" size={18} color={TOKENS.color.accent} />}
+                    {active && <Ionicons name="checkmark-circle" size={18} color={themeAccent} />}
                   </TouchableOpacity>
                 );
               })}
 
               <TouchableOpacity
-                style={[styles.primaryBtn, { marginTop: 12, flexDirection: 'row', gap: 6 }]}
+                style={[styles.primaryBtn, { marginTop: 12, flexDirection: 'row', gap: 6, backgroundColor: themeAccent }]}
                 onPress={openRegisterModal}
                 activeOpacity={0.8}
               >
                 <Ionicons name="add" size={16} color={TOKENS.color.white} />
-                <Text style={styles.primaryBtnText}>{sw ? 'Ongeza Duka' : 'Add Shop'}</Text>
+                <Text style={styles.primaryBtnText}>
+                  {isServiceProvider
+                    ? sw ? 'Ongeza Wasifu wa Huduma' : 'Add Service Profile'
+                    : sw ? 'Ongeza Duka' : 'Add Shop'}
+                </Text>
               </TouchableOpacity>
 
               <View style={[styles.profileRow, { marginTop: 14 }]}>
@@ -2370,7 +2775,9 @@ export function SellerPortalScreen({
           <View style={styles.modalHeader}>
             <Text style={styles.modalTitle}>
               {isServiceProvider
-                ? sw ? 'Ongeza Huduma Mpya' : 'Publish New Service'
+                ? serviceAddMode === 'new_service'
+                  ? sw ? 'Ongeza Huduma Nyingine' : 'Add Another Service'
+                  : sw ? 'Ongeza Kifurushi cha Huduma' : 'Add Service Package'
                 : sw ? 'Pakia Bidhaa Mpya' : 'Publish New Product'}
             </Text>
             <TouchableOpacity onPress={() => setShowAddModal(false)}>
@@ -2443,14 +2850,18 @@ export function SellerPortalScreen({
 
             <Text style={styles.miniLabel}>
               {isServiceProvider
-                ? sw ? 'Jina la Huduma *' : 'Service Title *'
+                ? serviceAddMode === 'package'
+                  ? sw ? 'Jina la Kifurushi *' : 'Package Name *'
+                  : sw ? 'Jina la Huduma *' : 'Service Title *'
                 : sw ? 'Jina la Bidhaa *' : 'Product Title *'}
             </Text>
             <TextInput
               style={styles.input}
               placeholder={
                 isServiceProvider
-                  ? sw ? 'Mf. Bridal Makeup & Hair Styling' : 'e.g. Bridal Makeup & Hair Styling'
+                  ? serviceAddMode === 'package'
+                    ? sw ? 'Mf. Kifurushi cha Harusi / Usafi wa Nyumba' : 'e.g. Full Bridal Package, Deep Clean (3-Bed)'
+                    : sw ? 'Mf. Upigaji Picha za Matukio / Ufungaji AC' : 'e.g. Event Photography, AC Installation'
                   : sw ? 'Mf. HP EliteBook 840 G11 Ultra 7 16GB 512GB' : 'e.g. HP EliteBook 840 G11 Ultra 7 16GB 512GB'
               }
               placeholderTextColor={TOKENS.color.textMuted}
@@ -2471,32 +2882,80 @@ export function SellerPortalScreen({
               </>
             )}
 
-            <Text style={styles.miniLabel}>
-              {isServiceProvider
-                ? sw ? 'Kategoria ya Huduma *' : 'Service Category *'
-                : sw ? 'Kategoria ya Bidhaa *' : 'Product Category *'}
-            </Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 12 }}>
-              <View style={styles.rowGap}>
-                {activeCategories.map((c) => {
-                  const active = prodCategory === c.id;
-                  return (
-                    <TouchableOpacity
-                      key={c.id}
-                      style={[
-                        styles.chip,
-                        active && { backgroundColor: themeAccentSoft, borderColor: themeAccent },
-                      ]}
-                      onPress={() => setProdCategory(c.id)}
-                    >
-                      <Text style={[styles.chipText, active && { color: themeAccent, fontWeight: '600' }]}>
-                        {sw ? c.labelSw : c.labelEn}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-            </ScrollView>
+            {isServiceProvider && serviceAddMode === 'package' ? (
+              industryMatchedCategories.length <= 1 ? (
+                <View style={styles.lockedServiceBanner}>
+                  <Ionicons name="briefcase-outline" size={15} color={themeAccent} />
+                  <Text style={styles.lockedServiceText}>
+                    {sw ? 'Chini ya huduma uliyosajili: ' : 'Under your registered service: '}
+                    <Text style={{ fontWeight: '700', color: TOKENS.color.textPrimary }}>
+                      {registeredProfessions.length > 0
+                        ? registeredProfessions.map((p) => (sw ? p.nameSw : p.nameEn)).join(' · ')
+                        : resolveServiceCatLabel(prodCategory)}
+                    </Text>
+                  </Text>
+                </View>
+              ) : (
+                <>
+                  <Text style={styles.miniLabel}>
+                    {sw ? 'Chagua Huduma Yako Uliyosajili *' : 'Your Registered Service *'}
+                  </Text>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 12 }}>
+                    <View style={styles.rowGap}>
+                      {industryMatchedCategories.map((c) => {
+                        const active = prodCategory === c.id;
+                        return (
+                          <TouchableOpacity
+                            key={c.id}
+                            style={[
+                              styles.chip,
+                              active && { backgroundColor: themeAccentSoft, borderColor: themeAccent },
+                            ]}
+                            onPress={() => setProdCategory(c.id)}
+                          >
+                            <Text style={[styles.chipText, active && { color: themeAccent, fontWeight: '600' }]}>
+                              {sw ? c.labelSw : c.labelEn}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  </ScrollView>
+                </>
+              )
+            ) : (
+              <>
+                <Text style={styles.miniLabel}>
+                  {isServiceProvider
+                    ? sw ? 'Chagua Huduma Nyingine Unayotaka Kuongeza *' : 'Select Another Service to Add *'
+                    : sw ? 'Kategoria ya Bidhaa *' : 'Product Category *'}
+                </Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 12 }}>
+                  <View style={styles.rowGap}>
+                    {(isServiceProvider
+                      ? allDirectoryServiceOptions.filter((c) => !registeredServiceCategoryIds.includes(c.id))
+                      : PRODUCT_CATEGORIES
+                    ).map((c) => {
+                      const active = prodCategory === c.id;
+                      return (
+                        <TouchableOpacity
+                          key={c.id}
+                          style={[
+                            styles.chip,
+                            active && { backgroundColor: themeAccentSoft, borderColor: themeAccent },
+                          ]}
+                          onPress={() => setProdCategory(c.id)}
+                        >
+                          <Text style={[styles.chipText, active && { color: themeAccent, fontWeight: '600' }]}>
+                            {sw ? c.labelSw : c.labelEn}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </ScrollView>
+              </>
+            )}
 
             {isServiceProvider ? (
               <>
@@ -2526,11 +2985,11 @@ export function SellerPortalScreen({
                 <Text style={styles.miniLabel}>{sw ? 'Bei / Gharama (TZS) *' : 'Service Rate (TZS) *'}</Text>
                 <TextInput
                   style={styles.input}
-                  placeholder="e.g. 150000"
+                  placeholder="e.g. 150,000"
                   placeholderTextColor={TOKENS.color.textMuted}
                   keyboardType="numeric"
                   value={prodPrice}
-                  onChangeText={setProdPrice}
+                  onChangeText={(v) => setProdPrice(formatAmountInput(v))}
                 />
 
                 <Text style={styles.miniLabel}>{sw ? 'Muda wa Huduma' : 'Estimated Duration'}</Text>
@@ -2595,11 +3054,11 @@ export function SellerPortalScreen({
                     <Text style={styles.miniLabel}>Price (TZS) *</Text>
                     <TextInput
                       style={styles.input}
-                      placeholder="1950000"
+                      placeholder="1,950,000"
                       placeholderTextColor={TOKENS.color.textMuted}
                       keyboardType="numeric"
                       value={prodPrice}
-                      onChangeText={setProdPrice}
+                      onChangeText={(v) => setProdPrice(formatAmountInput(v))}
                     />
                   </View>
                   <View style={{ width: 92 }}>
@@ -2618,7 +3077,7 @@ export function SellerPortalScreen({
                   style={styles.input}
                   keyboardType="numeric"
                   value={prodDeliveryFee}
-                  onChangeText={setProdDeliveryFee}
+                  onChangeText={(v) => setProdDeliveryFee(formatAmountInput(v))}
                 />
               </>
             )}
@@ -2650,7 +3109,9 @@ export function SellerPortalScreen({
                 {busy
                   ? sw ? 'Inapakia...' : 'Publishing...'
                   : isServiceProvider
-                    ? sw ? 'Chapisha Huduma Hewani' : 'Publish Service Live'
+                    ? serviceAddMode === 'package'
+                      ? sw ? 'Chapisha Kifurushi' : 'Publish Package'
+                      : sw ? 'Chapisha Huduma Mpya' : 'Publish New Service'
                     : sw ? 'Chapisha Bidhaa Hewani' : 'Publish Product Live'}
               </Text>
             </TouchableOpacity>
@@ -2785,10 +3246,33 @@ export function SellerPortalScreen({
                 <TextInput
                   style={styles.input}
                   keyboardType="numeric"
-                  placeholder="e.g. 30000"
+                  placeholder="e.g. 30,000"
                   placeholderTextColor={TOKENS.color.textMuted}
                   value={shopStartingPrice}
-                  onChangeText={setShopStartingPrice}
+                  onChangeText={(v) => setShopStartingPrice(formatAmountInput(v))}
+                />
+
+                <Text style={styles.miniLabel}>
+                  {sw ? 'Miaka ya Uzoefu (hiari)' : 'Years of Experience (optional)'}
+                </Text>
+                <TextInput
+                  style={styles.input}
+                  keyboardType="numeric"
+                  placeholder="e.g. 5"
+                  placeholderTextColor={TOKENS.color.textMuted}
+                  value={shopYearsExp}
+                  onChangeText={(v) => setShopYearsExp(v.replace(/[^\d]/g, ''))}
+                />
+
+                <Text style={styles.miniLabel}>
+                  {sw ? 'Saa za Kazi' : 'Availability Hours'}
+                </Text>
+                <TextInput
+                  style={styles.input}
+                  placeholder="Mon–Sat, 8:00 AM – 6:00 PM"
+                  placeholderTextColor={TOKENS.color.textMuted}
+                  value={shopAvailabilityHours}
+                  onChangeText={setShopAvailabilityHours}
                 />
 
                 <Text style={styles.miniLabel}>
@@ -2825,12 +3309,16 @@ export function SellerPortalScreen({
               onChangeText={setShopInstagram}
             />
 
-            <Text style={styles.miniLabel}>{sw ? 'Sera ya Kurudisha' : 'Return Policy'}</Text>
-            <TextInput
-              style={styles.input}
-              value={shopReturnPolicy}
-              onChangeText={setShopReturnPolicy}
-            />
+            {shopBusinessType !== 'service' ? (
+              <>
+                <Text style={styles.miniLabel}>{sw ? 'Sera ya Kurudisha' : 'Return Policy'}</Text>
+                <TextInput
+                  style={styles.input}
+                  value={shopReturnPolicy}
+                  onChangeText={setShopReturnPolicy}
+                />
+              </>
+            ) : null}
 
             <TouchableOpacity style={[styles.primaryBtn, { marginTop: 8 }]} disabled={busy} onPress={handleSaveShopProfile}>
               <Text style={styles.primaryBtnText}>
@@ -2838,7 +3326,9 @@ export function SellerPortalScreen({
                   ? sw ? 'Inahifadhi...' : 'Saving...'
                   : shopModalMode === 'edit'
                     ? sw ? 'Hifadhi Mabadiliko' : 'Save Changes'
-                    : sw ? 'Fungua Duka' : 'Create Shop'}
+                    : shopBusinessType === 'service'
+                      ? sw ? 'Sajili Wasifu wa Huduma' : 'Create Service Profile'
+                      : sw ? 'Fungua Duka' : 'Create Shop'}
               </Text>
             </TouchableOpacity>
           </ScrollView>
@@ -3420,5 +3910,160 @@ const styles = StyleSheet.create({
     borderStyle: 'dashed',
     borderColor: '#CBD5E1',
     backgroundColor: '#FFFFFF',
+  },
+  storeCoverWrap: {
+    height: 112,
+    backgroundColor: '#0F172A',
+    position: 'relative',
+  },
+  storeCoverImg: {
+    width: '100%',
+    height: '100%',
+  },
+  storeCoverPlaceholder: {
+    backgroundColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  coverEditBtn: {
+    position: 'absolute',
+    right: 10,
+    bottom: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: 'rgba(15, 23, 42, 0.78)',
+  },
+  coverEditText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#FFFFFF',
+  },
+  storeHeroBody: {
+    padding: 16,
+    paddingTop: 0,
+  },
+  storeAvatarRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 12,
+    marginTop: -26,
+    marginBottom: 12,
+  },
+  storeAvatarWrap: {
+    position: 'relative',
+  },
+  storeAvatarImg: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    borderWidth: 3,
+    borderColor: '#FFFFFF',
+    backgroundColor: '#F1F5F9',
+  },
+  avatarCamBadge: {
+    position: 'absolute',
+    right: 0,
+    bottom: 0,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: '#0F172A',
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  storeBioPreview: {
+    fontSize: 13,
+    color: '#475569',
+    lineHeight: 19,
+    marginBottom: 12,
+  },
+  portfolioThumbWrap: {
+    position: 'relative',
+    width: 116,
+    height: 86,
+    borderRadius: 10,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: TOKENS.color.hairlineStrong,
+  },
+  portfolioThumb: {
+    width: '100%',
+    height: '100%',
+  },
+  portfolioRemoveBtn: {
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: 'rgba(15, 23, 42, 0.78)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  clientChipWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  clientManageChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: TOKENS.color.hairlineStrong,
+  },
+  secondaryBtn: {
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: TOKENS.color.hairlineStrong,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  secondaryBtnText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: TOKENS.color.textPrimary,
+  },
+  clientManageChipText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: TOKENS.color.textPrimary,
+  },
+  addSecondaryLink: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  addSecondaryLinkText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  lockedServiceBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: TOKENS.color.hairlineStrong,
+    marginBottom: 12,
+  },
+  lockedServiceText: {
+    flex: 1,
+    fontSize: 12.5,
+    color: TOKENS.color.textSecondary,
   },
 });

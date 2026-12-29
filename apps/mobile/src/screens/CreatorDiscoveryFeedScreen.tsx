@@ -26,12 +26,13 @@ import { itafuteApi, type ListingWithSeller } from '../api/client';
 import { creatorApi } from '../api/creatorClient';
 import { CreatorProfileModal } from '../components/CreatorProfileModal';
 import { formatTzs } from '../utils/format';
+import { getCachedExploreSnapshot, saveExploreSnapshot } from '../utils/localPersistence';
 
 interface CreatorDiscoveryFeedScreenProps {
   lang: LanguageCode;
   customer?: CustomerProfile | null;
   onSelectListing: (item: ListingWithSeller) => void;
-  onClose: () => void;
+  onClose?: () => void;
 }
 
 type ExploreFilter = 'all' | 'reels' | 'creators' | 'shops' | 'fashion' | 'beauty' | 'electronics';
@@ -93,12 +94,22 @@ export function CreatorDiscoveryFeedScreen({
   onClose,
 }: CreatorDiscoveryFeedScreenProps) {
   const sw = lang === 'sw';
+  const initialExplore = useMemo(() => getCachedExploreSnapshot(), []);
   const [searchQ, setSearchQ] = useState('');
   const [filter, setFilter] = useState<ExploreFilter>('all');
-  const [creators, setCreators] = useState<CreatorProfile[]>([]);
-  const [discoveryFeed, setDiscoveryFeed] = useState<DiscoveryFeedResponse | null>(null);
-  const [shopProducts, setShopProducts] = useState<ListingWithSeller[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [creators, setCreators] = useState<CreatorProfile[]>(initialExplore?.creators ?? []);
+  const [discoveryFeed, setDiscoveryFeed] = useState<DiscoveryFeedResponse | null>(
+    initialExplore?.discoveryFeed ?? null,
+  );
+  const [shopProducts, setShopProducts] = useState<ListingWithSeller[]>(
+    initialExplore?.shopProducts ?? [],
+  );
+  const [loading, setLoading] = useState(
+    !initialExplore ||
+      (initialExplore.creators.length === 0 &&
+        initialExplore.shopProducts.length === 0 &&
+        !initialExplore.discoveryFeed),
+  );
   const [refreshing, setRefreshing] = useState(false);
 
   const [activeCreator, setActiveCreator] = useState<CreatorProfile | null>(null);
@@ -116,6 +127,11 @@ export function CreatorDiscoveryFeedScreen({
       setCreators(crtRes.creators);
       setDiscoveryFeed(discRes);
       setShopProducts(searchRes.results);
+      saveExploreSnapshot({
+        creators: crtRes.creators,
+        discoveryFeed: discRes,
+        shopProducts: searchRes.results,
+      });
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -285,9 +301,11 @@ export function CreatorDiscoveryFeedScreen({
     <View style={styles.root}>
       {/* Instagram Search Page Top Bar */}
       <View style={styles.searchHeader}>
-        <TouchableOpacity onPress={onClose} style={styles.backBtn} activeOpacity={0.75}>
-          <Ionicons name="chevron-back" size={23} color={INK} />
-        </TouchableOpacity>
+        {onClose ? (
+          <TouchableOpacity onPress={onClose} style={styles.backBtn} activeOpacity={0.75}>
+            <Ionicons name="chevron-back" size={23} color={INK} />
+          </TouchableOpacity>
+        ) : null}
         <View style={styles.searchPill}>
           <Ionicons name="search" size={17} color={MUTED} />
           <TextInput

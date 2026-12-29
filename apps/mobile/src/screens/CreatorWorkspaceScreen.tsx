@@ -27,6 +27,7 @@ import type {
   PaymentMethod,
 } from '@itafute/shared';
 import { creatorApi } from '../api/creatorClient';
+import { formatAmountInput } from '../utils/format';
 import { CreatorProfileModal } from '../components/CreatorProfileModal';
 import { formatTzs } from '../utils/format';
 
@@ -82,21 +83,21 @@ export function CreatorWorkspaceScreen({
 
   // Portfolio editor state
   const [editBio, setEditBio] = useState(authenticatedCreator.bio);
-  const [editRate, setEditRate] = useState(String(authenticatedCreator.startingPriceTzs));
+  const [editRate, setEditRate] = useState(formatAmountInput(authenticatedCreator.startingPriceTzs));
   const [editStoryRate, setEditStoryRate] = useState(
-    String(
+    formatAmountInput(
       authenticatedCreator.serviceRates?.story ??
         Math.round(authenticatedCreator.startingPriceTzs * 0.45),
     ),
   );
   const [editPhotoRate, setEditPhotoRate] = useState(
-    String(
+    formatAmountInput(
       authenticatedCreator.serviceRates?.photoshoot ??
         Math.round(authenticatedCreator.startingPriceTzs * 0.65),
     ),
   );
   const [editPackageRate, setEditPackageRate] = useState(
-    String(
+    formatAmountInput(
       authenticatedCreator.serviceRates?.package ??
         Math.round(authenticatedCreator.startingPriceTzs * 2.2),
     ),
@@ -162,21 +163,21 @@ export function CreatorWorkspaceScreen({
       setWallet(res.wallet);
       setInsights(res.insights);
       setEditBio(res.creator.bio);
-      setEditRate(String(res.creator.startingPriceTzs));
+      setEditRate(formatAmountInput(res.creator.startingPriceTzs));
       setEditStoryRate(
-        String(
+        formatAmountInput(
           res.creator.serviceRates?.story ??
             Math.round(res.creator.startingPriceTzs * 0.45),
         ),
       );
       setEditPhotoRate(
-        String(
+        formatAmountInput(
           res.creator.serviceRates?.photoshoot ??
             Math.round(res.creator.startingPriceTzs * 0.65),
         ),
       );
       setEditPackageRate(
-        String(
+        formatAmountInput(
           res.creator.serviceRates?.package ??
             Math.round(res.creator.startingPriceTzs * 2.2),
         ),
@@ -699,7 +700,7 @@ export function CreatorWorkspaceScreen({
                       style={styles.outlineBtnSm}
                       onPress={() => {
                         setNegotiateTarget({ campaign, invite });
-                        setNegotiateFee(String(invite.proposedFeeTzs));
+                        setNegotiateFee(formatAmountInput(invite.proposedFeeTzs));
                       }}
                     >
                       <Text style={styles.outlineBtnSmText}>Negotiate</Text>
@@ -1062,9 +1063,9 @@ export function CreatorWorkspaceScreen({
                   <TextInput
                     style={styles.input}
                     value={editRate}
-                    onChangeText={setEditRate}
+                    onChangeText={(v) => setEditRate(formatAmountInput(v))}
                     keyboardType="numeric"
-                    placeholder="150000"
+                    placeholder="150,000"
                   />
                 </View>
                 <View style={{ flex: 1 }}>
@@ -1072,9 +1073,9 @@ export function CreatorWorkspaceScreen({
                   <TextInput
                     style={styles.input}
                     value={editStoryRate}
-                    onChangeText={setEditStoryRate}
+                    onChangeText={(v) => setEditStoryRate(formatAmountInput(v))}
                     keyboardType="numeric"
-                    placeholder="70000"
+                    placeholder="70,000"
                   />
                 </View>
               </View>
@@ -1085,9 +1086,9 @@ export function CreatorWorkspaceScreen({
                   <TextInput
                     style={styles.input}
                     value={editPhotoRate}
-                    onChangeText={setEditPhotoRate}
+                    onChangeText={(v) => setEditPhotoRate(formatAmountInput(v))}
                     keyboardType="numeric"
-                    placeholder="100000"
+                    placeholder="100,000"
                   />
                 </View>
                 <View style={{ flex: 1 }}>
@@ -1095,9 +1096,9 @@ export function CreatorWorkspaceScreen({
                   <TextInput
                     style={styles.input}
                     value={editPackageRate}
-                    onChangeText={setEditPackageRate}
+                    onChangeText={(v) => setEditPackageRate(formatAmountInput(v))}
                     keyboardType="numeric"
-                    placeholder="330000"
+                    placeholder="330,000"
                   />
                 </View>
               </View>
@@ -1517,9 +1518,9 @@ export function CreatorWorkspaceScreen({
             <TextInput
               style={styles.input}
               value={negotiateFee}
-              onChangeText={setNegotiateFee}
+              onChangeText={(v) => setNegotiateFee(formatAmountInput(v))}
               keyboardType="numeric"
-              placeholder="e.g. 220000"
+              placeholder="e.g. 220,000"
             />
             <TouchableOpacity
               style={styles.primaryBtn}

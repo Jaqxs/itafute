@@ -26,7 +26,11 @@ import {
 } from '@itafute/shared';
 import { itafuteApi, type ListingWithSeller } from '../api/client';
 import { formatTzs, getColorHex, getTotalPriceTzs } from '../utils/format';
-import { getStableFollowerKey } from '../utils/localPersistence';
+import {
+  getFollowedShopIds,
+  getStableFollowerKey,
+  setShopFollowedLocal,
+} from '../utils/localPersistence';
 
 type StorefrontTab = 'all' | 'products' | 'services' | 'reviews' | 'about';
 type ProductSort = 'featured' | 'price_asc' | 'price_desc';
@@ -42,13 +46,17 @@ interface ShopProfileModalProps {
   onAddToCart?: (offer: ListingWithSeller) => void;
   onOpenCart?: () => void;
   onBookService: (offer: ListingWithSeller) => void;
+  onFollowChanged?: () => void;
 }
 
-const INK = '#111827';
+const INK = '#0B1F45';
+const ORANGE = '#D24400';
+const ORANGE_SOFT = '#FFF4EE';
+const PEACH = '#FAF0E8';
 const BODY = '#374151';
-const MUTED = '#6B7280';
-const LINE = '#EBEBEB';
-const SOFT = '#F7F7F7';
+const MUTED = '#64748B';
+const LINE = '#E5E7EB';
+const SOFT = '#FAF0E8';
 const CARD_WIDTH = (Dimensions.get('window').width - 40 - 12) / 2;
 
 export function ShopProfileModal({
@@ -62,6 +70,7 @@ export function ShopProfileModal({
   onAddToCart,
   onOpenCart,
   onBookService,
+  onFollowChanged,
 }: ShopProfileModalProps) {
   const sw = lang === 'sw';
   const [loading, setLoading] = useState(false);
@@ -115,8 +124,13 @@ export function ShopProfileModal({
         setCategories(data.categories ?? []);
         setReviews(data.reviews ?? []);
         setReels(data.reels ?? []);
-        setIsFollowing(Boolean(data.isFollowing));
-        setFollowersCount(data.stats?.followersCount ?? data.seller.itafuteFollowersCount ?? 0);
+        const localFollowed = getFollowedShopIds().includes(sellerId);
+        setIsFollowing(Boolean(data.isFollowing || localFollowed));
+        setFollowersCount(
+          data.stats?.followersCount ??
+            data.seller.itafuteFollowersCount ??
+            (localFollowed ? 1 : 0),
+        );
         setOrdersCompleted(data.stats?.totalOrdersCompleted ?? 0);
       } catch {
         setSeller(null);
@@ -143,6 +157,7 @@ export function ShopProfileModal({
       setPreviewProduct(null);
       setReviewFormOpen(false);
       setReviewName(customer?.fullName ?? '');
+      setIsFollowing(getFollowedShopIds().includes(sellerId));
       void loadStorefront();
     }
   }, [visible, sellerId]);
@@ -186,6 +201,8 @@ export function ShopProfileModal({
 
     setIsFollowing(nextFollowing);
     setFollowersCount(nextCount);
+    setShopFollowedLocal(seller.id, nextFollowing);
+    onFollowChanged?.();
     setFollowBusy(true);
     try {
       const res = await itafuteApi.toggleFollowShop(seller.id, {
@@ -194,16 +211,10 @@ export function ShopProfileModal({
       });
       setIsFollowing(res.following);
       setFollowersCount(res.followersCount);
-    } catch (err) {
-      setIsFollowing(prevFollowing);
-      setFollowersCount(prevCount);
-      const raw = err instanceof Error ? err.message : 'Could not update follow.';
-      const msg = /404|not found/i.test(raw)
-        ? sw
-          ? 'Huduma ya kufuata duka bado haijapelekwa kwenye server.'
-          : 'Shop follow endpoint is not deployed on the backend server yet.'
-        : raw;
-      Alert.alert(sw ? 'Hitilafu' : 'Follow Error', msg);
+      setShopFollowedLocal(seller.id, res.following);
+      onFollowChanged?.();
+    } catch {
+      // Keep local follow persistence when backend endpoint is temporarily unreachable
     } finally {
       setFollowBusy(false);
     }
@@ -268,10 +279,16 @@ export function ShopProfileModal({
     seller?.workLocationType === 'fixed_location'
       ? sw ? 'Dukani / Ofisini' : 'Fixed shop location'
       : seller?.workLocationType === 'travels_to_customer'
-        ? sw ? 'Humfuata mteja' : 'Travels to customers'
-        : seller?.workLocationType === 'both'
-          ? sw ? 'Dukani & humfuata mteja' : 'Shop & on-site visits'
-          : null;
+        ? sw ? 'Huduma mahali alipo mteja' : 'On-site / Home delivery'
+        : seller?.workLocationType === 'by_appointment'
+          ? sw ? 'Kwa Miadi (Appointment)' : 'By Appointment'
+          : seller?.workLocationType === 'project_based'
+            ? sw ? 'Kwa Mradi / Mkataba' : 'Project-Based / Contract'
+            : seller?.workLocationType === 'online_remote'
+              ? sw ? 'Mtandaoni / Kwa Simu' : 'Online / Remote'
+              : seller?.workLocationType === 'both'
+                ? sw ? 'Dukani & huduma nyumbani' : 'Shop & on-site delivery'
+                : null;
 
   const tabs: Array<{ key: StorefrontTab; label: string }> = [
     { key: 'all', label: sw ? 'Yote' : 'All' },
@@ -524,13 +541,17 @@ export function ShopProfileModal({
                       <ActivityIndicator size="small" color={isFollowing ? INK : '#FFFFFF'} />
                     ) : (
                       <Ionicons
-                        name={isFollowing ? 'checkmark' : 'add'}
+                        name={isFollowing ? 'checkmark-circle' : 'person-add-outline'}
                         size={15}
-                        color={isFollowing ? INK : '#FFFFFF'}
+                        color={isFollowing ? '#065F46' : '#FFFFFF'}
                       />
                     )}
                     <Text style={[styles.followBtnText, isFollowing && styles.followBtnTextActive]}>
-                      {isFollowing ? (sw ? 'Unamfuata' : 'Following') : sw ? 'Fuata Duka' : 'Follow Shop'}
+                      {isFollowing
+                        ? sw ? 'Unamfuata' : 'Following'
+                        : seller.businessType === 'service'
+                          ? sw ? 'Fuata' : 'Follow'
+                          : sw ? 'Fuata Duka' : 'Follow Shop'}
                     </Text>
                   </TouchableOpacity>
                 </View>
@@ -556,24 +577,6 @@ export function ShopProfileModal({
                   <Text style={styles.bioText} numberOfLines={3}>
                     {seller.bio}
                   </Text>
-                ) : null}
-
-                {/* Plain Read-Only Social & Contact Bar (no outbound redirects) */}
-                {(seller.whatsappNumber || seller.instagramHandle) ? (
-                  <View style={styles.socialInfoStrip}>
-                    {seller.whatsappNumber ? (
-                      <View style={styles.socialInfoPill}>
-                        <Ionicons name="call-outline" size={13} color={BODY} />
-                        <Text style={styles.socialInfoText}>{seller.whatsappNumber}</Text>
-                      </View>
-                    ) : null}
-                    {seller.instagramHandle ? (
-                      <View style={styles.socialInfoPill}>
-                        <Ionicons name="logo-instagram" size={13} color={BODY} />
-                        <Text style={styles.socialInfoText}>{seller.instagramHandle}</Text>
-                      </View>
-                    ) : null}
-                  </View>
                 ) : null}
 
                 {/* 3. Real Storefront Stats Strip */}
@@ -795,32 +798,60 @@ export function ShopProfileModal({
                         </Text>
                         {filteredServices.map((svc) => (
                           <View key={svc.id} style={styles.serviceCard}>
-                            {svc.imageUrls[0] ? (
-                              <Image source={{ uri: svc.imageUrls[0] }} style={styles.serviceImg} />
-                            ) : (
-                              <View style={[styles.serviceImg, styles.gridImgPlaceholder]}>
-                                <Ionicons name="briefcase-outline" size={20} color="#9CA3AF" />
+                            <View style={styles.serviceTopRow}>
+                              {svc.imageUrls[0] ? (
+                                <Image source={{ uri: svc.imageUrls[0] }} style={styles.serviceImg} />
+                              ) : (
+                                <View style={[styles.serviceImg, styles.gridImgPlaceholder]}>
+                                  <Ionicons name="briefcase-outline" size={22} color="#6B7280" />
+                                </View>
+                              )}
+                              <View style={styles.serviceInfo}>
+                                <Text style={styles.serviceTitle} numberOfLines={2}>{svc.title}</Text>
+                                {svc.description ? (
+                                  <Text style={styles.serviceDesc} numberOfLines={2}>{svc.description}</Text>
+                                ) : null}
+                                {(svc.serviceDuration || svc.availabilityNote) ? (
+                                  <View style={styles.servicePillRow}>
+                                    {svc.serviceDuration ? (
+                                      <View style={styles.servicePill}>
+                                        <Ionicons name="time-outline" size={11} color="#4B5563" />
+                                        <Text style={styles.servicePillText}>{svc.serviceDuration}</Text>
+                                      </View>
+                                    ) : null}
+                                    {svc.availabilityNote ? (
+                                      <View style={styles.servicePill}>
+                                        <Ionicons name="calendar-clear-outline" size={11} color="#4B5563" />
+                                        <Text style={styles.servicePillText}>{svc.availabilityNote}</Text>
+                                      </View>
+                                    ) : null}
+                                  </View>
+                                ) : null}
                               </View>
-                            )}
-                            <View style={{ flex: 1, gap: 2 }}>
-                              <Text style={styles.serviceTitle} numberOfLines={2}>{svc.title}</Text>
-                              {svc.description ? (
-                                <Text style={styles.serviceDesc} numberOfLines={2}>{svc.description}</Text>
-                              ) : null}
-                              <Text style={styles.serviceMeta}>
-                                {svc.basePriceTzs > 0
-                                  ? formatTzs(svc.basePriceTzs)
-                                  : sw ? 'Makadirio maalum' : 'Custom quote'}
-                                {svc.serviceDuration ? ` · ${svc.serviceDuration}` : ''}
-                              </Text>
                             </View>
-                            <TouchableOpacity
-                              style={styles.gridBuyBtn}
-                              onPress={() => handleBookSvc(svc)}
-                              activeOpacity={0.85}
-                            >
-                              <Text style={styles.gridBuyText}>{sw ? 'Weka Miadi' : 'Book'}</Text>
-                            </TouchableOpacity>
+
+                            <View style={styles.serviceFooter}>
+                              <View>
+                                <Text style={styles.serviceRateLabel}>
+                                  {sw ? 'Bei ya huduma' : 'Service rate'}
+                                </Text>
+                                <Text style={styles.servicePrice}>
+                                  {svc.basePriceTzs > 0
+                                    ? formatTzs(svc.basePriceTzs)
+                                    : sw ? 'Makadirio maalum' : 'Custom quote'}
+                                </Text>
+                              </View>
+                              <TouchableOpacity
+                                style={styles.serviceBookBtn}
+                                onPress={() => handleBookSvc(svc)}
+                                activeOpacity={0.85}
+                              >
+                                <Ionicons name="calendar-outline" size={15} color="#FFFFFF" />
+                                <Text style={styles.serviceBookBtnText}>
+                                  {sw ? 'Weka Miadi' : 'Book Now'}
+                                </Text>
+                              </TouchableOpacity>
+                            </View>
                           </View>
                         ))}
                       </View>
@@ -855,33 +886,64 @@ export function ShopProfileModal({
                     <View style={styles.blockGap}>
                       {filteredServices.map((svc) => (
                         <View key={svc.id} style={styles.serviceCard}>
-                          {svc.imageUrls[0] ? (
-                            <Image source={{ uri: svc.imageUrls[0] }} style={styles.serviceImg} />
-                          ) : (
-                            <View style={[styles.serviceImg, styles.gridImgPlaceholder]}>
-                              <Ionicons name="briefcase-outline" size={20} color="#9CA3AF" />
+                          <View style={styles.serviceTopRow}>
+                            {svc.imageUrls[0] ? (
+                              <Image source={{ uri: svc.imageUrls[0] }} style={styles.serviceImg} />
+                            ) : (
+                              <View style={[styles.serviceImg, styles.gridImgPlaceholder]}>
+                                <Ionicons name="briefcase-outline" size={22} color="#6B7280" />
+                              </View>
+                            )}
+                            <View style={styles.serviceInfo}>
+                              <Text style={styles.serviceTitle} numberOfLines={2}>
+                                {svc.title}
+                              </Text>
+                              {svc.description ? (
+                                <Text style={styles.serviceDesc} numberOfLines={2}>
+                                  {svc.description}
+                                </Text>
+                              ) : null}
+                              {(svc.serviceDuration || svc.availabilityNote) ? (
+                                <View style={styles.servicePillRow}>
+                                  {svc.serviceDuration ? (
+                                    <View style={styles.servicePill}>
+                                      <Ionicons name="time-outline" size={11} color="#4B5563" />
+                                      <Text style={styles.servicePillText}>{svc.serviceDuration}</Text>
+                                    </View>
+                                  ) : null}
+                                  {svc.availabilityNote ? (
+                                    <View style={styles.servicePill}>
+                                      <Ionicons name="calendar-clear-outline" size={11} color="#4B5563" />
+                                      <Text style={styles.servicePillText}>{svc.availabilityNote}</Text>
+                                    </View>
+                                  ) : null}
+                                </View>
+                              ) : null}
                             </View>
-                          )}
-                          <View style={{ flex: 1, gap: 2 }}>
-                            <Text style={styles.serviceTitle}>{svc.title}</Text>
-                            {svc.description ? (
-                              <Text style={styles.serviceDesc}>{svc.description}</Text>
-                            ) : null}
-                            <Text style={styles.serviceMeta}>
-                              {svc.basePriceTzs > 0
-                                ? formatTzs(svc.basePriceTzs)
-                                : sw ? 'Makadirio maalum' : 'Custom quote'}
-                              {svc.serviceDuration ? ` · ${svc.serviceDuration}` : ''}
-                              {svc.availabilityNote ? ` · ${svc.availabilityNote}` : ''}
-                            </Text>
                           </View>
-                          <TouchableOpacity
-                            style={styles.gridBuyBtn}
-                            onPress={() => handleBookSvc(svc)}
-                            activeOpacity={0.85}
-                          >
-                            <Text style={styles.gridBuyText}>{sw ? 'Weka Miadi' : 'Book'}</Text>
-                          </TouchableOpacity>
+
+                          <View style={styles.serviceFooter}>
+                            <View>
+                              <Text style={styles.serviceRateLabel}>
+                                {sw ? 'Bei ya huduma' : 'Service rate'}
+                              </Text>
+                              <Text style={styles.servicePrice}>
+                                {svc.basePriceTzs > 0
+                                  ? formatTzs(svc.basePriceTzs)
+                                  : sw ? 'Makadirio maalum' : 'Custom quote'}
+                              </Text>
+                            </View>
+                            <TouchableOpacity
+                              style={styles.serviceBookBtn}
+                              onPress={() => handleBookSvc(svc)}
+                              activeOpacity={0.85}
+                            >
+                              <Ionicons name="calendar-outline" size={15} color="#FFFFFF" />
+                              <Text style={styles.serviceBookBtnText}>
+                                {sw ? 'Weka Miadi' : 'Book Now'}
+                              </Text>
+                            </TouchableOpacity>
+                          </View>
                         </View>
                       ))}
                     </View>
@@ -899,12 +961,17 @@ export function ShopProfileModal({
                         </Text>
                       </View>
                       <TouchableOpacity
-                        style={styles.outlinePillBtn}
+                        style={[styles.writeReviewBtn, reviewFormOpen && styles.writeReviewBtnActive]}
                         onPress={() => setReviewFormOpen((v) => !v)}
                         activeOpacity={0.8}
                       >
-                        <Text style={styles.outlinePillText}>
-                          {reviewFormOpen ? (sw ? 'Funga' : 'Cancel') : sw ? '+ Andika maoni' : '+ Write a review'}
+                        <Ionicons
+                          name={reviewFormOpen ? 'close-outline' : 'create-outline'}
+                          size={14}
+                          color={reviewFormOpen ? '#FFFFFF' : INK}
+                        />
+                        <Text style={[styles.writeReviewBtnText, reviewFormOpen && styles.writeReviewBtnTextActive]}>
+                          {reviewFormOpen ? (sw ? 'Funga' : 'Cancel') : sw ? 'Andika Maoni' : 'Write a Review'}
                         </Text>
                       </TouchableOpacity>
                     </View>
@@ -986,40 +1053,75 @@ export function ShopProfileModal({
                       </Text>
                     </View>
 
-                    <View style={styles.factsBox}>
+                    <View style={styles.factsCard}>
                       <View style={styles.factRow}>
-                        <Ionicons name="location-outline" size={17} color={INK} />
-                        <Text style={styles.factText}>{locationText || 'Tanzania'}</Text>
+                        <View style={styles.factIconBox}>
+                          <Ionicons name="location-outline" size={15} color={INK} />
+                        </View>
+                        <Text style={styles.factLabel}>{sw ? 'Eneo' : 'Location'}</Text>
+                        <Text style={styles.factValue} numberOfLines={1}>{locationText || 'Tanzania'}</Text>
                       </View>
                       {workModeLabel ? (
-                        <View style={styles.factRow}>
-                          <Ionicons name="navigate-outline" size={17} color={INK} />
-                          <Text style={styles.factText}>{workModeLabel}</Text>
-                        </View>
+                        <>
+                          <View style={styles.factRowDivider} />
+                          <View style={styles.factRow}>
+                            <View style={styles.factIconBox}>
+                              <Ionicons name="navigate-outline" size={15} color={INK} />
+                            </View>
+                            <Text style={styles.factLabel}>{sw ? 'Utoaji' : 'Delivery'}</Text>
+                            <Text style={styles.factValue} numberOfLines={1}>{workModeLabel}</Text>
+                          </View>
+                        </>
                       ) : null}
                       {seller.availabilityHours ? (
-                        <View style={styles.factRow}>
-                          <Ionicons name="time-outline" size={17} color={INK} />
-                          <Text style={styles.factText}>{seller.availabilityHours}</Text>
-                        </View>
+                        <>
+                          <View style={styles.factRowDivider} />
+                          <View style={styles.factRow}>
+                            <View style={styles.factIconBox}>
+                              <Ionicons name="time-outline" size={15} color={INK} />
+                            </View>
+                            <Text style={styles.factLabel}>{sw ? 'Saa' : 'Hours'}</Text>
+                            <Text style={styles.factValue} numberOfLines={1}>{seller.availabilityHours}</Text>
+                          </View>
+                        </>
+                      ) : null}
+                      {seller.yearsExperience ? (
+                        <>
+                          <View style={styles.factRowDivider} />
+                          <View style={styles.factRow}>
+                            <View style={styles.factIconBox}>
+                              <Ionicons name="ribbon-outline" size={15} color={INK} />
+                            </View>
+                            <Text style={styles.factLabel}>{sw ? 'Uzoefu' : 'Experience'}</Text>
+                            <Text style={styles.factValue}>
+                              {seller.yearsExperience}+ {sw ? 'miaka' : 'yrs'}
+                            </Text>
+                          </View>
+                        </>
                       ) : null}
                       {seller.returnPolicy ? (
-                        <View style={styles.factRow}>
-                          <Ionicons name="shield-checkmark-outline" size={17} color={INK} />
-                          <Text style={styles.factText}>{seller.returnPolicy}</Text>
-                        </View>
+                        <>
+                          <View style={styles.factRowDivider} />
+                          <View style={styles.factRow}>
+                            <View style={styles.factIconBox}>
+                              <Ionicons name="shield-checkmark-outline" size={15} color={INK} />
+                            </View>
+                            <Text style={styles.factLabel}>{sw ? 'Sera' : 'Returns'}</Text>
+                            <Text style={styles.factValue} numberOfLines={2}>{seller.returnPolicy}</Text>
+                          </View>
+                        </>
                       ) : null}
-                      {seller.whatsappNumber ? (
-                        <View style={styles.factRow}>
-                          <Ionicons name="call-outline" size={17} color={INK} />
-                          <Text style={styles.factText}>WhatsApp / Phone: {seller.whatsappNumber}</Text>
-                        </View>
-                      ) : null}
-                      {seller.instagramHandle ? (
-                        <View style={styles.factRow}>
-                          <Ionicons name="logo-instagram" size={17} color={INK} />
-                          <Text style={styles.factText}>Instagram: {seller.instagramHandle}</Text>
-                        </View>
+                      {(seller.phone || seller.whatsappNumber) ? (
+                        <>
+                          <View style={styles.factRowDivider} />
+                          <View style={styles.factRow}>
+                            <View style={styles.factIconBox}>
+                              <Ionicons name="call-outline" size={15} color={INK} />
+                            </View>
+                            <Text style={styles.factLabel}>{sw ? 'Simu' : 'Phone'}</Text>
+                            <Text style={styles.factValue}>{seller.whatsappNumber || seller.phone}</Text>
+                          </View>
+                        </>
                       ) : null}
                     </View>
 
@@ -1032,6 +1134,21 @@ export function ShopProfileModal({
                           {seller.areasCovered.map((area) => (
                             <View key={area} style={styles.areaChip}>
                               <Text style={styles.areaChipText}>{area}</Text>
+                            </View>
+                          ))}
+                        </View>
+                      </View>
+                    ) : null}
+
+                    {seller.notableClients?.length ? (
+                      <View style={styles.detailSection}>
+                        <Text style={styles.sectionTitle}>
+                          {sw ? 'Wateja & Miradi Maarufu' : 'Notable clients & projects'}
+                        </Text>
+                        <View style={styles.chipWrap}>
+                          {seller.notableClients.map((client) => (
+                            <View key={client} style={styles.areaChip}>
+                              <Text style={styles.areaChipText}>{client}</Text>
                             </View>
                           ))}
                         </View>
@@ -1334,17 +1451,18 @@ const styles = StyleSheet.create({
   followBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 15,
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 16,
     paddingVertical: 9,
     borderRadius: 999,
-    backgroundColor: INK,
+    backgroundColor: ORANGE,
     borderWidth: 1,
-    borderColor: INK,
+    borderColor: ORANGE,
   },
-  followBtnActive: { backgroundColor: '#FFFFFF', borderColor: '#D1D5DB' },
+  followBtnActive: { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' },
   followBtnText: { fontSize: 13, fontWeight: '600', color: '#FFFFFF' },
-  followBtnTextActive: { color: INK },
+  followBtnTextActive: { color: '#065F46' },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
   shopName: { fontSize: 22, fontWeight: '700', color: INK, letterSpacing: -0.4 },
   subLine: { fontSize: 13, color: MUTED, marginTop: 2 },
@@ -1412,7 +1530,7 @@ const styles = StyleSheet.create({
     borderColor: LINE,
     backgroundColor: '#FFFFFF',
   },
-  catChipActive: { backgroundColor: INK, borderColor: INK },
+  catChipActive: { backgroundColor: ORANGE, borderColor: ORANGE },
   catChipText: { fontSize: 12, color: BODY, fontWeight: '500' },
   catChipTextActive: { color: '#FFFFFF' },
   sortBtn: {
@@ -1490,33 +1608,76 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 999,
-    backgroundColor: INK,
+    backgroundColor: ORANGE,
   },
   gridBuyText: { fontSize: 11.5, fontWeight: '600', color: '#FFFFFF' },
   serviceCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    padding: 12,
-    borderRadius: 12,
+    borderRadius: 16,
     borderWidth: 1,
     borderColor: LINE,
     backgroundColor: '#FFFFFF',
+    padding: 14,
+    gap: 12,
   },
-  serviceImg: { width: 64, height: 64, borderRadius: 10, backgroundColor: SOFT },
-  serviceTitle: { fontSize: 14, fontWeight: '600', color: INK },
-  serviceDesc: { fontSize: 12.5, color: MUTED, lineHeight: 17 },
-  serviceMeta: { fontSize: 12.5, fontWeight: '600', color: INK, marginTop: 2 },
+  serviceTopRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 12,
+  },
+  serviceImg: { width: 68, height: 68, borderRadius: 12, backgroundColor: SOFT },
+  serviceInfo: { flex: 1, gap: 4 },
+  serviceTitle: { fontSize: 15, fontWeight: '700', color: INK, lineHeight: 20 },
+  serviceDesc: { fontSize: 13, color: MUTED, lineHeight: 18 },
+  servicePillRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 2 },
+  servicePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    backgroundColor: SOFT,
+  },
+  servicePillText: { fontSize: 11.5, fontWeight: '500', color: '#4B5563' },
+  serviceFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#F3F4F6',
+  },
+  serviceRateLabel: { fontSize: 11, fontWeight: '600', color: MUTED, textTransform: 'uppercase', letterSpacing: 0.4 },
+  servicePrice: { fontSize: 16, fontWeight: '700', color: INK, marginTop: 1 },
+  serviceBookBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: ORANGE,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 12,
+  },
+  serviceBookBtnText: { fontSize: 13.5, fontWeight: '700', color: '#FFFFFF' },
   reviewHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   ratingBig: { fontSize: 22, fontWeight: '700', color: INK },
-  outlinePillBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+  writeReviewBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 13,
+    paddingVertical: 7.5,
     borderRadius: 999,
     borderWidth: 1,
-    borderColor: LINE,
+    borderColor: '#D1D5DB',
+    backgroundColor: '#FFFFFF',
   },
-  outlinePillText: { fontSize: 12.5, fontWeight: '600', color: INK },
+  writeReviewBtnActive: {
+    backgroundColor: INK,
+    borderColor: INK,
+  },
+  writeReviewBtnText: { fontSize: 12.5, fontWeight: '600', color: INK },
+  writeReviewBtnTextActive: { color: '#FFFFFF' },
   formCard: { padding: 14, borderRadius: 12, backgroundColor: SOFT, gap: 10 },
   input: {
     height: 44,
@@ -1536,14 +1697,45 @@ const styles = StyleSheet.create({
   detailSection: { gap: 8 },
   bodyText: { fontSize: 13.5, color: BODY, lineHeight: 20 },
   mutedText: { fontSize: 13, color: MUTED },
-  factsBox: {
-    padding: 14,
-    borderRadius: 12,
-    backgroundColor: SOFT,
-    gap: 10,
+  factsCard: {
+    borderRadius: 14,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: LINE,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
   },
-  factRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  factText: { flex: 1, fontSize: 13.5, color: INK },
+  factRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 9,
+  },
+  factRowDivider: {
+    height: 1,
+    backgroundColor: '#F3F4F6',
+  },
+  factIconBox: {
+    width: 28,
+    height: 28,
+    borderRadius: 8,
+    backgroundColor: SOFT,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  factLabel: {
+    fontSize: 12.5,
+    fontWeight: '500',
+    color: MUTED,
+    width: 72,
+  },
+  factValue: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '600',
+    color: INK,
+    textAlign: 'right',
+  },
   chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
   areaChip: {
     paddingHorizontal: 11,
@@ -1593,7 +1785,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingVertical: 11,
     borderRadius: 999,
-    backgroundColor: INK,
+    backgroundColor: ORANGE,
   },
   darkBtnText: { fontSize: 13.5, fontWeight: '600', color: '#FFFFFF' },
   sheetBackdrop: {

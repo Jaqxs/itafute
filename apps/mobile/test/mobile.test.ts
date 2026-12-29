@@ -5,11 +5,13 @@ import {
   buildSellerInquiryMessage,
   buildWhatsAppUrl,
   extractApiBaseFromScriptUrl,
+  formatAmountInput,
   formatTzs,
   getCategoryAccent,
   getColorHex,
   getInitials,
   getTotalPriceTzs,
+  parseAmountInput,
 } from '../src/utils/format.ts';
 
 describe('ITAFUTE Mobile Utilities', () => {
@@ -18,6 +20,17 @@ describe('ITAFUTE Mobile Utilities', () => {
     assert.equal(formatTzs(-50), 'TZS 0');
     assert.equal(getTotalPriceTzs(82000, 5000), 87000);
     assert.equal(getTotalPriceTzs(82000), 82000);
+  });
+
+  it('formats and parses comma-separated numeric amount inputs', () => {
+    assert.equal(formatAmountInput('150000'), '150,000');
+    assert.equal(formatAmountInput('TZS 25,000'), '25,000');
+    assert.equal(formatAmountInput('0004500'), '4,500');
+    assert.equal(formatAmountInput(''), '');
+    assert.equal(formatAmountInput(undefined), '');
+    assert.equal(parseAmountInput('150,000'), 150000);
+    assert.equal(parseAmountInput('TZS 25,000'), 25000);
+    assert.equal(parseAmountInput(''), 0);
   });
 
   it('builds WhatsApp and Instagram seller contact URLs', () => {

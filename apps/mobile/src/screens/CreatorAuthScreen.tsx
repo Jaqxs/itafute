@@ -22,6 +22,7 @@ import {
   type PaymentMethod,
 } from '@itafute/shared';
 import { creatorApi } from '../api/creatorClient';
+import { formatAmountInput } from '../utils/format';
 
 interface CreatorAuthScreenProps {
   lang: LanguageCode;
@@ -62,8 +63,8 @@ export function CreatorAuthScreen({ lang, onAuthenticated }: CreatorAuthScreenPr
   const [phone, setPhone] = useState('');
   const [pin, setPin] = useState('');
   const [location, setLocation] = useState('Dar es Salaam');
-  const [followers, setFollowers] = useState('25000');
-  const [startingPrice, setStartingPrice] = useState('150000');
+  const [followers, setFollowers] = useState('25,000');
+  const [startingPrice, setStartingPrice] = useState('150,000');
   const [selectedCats, setSelectedCats] = useState<CreatorCategory[]>(['fashion', 'lifestyle']);
   const [bio, setBio] = useState('');
   // All socials
@@ -361,7 +362,7 @@ export function CreatorAuthScreen({ lang, onAuthenticated }: CreatorAuthScreenPr
                 <TextInput
                   style={styles.input}
                   value={followers}
-                  onChangeText={setFollowers}
+                  onChangeText={(v) => setFollowers(formatAmountInput(v))}
                   keyboardType="numeric"
                 />
               </View>
@@ -370,7 +371,7 @@ export function CreatorAuthScreen({ lang, onAuthenticated }: CreatorAuthScreenPr
                 <TextInput
                   style={styles.input}
                   value={startingPrice}
-                  onChangeText={setStartingPrice}
+                  onChangeText={(v) => setStartingPrice(formatAmountInput(v))}
                   keyboardType="numeric"
                 />
               </View>

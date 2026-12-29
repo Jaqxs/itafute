@@ -24,6 +24,7 @@ import {
 import { sellerApi } from '../api/sellerClient';
 import { ServiceProfessionSelector } from '../components/ServiceProfessionSelector';
 import { TOKENS } from '../theme/tokens';
+import { formatAmountInput, parseAmountInput } from '../utils/format';
 
 interface SellerAuthScreenProps {
   lang: LanguageCode;
@@ -129,7 +130,7 @@ export function SellerAuthScreen({ lang, onAuthenticated }: SellerAuthScreenProp
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
-    const parsedStartingPrice = Number(startingPriceInput.replace(/[^\d]/g, '')) || undefined;
+    const parsedStartingPrice = parseAmountInput(startingPriceInput) || undefined;
 
     setBusy(true);
     try {
@@ -191,11 +192,11 @@ export function SellerAuthScreen({ lang, onAuthenticated }: SellerAuthScreenProp
           <Text style={styles.title}>
             {mode === 'login'
               ? sw
-                ? 'Ingia Kwenye Duka Lako'
-                : 'Sign In to Your Shop'
+                ? 'Ingia Kwenye Akaunti ya Muuzaji'
+                : 'Seller Sign In'
               : sw
-                ? 'Sajili Duka Lako'
-                : 'Register Your Shop'}
+                ? 'Sajili Muuzaji'
+                : 'Register Seller'}
           </Text>
           <Text style={styles.subtitle}>
             {mode === 'login'
@@ -204,7 +205,7 @@ export function SellerAuthScreen({ lang, onAuthenticated }: SellerAuthScreenProp
                 : 'Use your WhatsApp number and PIN to manage your catalog, Instagram sync, and orders.'
               : sw
                 ? 'Fungua akaunti ya muuzaji kwa sekunde chache ili uanze kuuza kwenye ITAFUTE.'
-                : 'Set up your shop in seconds to publish products, sync Instagram, and receive buyer requests.'}
+                : 'Set up your seller account in seconds to publish products or services and receive orders.'}
           </Text>
         </View>
 
@@ -231,7 +232,7 @@ export function SellerAuthScreen({ lang, onAuthenticated }: SellerAuthScreenProp
             activeOpacity={0.8}
           >
             <Text style={[styles.modeText, mode === 'register' && styles.modeTextActive]}>
-              {sw ? 'Sajili Duka' : 'Register Shop'}
+              {sw ? 'Sajili Muuzaji' : 'Register Seller'}
             </Text>
           </TouchableOpacity>
         </View>
@@ -456,9 +457,12 @@ export function SellerAuthScreen({ lang, onAuthenticated }: SellerAuthScreenProp
                     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.districtRow}>
                       {(
                         [
-                          { id: 'both', en: 'Fixed Location & Travels', sw: 'Ofisini & Namfuata Mteja' },
-                          { id: 'travels_to_customer', en: 'Travels to Customer', sw: 'Namfuata Mteja' },
-                          { id: 'fixed_location', en: 'Fixed Shop / Studio', sw: 'Ofisini / Studio Pekee' },
+                          { id: 'both', en: 'In-Shop & On-Site Delivery', sw: 'Ofisini & Huduma Nyumbani' },
+                          { id: 'travels_to_customer', en: 'On-Site / Home Delivery', sw: 'Huduma Mahali Alipo Mteja' },
+                          { id: 'fixed_location', en: 'In-Shop / Studio Only', sw: 'Ofisini / Studio Pekee' },
+                          { id: 'by_appointment', en: 'By Appointment', sw: 'Kwa Miadi (Appointment)' },
+                          { id: 'project_based', en: 'Project-Based / Contract', sw: 'Kwa Mradi / Mkataba' },
+                          { id: 'online_remote', en: 'Online / Remote', sw: 'Mtandaoni / Kwa Simu' },
                         ] as const
                       ).map((wl) => {
                         const active = workLocationType === wl.id;
@@ -484,9 +488,9 @@ export function SellerAuthScreen({ lang, onAuthenticated }: SellerAuthScreenProp
                     <TextInput
                       style={styles.input}
                       value={startingPriceInput}
-                      onChangeText={setStartingPriceInput}
+                      onChangeText={(v) => setStartingPriceInput(formatAmountInput(v))}
                       keyboardType="numeric"
-                      placeholder={sw ? 'mf. 30000 (acha wazi kama ni maelewano)' : 'e.g. 30000 (leave blank for quote)'}
+                      placeholder={sw ? 'mf. 30,000 (acha wazi kama ni maelewano)' : 'e.g. 30,000 (leave blank for quote)'}
                       placeholderTextColor="#94A3B8"
                     />
                   </View>
@@ -573,11 +577,11 @@ export function SellerAuthScreen({ lang, onAuthenticated }: SellerAuthScreenProp
               <Text style={styles.submitBtnText}>
                 {mode === 'login'
                   ? sw
-                    ? 'Fungua Duka Langu'
-                    : 'Access My Shop'
+                    ? 'Ingia'
+                    : 'Sign In'
                   : sw
-                    ? 'Sajili na Fungua Duka'
-                    : 'Register & Open My Shop'}
+                    ? 'Sajili Muuzaji'
+                    : 'Register Seller'}
               </Text>
             )}
           </TouchableOpacity>

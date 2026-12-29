@@ -36,6 +36,8 @@ import { formatTzs } from '../utils/format';
 import {
   getCachedBookingPhoneHint,
   getStableFollowerKey,
+  setCreatorFollowedLocal,
+  setShopFollowedLocal,
 } from '../utils/localPersistence';
 
 export type OrdersSectionKey = 'orders' | 'bookings' | 'creators' | 'following';
@@ -354,13 +356,14 @@ export function OrdersScreen({
   async function handleUnfollowShop(sellerId: string) {
     setBusyId(`shop-${sellerId}`);
     setFollowedShops((prev) => prev.filter((s) => s.id !== sellerId));
+    setShopFollowedLocal(sellerId, false);
     try {
       await itafuteApi.toggleFollowShop(sellerId, {
         followerKey: getStableFollowerKey(customer),
         followerName: customer?.fullName,
       });
     } catch {
-      void loadOrders(true);
+      // Local unfollow already persisted
     } finally {
       setBusyId(null);
     }
@@ -369,13 +372,14 @@ export function OrdersScreen({
   async function handleUnfollowCreator(creatorId: string) {
     setBusyId(`crt-${creatorId}`);
     setFollowedCreators((prev) => prev.filter((c) => c.id !== creatorId));
+    setCreatorFollowedLocal(creatorId, false);
     try {
       await creatorApi.toggleFollowCreator(creatorId, {
         followerKey: getStableFollowerKey(customer),
         followerName: customer?.fullName,
       });
     } catch {
-      void loadOrders(true);
+      // Local unfollow already persisted
     } finally {
       setBusyId(null);
     }
@@ -1403,8 +1407,8 @@ const styles = StyleSheet.create({
     borderColor: '#EBEBEB',
   },
   segPillActive: {
-    backgroundColor: '#111827',
-    borderColor: '#111827',
+    backgroundColor: '#D24400',
+    borderColor: '#D24400',
   },
   segPillText: {
     fontSize: 12.5,
@@ -1446,7 +1450,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#F3F4F6',
   },
   followAvatarFallback: {
-    backgroundColor: '#111827',
+    backgroundColor: '#0B1F45',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1546,7 +1550,7 @@ const styles = StyleSheet.create({
   confirmYesBtn: {
     height: 40,
     borderRadius: 9,
-    backgroundColor: '#111827',
+    backgroundColor: '#D24400',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 10,
