@@ -26,6 +26,9 @@
     "dev:seller": "npm --workspace=apps/seller-mobile run start",
     "test:mobile": "npm --workspace=apps/mobile run test",
     "typecheck:mobile": "npm --workspace=apps/mobile run typecheck",
-    "typecheck:seller": "npm --workspace=apps/seller-mobile run typecheck"
+    "typecheck:seller": "npm --workspace=apps/seller-mobile run typecheck",
+    "eas:build:ios": "cd apps/mobile && npx eas-cli@latest build --platform ios --profile production",
+    "eas:build:android": "cd apps/mobile && npx eas-cli@latest build --platform android --profile production",
+    "eas:submit:ios": "cd apps/mobile && npx eas-cli@latest submit --platform ios --profile production"
   }
 }
