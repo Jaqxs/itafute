@@ -26,6 +26,7 @@ import {
   type InstagramConnection,
   type LanguageCode,
   type Order,
+  type OrderDispute,
   type ProductListing,
   type ProductRequest,
   type SellerBusinessType,
@@ -34,8 +35,11 @@ import {
   type ServiceBooking,
   type ServiceLocationMode,
   type ServicePricingModel,
+  type ShopWorker,
 } from '@itafute/shared';
 import { getApiBaseUrl, sellerApi, type SellerAnalyticsResponse } from '../api/sellerClient';
+import { ServiceProfessionSelector } from '../components/ServiceProfessionSelector';
+import { resolveOrderStage, ShopOrderCard } from '../components/ShopOrderCard';
 import { TOKENS } from '../theme/tokens';
 import { formatTzs } from '../utils/format';
 
@@ -104,6 +108,11 @@ export function SellerPortalScreen({
   const [requests, setRequests] = useState<Omit<ProductRequest, 'customerId'>[]>([]);
   const [sentOffers, setSentOffers] = useState<SellerOffer[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [sellerDisputes, setSellerDisputes] = useState<OrderDispute[]>([]);
+  const [orderTabFilter, setOrderTabFilter] = useState<'all' | 'pending' | 'due_soon' | 'dispatched' | 'disputes'>('all');
+  const [workerPanelOpen, setWorkerPanelOpen] = useState(false);
+  const [newWorkerName, setNewWorkerName] = useState('');
+  const [newWorkerPhone, setNewWorkerPhone] = useState('');
   const [bookings, setBookings] = useState<ServiceBooking[]>([]);
   const [bookingQuotes, setBookingQuotes] = useState<Record<string, string>>({});
   const [bookingNotes, setBookingNotes] = useState<Record<string, string>>({});
@@ -119,7 +128,12 @@ export function SellerPortalScreen({
   const [shopName, setShopName] = useState('');
   const [shopBusinessType, setShopBusinessType] = useState<SellerBusinessType>('product');
   const [shopDistrict, setShopDistrict] = useState<string>('Dar es Salaam');
+  const [shopDistrictName, setShopDistrictName] = useState('');
   const [shopWard, setShopWard] = useState('');
+  const [shopAreasCovered, setShopAreasCovered] = useState('');
+  const [shopProfessionIds, setShopProfessionIds] = useState<string[]>([]);
+  const [shopBio, setShopBio] = useState('');
+  const [shopStartingPrice, setShopStartingPrice] = useState('');
   const [shopWhatsapp, setShopWhatsapp] = useState('');
   const [shopInstagram, setShopInstagram] = useState('');
   const [shopReturnPolicy, setShopReturnPolicy] = useState('7-day exchange for unused items with receipt');
@@ -235,15 +249,16 @@ export function SellerPortalScreen({
   const loadWorkspace = useCallback(async (sellerId: string) => {
     if (!sellerId) return;
     try {
-      const [listRes, draftRes, reqRes, offerRes, ordRes, bkgRes, statRes, igRes] = await Promise.all([
+      const [listRes, draftRes, reqRes, offerRes, ordRes, bkgRes, statRes, igRes, dspRes] = await Promise.all([
         sellerApi.listSellerListings(sellerId),
         sellerApi.listInstagramDrafts(sellerId),
         sellerApi.listRequests(),
         sellerApi.listSellerOffers(sellerId),
-        sellerApi.listOrders(),
+        sellerApi.listOrders(sellerId),
         sellerApi.listSellerBookings(sellerId).catch(() => ({ bookings: [] as ServiceBooking[] })),
         sellerApi.getSellerAnalytics(sellerId),
         sellerApi.getInstagramStatus(sellerId).catch(() => ({ connection: null, mediaItems: [] })),
+        sellerApi.listSellerDisputes(sellerId).catch(() => ({ disputes: [] as OrderDispute[] })),
       ]);
       setListings(listRes.listings);
       setDrafts(draftRes.drafts);
@@ -251,6 +266,7 @@ export function SellerPortalScreen({
       setRequests(reqRes.requests);
       setSentOffers(offerRes.offers);
       setOrders(ordRes.orders.filter((o) => o.sellerId === sellerId));
+      setSellerDisputes(dspRes.disputes);
       setBookings(bkgRes.bookings);
       setAnalytics(statRes);
     } catch (err) {
@@ -334,7 +350,12 @@ export function SellerPortalScreen({
     setShopName('');
     setShopBusinessType('product');
     setShopDistrict('Dar es Salaam');
+    setShopDistrictName('');
     setShopWard('');
+    setShopAreasCovered('');
+    setShopProfessionIds([]);
+    setShopBio('');
+    setShopStartingPrice('');
     setShopWhatsapp('');
     setShopInstagram('');
     setShopReturnPolicy('7-day exchange for unused items with receipt');
@@ -345,8 +366,13 @@ export function SellerPortalScreen({
     if (!selectedSeller) return;
     setShopName(selectedSeller.shopName);
     setShopBusinessType(selectedSeller.businessType ?? 'product');
-    setShopDistrict(selectedSeller.district);
+    setShopDistrict(selectedSeller.region || selectedSeller.district);
+    setShopDistrictName(selectedSeller.districtName ?? '');
     setShopWard(selectedSeller.ward ?? '');
+    setShopAreasCovered((selectedSeller.areasCovered ?? []).join(', '));
+    setShopProfessionIds(selectedSeller.professionIds ?? []);
+    setShopBio(selectedSeller.bio ?? '');
+    setShopStartingPrice(selectedSeller.startingPriceTzs ? String(selectedSeller.startingPriceTzs) : '');
     setShopWhatsapp(selectedSeller.whatsappNumber);
     setShopInstagram(selectedSeller.instagramHandle ?? '');
     setShopReturnPolicy(selectedSeller.returnPolicy ?? '7-day exchange for unused items with receipt');
@@ -358,6 +384,11 @@ export function SellerPortalScreen({
       setNotice({ kind: 'error', text: sw ? 'Weka jina la duka na namba ya WhatsApp.' : 'Enter shop name and WhatsApp number.' });
       return;
     }
+    const areasArr = shopAreasCovered
+      .split(',')
+      .map((a) => a.trim())
+      .filter(Boolean);
+    const startingPriceNum = Number(shopStartingPrice.replace(/[^\d]/g, '')) || undefined;
     setBusy(true);
     setNotice(null);
     try {
@@ -365,11 +396,21 @@ export function SellerPortalScreen({
         const res = await sellerApi.updateSeller(selectedSeller.id, {
           shopName: shopName.trim(),
           businessType: shopBusinessType,
+          region: shopDistrict,
           district: shopDistrict,
+          districtName: shopDistrictName.trim() || undefined,
           ward: shopWard.trim() || undefined,
           whatsappNumber: shopWhatsapp.trim(),
           instagramHandle: shopInstagram.trim() || undefined,
           returnPolicy: shopReturnPolicy.trim() || undefined,
+          ...(shopBusinessType === 'service'
+            ? {
+                professionIds: shopProfessionIds,
+                areasCovered: areasArr,
+                bio: shopBio.trim() || undefined,
+                startingPriceTzs: startingPriceNum,
+              }
+            : {}),
         });
         setShopModalMode(null);
         setSellers((prev) => prev.map((s) => (s.id === res.seller.id ? res.seller : s)));
@@ -380,11 +421,21 @@ export function SellerPortalScreen({
         const res = await sellerApi.registerSeller({
           shopName: shopName.trim(),
           businessType: shopBusinessType,
+          region: shopDistrict,
           district: shopDistrict,
+          districtName: shopDistrictName.trim() || undefined,
           ward: shopWard.trim() || undefined,
           whatsappNumber: shopWhatsapp.trim(),
           instagramHandle: shopInstagram.trim() || undefined,
           returnPolicy: shopReturnPolicy.trim() || undefined,
+          ...(shopBusinessType === 'service'
+            ? {
+                professionIds: shopProfessionIds,
+                areasCovered: areasArr,
+                bio: shopBio.trim() || undefined,
+                startingPriceTzs: startingPriceNum,
+              }
+            : {}),
         });
         setShopModalMode(null);
         await loadSellers();
@@ -876,10 +927,38 @@ export function SellerPortalScreen({
     }
   }
 
-  function contactBuyerWhatsApp(phone: string, orderId: string) {
-    const clean = phone.replace(/[^\d]/g, '');
-    const msg = encodeURIComponent(`Habari! Regarding your ITAFUTE order ${orderId} from ${selectedSeller?.shopName ?? 'our shop'}.`);
-    Linking.openURL(`https://wa.me/${clean}?text=${msg}`).catch(() => {});
+  async function handleAddShopWorker() {
+    if (!selectedSeller || !newWorkerName.trim()) return;
+    setBusy(true);
+    try {
+      const res = await sellerApi.addShopWorker(selectedSeller.id, {
+        name: newWorkerName.trim(),
+        phone: newWorkerPhone.trim() || undefined,
+      });
+      setSellers((prev) =>
+        prev.map((s) => (s.id === selectedSeller.id ? { ...s, workers: res.workers } : s)),
+      );
+      setNewWorkerName('');
+      setNewWorkerPhone('');
+      setNotice({ kind: 'info', text: sw ? 'Mfanyakazi ameongezwa.' : 'Shop staff added.' });
+    } catch (err) {
+      setNotice({ kind: 'error', text: err instanceof Error ? err.message : 'Could not add staff.' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRemoveShopWorker(worker: ShopWorker) {
+    if (!selectedSeller) return;
+    setBusy(true);
+    try {
+      const res = await sellerApi.removeShopWorker(selectedSeller.id, worker.id);
+      setSellers((prev) =>
+        prev.map((s) => (s.id === selectedSeller.id ? { ...s, workers: res.workers } : s)),
+      );
+    } finally {
+      setBusy(false);
+    }
   }
 
   if (loading) {
@@ -1906,13 +1985,7 @@ export function SellerPortalScreen({
                           style={styles.outlineBtn}
                           onPress={() => Linking.openURL(`tel:${bkg.customerPhone}`).catch(() => {})}
                         >
-                          <Text style={styles.outlineBtnText}>{sw ? 'Piga Simu' : 'Call'}</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                          style={styles.outlineBtn}
-                          onPress={() => contactBuyerWhatsApp(bkg.customerPhone, bkg.id)}
-                        >
-                          <Text style={styles.outlineBtnText}>WhatsApp</Text>
+                          <Text style={styles.outlineBtnText}>{bkg.customerPhone}</Text>
                         </TouchableOpacity>
 
                         {bkg.status === 'pending' && (
@@ -1956,87 +2029,177 @@ export function SellerPortalScreen({
               )
             )}
 
-            {!isServiceProvider && orders.length === 0 ? (
-              <View style={styles.emptyCard}>
-                <Ionicons
-                  name={isServiceProvider ? 'calendar-outline' : 'bicycle-outline'}
-                  size={26}
-                  color={TOKENS.color.textMuted}
-                />
-                <Text style={styles.emptyTitle}>
-                  {isServiceProvider
-                    ? sw ? 'Hakuna miadi bado' : 'No bookings yet'
-                    : sw ? 'Hakuna oda bado' : 'No orders yet'}
-                </Text>
-                <Text style={styles.emptySub}>
-                  {isServiceProvider
-                    ? sw
-                      ? 'Wateja watakapoagiza huduma zako, miadi itaonekana hapa.'
-                      : 'Client service bookings and payment confirmations will appear here.'
-                    : sw
-                      ? 'Wateja watakaponunua bidhaa zako, oda na taarifa za Boda zitaonekana hapa.'
-                      : 'Customer orders and live ITAFUTE Boda dispatch cards will appear here.'}
-                </Text>
-              </View>
-            ) : (
-              orders.map((ord) => (
-                <View key={ord.id} style={styles.card}>
-                  <View style={[styles.rowGap, { justifyContent: 'space-between', marginBottom: 4 }]}>
-                    <Text style={styles.eyebrow}>{ord.id.toUpperCase()} · {ord.status.replace('_', ' ').toUpperCase()}</Text>
-                    <Text style={styles.priceText}>{formatTzs(ord.totalTzs)}</Text>
-                  </View>
-                  <Text style={styles.itemTitle}>
-                    {ord.listingTitle} × {ord.quantity}
-                  </Text>
-                  <Text style={styles.itemMeta}>
-                    {ord.deliveryAddress} ({ord.deliveryDistrict})
-                  </Text>
-                  <Text style={styles.itemMeta}>
-                    {ord.paymentMethod.toUpperCase()} ({ord.paymentStatus}) · {ord.customerPhone}
-                  </Text>
-                  {ord.rider && (
-                    <View style={styles.riderStrip}>
-                      <Ionicons name="bicycle-outline" size={14} color={TOKENS.color.accent} />
-                      <Text style={styles.riderText}>
-                        {ord.rider.fullName} · {ord.rider.plateNumber}
-                      </Text>
-                    </View>
-                  )}
+            {/* CENTRAL SHOP ORDER MANAGEMENT HUB (1-2 PERSON TANZANIAN SHOPS) */}
+            {!isServiceProvider && (
+              <>
+                <View style={{ gap: 10 }}>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+                    {(
+                      [
+                        { id: 'all', en: `All (${orders.length})`, sw: `Zote (${orders.length})` },
+                        {
+                          id: 'pending',
+                          en: `To Pack (${orders.filter((o) => ['new_order', 'accepted', 'preparing', 'ready_for_pickup'].includes(resolveOrderStage(o))).length})`,
+                          sw: `Za Kuandaa (${orders.filter((o) => ['new_order', 'accepted', 'preparing', 'ready_for_pickup'].includes(resolveOrderStage(o))).length})`,
+                        },
+                        {
+                          id: 'due_soon',
+                          en: 'Due Today/Tomorrow',
+                          sw: 'Leo / Kesho',
+                        },
+                        {
+                          id: 'dispatched',
+                          en: 'Dispatched',
+                          sw: 'Zilizotumwa',
+                        },
+                        {
+                          id: 'disputes',
+                          en: `Disputes (${sellerDisputes.filter((d) => !d.resolvedAt).length})`,
+                          sw: `Disputes (${sellerDisputes.filter((d) => !d.resolvedAt).length})`,
+                        },
+                      ] as const
+                    ).map((f) => {
+                      const active = orderTabFilter === f.id;
+                      return (
+                        <TouchableOpacity
+                          key={f.id}
+                          style={[
+                            styles.chip,
+                            active && { backgroundColor: '#111827', borderColor: '#111827' },
+                          ]}
+                          onPress={() => setOrderTabFilter(f.id)}
+                        >
+                          <Text style={[styles.chipText, active && { color: '#FFFFFF', fontWeight: '600' }]}>
+                            {sw ? f.sw : f.en}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
 
-                  <View style={[styles.rowGap, { marginTop: 12, flexWrap: 'wrap' }]}>
                     <TouchableOpacity
-                      style={styles.outlineBtn}
-                      onPress={() => Linking.openURL(`tel:${ord.customerPhone}`).catch(() => {})}
+                      style={styles.chip}
+                      onPress={() => setWorkerPanelOpen((v) => !v)}
                     >
-                      <Text style={styles.outlineBtnText}>{sw ? 'Piga Simu' : 'Call'}</Text>
+                      <Text style={styles.chipText}>
+                        {sw
+                          ? `Wasaidizi (${selectedSeller.workers?.length ?? 0})`
+                          : `Staff (${selectedSeller.workers?.length ?? 0})`}
+                      </Text>
                     </TouchableOpacity>
-                    <TouchableOpacity
-                      style={styles.outlineBtn}
-                      onPress={() => contactBuyerWhatsApp(ord.customerPhone, ord.id)}
-                    >
-                      <Text style={styles.outlineBtnText}>WhatsApp</Text>
-                    </TouchableOpacity>
-                    {ord.status === 'pending_payment' && (
-                      <TouchableOpacity
-                        style={styles.primaryBtn}
-                        disabled={busy}
-                        onPress={() => handleConfirmOrderPayment(ord.id)}
-                      >
-                        <Text style={styles.primaryBtnText}>{sw ? 'Thibitisha Malipo' : 'Confirm Paid'}</Text>
-                      </TouchableOpacity>
-                    )}
-                    {(ord.status === 'rider_assigned' || ord.status === 'picked_up') && (
-                      <TouchableOpacity style={styles.primaryBtn} onPress={() => handleAdvanceOrder(ord.id)}>
-                        <Text style={styles.primaryBtnText}>
-                          {ord.status === 'rider_assigned'
-                            ? sw ? 'Boda Amechukua' : 'Mark Picked Up'
-                            : sw ? 'Imefika' : 'Mark Delivered'}
-                        </Text>
-                      </TouchableOpacity>
-                    )}
-                  </View>
+                  </ScrollView>
+
+                  {workerPanelOpen ? (
+                    <View style={styles.card}>
+                      <Text style={styles.miniLabel}>
+                        {sw
+                          ? 'Wafanyakazi wa Duka (Hiari — kuwagawia oda)'
+                          : 'Shop Staff (Optional — assign orders to helpers)'}
+                      </Text>
+                      {(selectedSeller.workers ?? []).length > 0 ? (
+                        <View style={[styles.rowGap, { flexWrap: 'wrap', marginBottom: 8 }]}>
+                          {(selectedSeller.workers ?? []).map((w) => (
+                            <TouchableOpacity
+                              key={w.id}
+                              style={styles.chip}
+                              onPress={() => void handleRemoveShopWorker(w)}
+                            >
+                              <Text style={styles.chipText}>{w.name} ×</Text>
+                            </TouchableOpacity>
+                          ))}
+                        </View>
+                      ) : null}
+                      <View style={styles.twoCol}>
+                        <TextInput
+                          style={[styles.input, { flex: 1, marginBottom: 0 }]}
+                          placeholder={sw ? 'Jina la msaidizi' : 'Staff name'}
+                          placeholderTextColor={TOKENS.color.textMuted}
+                          value={newWorkerName}
+                          onChangeText={setNewWorkerName}
+                        />
+                        <TextInput
+                          style={[styles.input, { flex: 1, marginBottom: 0 }]}
+                          placeholder={sw ? 'Simu (hiari)' : 'Phone (optional)'}
+                          placeholderTextColor={TOKENS.color.textMuted}
+                          keyboardType="phone-pad"
+                          value={newWorkerPhone}
+                          onChangeText={setNewWorkerPhone}
+                        />
+                        <TouchableOpacity
+                          style={[styles.primaryBtn, { height: 42 }]}
+                          disabled={busy}
+                          onPress={() => void handleAddShopWorker()}
+                        >
+                          <Text style={styles.primaryBtnText}>+</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  ) : null}
                 </View>
-              ))
+
+                {orders.length === 0 ? (
+                  <View style={styles.emptyCard}>
+                    <Ionicons name="cube-outline" size={26} color={TOKENS.color.textMuted} />
+                    <Text style={styles.emptyTitle}>
+                      {sw ? 'Hakuna oda bado' : 'No orders yet'}
+                    </Text>
+                    <Text style={styles.emptySub}>
+                      {sw
+                        ? 'Oda zote za wateja, ratiba za uwasilishaji, Boda na risiti za mabasi ya mikoani zitaonekana hapa mahali pamoja.'
+                        : 'All incoming orders, delivery dates, Boda confirmations, and upcountry bus receipts appear here in one place.'}
+                    </Text>
+                  </View>
+                ) : (
+                  (() => {
+                    const todayIso = new Date().toISOString().slice(0, 10);
+                    const tomorrowIso = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+                    const visibleOrders = orders.filter((ord) => {
+                      const stage = resolveOrderStage(ord);
+                      if (orderTabFilter === 'pending') {
+                        return ['new_order', 'accepted', 'preparing', 'ready_for_pickup'].includes(stage);
+                      }
+                      if (orderTabFilter === 'due_soon') {
+                        return (
+                          !['completed', 'cancelled'].includes(stage) &&
+                          Boolean(ord.requestedDeliveryDate) &&
+                          (ord.requestedDeliveryDate === tomorrowIso || ord.requestedDeliveryDate! <= todayIso)
+                        );
+                      }
+                      if (orderTabFilter === 'dispatched') {
+                        return stage === 'dispatched' || stage === 'delivered';
+                      }
+                      if (orderTabFilter === 'disputes') {
+                        return stage === 'disputed' || sellerDisputes.some((d) => d.orderId === ord.id && !d.resolvedAt);
+                      }
+                      return true;
+                    });
+
+                    if (visibleOrders.length === 0) {
+                      return (
+                        <View style={styles.emptyCard}>
+                          <Text style={styles.emptySub}>
+                            {sw ? 'Hakuna oda katika kichujio hiki.' : 'No orders in this filter right now.'}
+                          </Text>
+                        </View>
+                      );
+                    }
+
+                    return visibleOrders.map((ord) => {
+                      const dsp = sellerDisputes.find((d) => d.orderId === ord.id);
+                      return (
+                        <ShopOrderCard
+                          key={ord.id}
+                          order={ord}
+                          dispute={dsp}
+                          workers={selectedSeller.workers ?? []}
+                          shopName={selectedSeller.shopName}
+                          lang={lang}
+                          onUpdated={() => loadWorkspace(selectedSellerId)}
+                        />
+                      );
+                    });
+                  })()
+                )}
+              </>
             )}
           </View>
         )}
@@ -2104,17 +2267,6 @@ export function SellerPortalScreen({
                     <TouchableOpacity style={[styles.primaryBtn, { flex: 1 }]} onPress={openEditModal}>
                       <Text style={styles.primaryBtnText}>{sw ? 'Hariri Wasifu' : 'Edit Profile'}</Text>
                     </TouchableOpacity>
-                    {selectedSeller.instagramHandle ? (
-                      <TouchableOpacity
-                        style={styles.outlineBtn}
-                        onPress={() => {
-                          const handle = selectedSeller.instagramHandle!.replace(/^@/, '');
-                          Linking.openURL(`https://www.instagram.com/${encodeURIComponent(handle)}/`).catch(() => {});
-                        }}
-                      >
-                        <Text style={styles.outlineBtnText}>Instagram</Text>
-                      </TouchableOpacity>
-                    ) : null}
                   </View>
                 </View>
 
@@ -2585,14 +2737,73 @@ export function SellerPortalScreen({
               </View>
             </ScrollView>
 
-            <Text style={styles.miniLabel}>{sw ? 'Kata / Mtaa' : 'Ward / Street'}</Text>
+            <Text style={styles.miniLabel}>{sw ? 'Kata / Mtaa' : 'Ward / Neighbourhood'}</Text>
             <TextInput
               style={styles.input}
-              placeholder="e.g. Kariakoo, Uhuru St"
+              placeholder="e.g. Kawe, Mikocheni, Kariakoo"
               placeholderTextColor={TOKENS.color.textMuted}
               value={shopWard}
               onChangeText={setShopWard}
             />
+
+            {shopBusinessType === 'service' ? (
+              <>
+                <View style={{ marginBottom: 12 }}>
+                  <ServiceProfessionSelector
+                    lang={lang}
+                    selectedProfessionIds={shopProfessionIds}
+                    onChangeProfessionIds={setShopProfessionIds}
+                    sellerId={selectedSeller?.id}
+                    requesterName={shopName.trim() || undefined}
+                    requesterPhone={shopWhatsapp.trim() || undefined}
+                  />
+                </View>
+
+                <Text style={styles.miniLabel}>{sw ? 'Wilaya (District)' : 'District'}</Text>
+                <TextInput
+                  style={styles.input}
+                  placeholder="e.g. Kinondoni, Ilala, Temeke"
+                  placeholderTextColor={TOKENS.color.textMuted}
+                  value={shopDistrictName}
+                  onChangeText={setShopDistrictName}
+                />
+
+                <Text style={styles.miniLabel}>
+                  {sw ? 'Maeneo Unayohudumia (Areas Covered)' : 'Areas Covered (comma-separated)'}
+                </Text>
+                <TextInput
+                  style={styles.input}
+                  placeholder="e.g. Kawe, Mikocheni, Sinza, Mbezi Beach"
+                  placeholderTextColor={TOKENS.color.textMuted}
+                  value={shopAreasCovered}
+                  onChangeText={setShopAreasCovered}
+                />
+
+                <Text style={styles.miniLabel}>
+                  {sw ? 'Bei ya Kuanzia (TZS — hiari)' : 'Starting Price (TZS — optional)'}
+                </Text>
+                <TextInput
+                  style={styles.input}
+                  keyboardType="numeric"
+                  placeholder="e.g. 30000"
+                  placeholderTextColor={TOKENS.color.textMuted}
+                  value={shopStartingPrice}
+                  onChangeText={setShopStartingPrice}
+                />
+
+                <Text style={styles.miniLabel}>
+                  {sw ? 'Maelezo ya Huduma' : 'Service Description'}
+                </Text>
+                <TextInput
+                  style={[styles.input, { height: 76, textAlignVertical: 'top' }]}
+                  multiline
+                  placeholder="Describe your services, coverage, and availability..."
+                  placeholderTextColor={TOKENS.color.textMuted}
+                  value={shopBio}
+                  onChangeText={setShopBio}
+                />
+              </>
+            ) : null}
 
             <Text style={styles.miniLabel}>WhatsApp *</Text>
             <TextInput

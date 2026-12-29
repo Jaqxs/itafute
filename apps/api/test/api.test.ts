@@ -552,6 +552,29 @@ describe('ITAFUTE API v1 Endpoints', () => {
     assert.equal(feed.sponsoredProducts[0].listing.isSponsored, true);
     assert.equal(feed.sponsoredProducts[0].listing.sponsorLabel, 'Sponsored');
 
+    // Verify ZERO duplicate product IDs across any Explore feed shelf
+    const shelfLists = [
+      feed.sponsoredProducts,
+      feed.newFromConnectedShops,
+      feed.trendingProducts,
+      feed.categorySpotlights.fashion,
+      feed.categorySpotlights.beauty,
+      feed.categorySpotlights.electronics,
+      feed.categorySpotlights.home,
+      feed.personalizedForYou,
+    ];
+    const seenAcrossShelves = new Set<string>();
+    for (const shelf of shelfLists) {
+      for (const item of shelf) {
+        assert.equal(
+          seenAcrossShelves.has(item.listing.id),
+          false,
+          `Duplicate product ${item.listing.id} appeared across multiple Explore shelves`,
+        );
+        seenAcrossShelves.add(item.listing.id);
+      }
+    }
+
     // 6. Meta Webhook rejects invalid signature and accepts verified X-Hub-Signature-256
     const badSigRes = await fetch(`${baseUrl}/api/v1/webhooks/instagram`, {
       method: 'POST',
@@ -1353,5 +1376,891 @@ describe('ITAFUTE API v1 Endpoints', () => {
       'data:image/jpeg;base64,NEW_MAIN_PHOTO',
       'data:image/jpeg;base64,SECOND_ANGLE',
     ]);
+  });
+
+  it('runs complete Marketplace Orders, Delivery Scheduling, Boda Collection Guard, Bus Parcels, Auto-Completion & Dispute Protection', async () => {
+    // --- PART A: Local Boda Order + Scheduled Tomorrow + Worker Assignment + Strict Rider Guard + Buyer Confirmation ---
+    const ordARes = await fetch(`${baseUrl}/api/v1/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        listingId: 'lst-1',
+        quantity: 1,
+        customerName: 'Asha Mwakasege',
+        customerPhone: '+255713880011',
+        deliveryAddress: 'Mikocheni B, Rose Garden Rd',
+        deliveryDistrict: 'Kinondoni',
+        deliveryMethod: 'boda',
+        deliverySchedulePreset: 'tomorrow',
+        paymentMethod: 'mpesa',
+      }),
+    });
+    assert.equal(ordARes.status, 201);
+    const { order: ordA } = await ordARes.json();
+    assert.equal(ordA.deliverySchedulePreset, 'tomorrow');
+    assert.equal(ordA.requestedDeliveryLabel, 'Tomorrow');
+    assert.equal(ordA.fulfillmentStatus, 'new_order');
+
+    const payARes = await fetch(`${baseUrl}/api/v1/orders/${ordA.id}/pay`, { method: 'POST' });
+    assert.equal(payARes.status, 200);
+    const paidA = (await payARes.json()).order;
+    assert.equal(paidA.payoutStatus, 'held_in_escrow');
+
+    // Trigger automated reminder sweep -> sends due-tomorrow reminder to shop
+    const recTomorrowRes = await fetch(`${baseUrl}/api/v1/orders/reconcile`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    assert.equal(recTomorrowRes.status, 200);
+    const recSummary = await recTomorrowRes.json();
+    assert.ok(recSummary.sellerRemindersSent >= 1);
+
+    // Add shop worker and assign order
+    const wrkRes = await fetch(`${baseUrl}/api/v1/sellers/${paidA.sellerId}/workers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Hamisi', phone: '+255714001122', roleLabel: 'Packer' }),
+    });
+    assert.equal(wrkRes.status, 201);
+    const { worker } = await wrkRes.json();
+
+    const assignRes = await fetch(`${baseUrl}/api/v1/orders/${ordA.id}/assign-worker`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ workerId: worker.id }),
+    });
+    assert.equal(assignRes.status, 200);
+    assert.equal((await assignRes.json()).order.assignedWorker.name, 'Hamisi');
+
+    // Progress shop statuses: accepted -> preparing -> ready_for_pickup
+    for (const st of ['accepted', 'preparing', 'ready_for_pickup']) {
+      const stRes = await fetch(`${baseUrl}/api/v1/orders/${ordA.id}/status`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fulfillmentStatus: st }),
+      });
+      assert.equal(stRes.status, 200);
+    }
+
+    // STRICT RULE: Rider CANNOT mark delivered before confirming parcel collection
+    const prematureDeliverRes = await fetch(`${baseUrl}/api/v1/orders/${ordA.id}/rider/deliver`, {
+      method: 'POST',
+    });
+    assert.equal(prematureDeliverRes.status, 400);
+
+    // Rider confirms collection -> then confirms delivery
+    const collectRes = await fetch(`${baseUrl}/api/v1/orders/${ordA.id}/rider/collect`, {
+      method: 'POST',
+    });
+    assert.equal(collectRes.status, 200);
+    assert.equal((await collectRes.json()).order.fulfillmentStatus, 'dispatched');
+
+    const deliverRes = await fetch(`${baseUrl}/api/v1/orders/${ordA.id}/rider/deliver`, {
+      method: 'POST',
+    });
+    assert.equal(deliverRes.status, 200);
+    assert.equal((await deliverRes.json()).order.fulfillmentStatus, 'delivered');
+
+    // Buyer confirms receipt ("Yes, I received my order") -> Completed & Seller Payout Released
+    const confirmRes = await fetch(`${baseUrl}/api/v1/orders/${ordA.id}/confirm-receipt`, {
+      method: 'POST',
+    });
+    assert.equal(confirmRes.status, 200);
+    const completedA = (await confirmRes.json()).order;
+    assert.equal(completedA.fulfillmentStatus, 'completed');
+    assert.equal(completedA.payoutStatus, 'released');
+
+    // --- PART B: Upcountry Bus Parcel + Ticket Receipt + 48-Hour Auto-Completion Window ---
+    const ordBRes = await fetch(`${baseUrl}/api/v1/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        listingId: 'lst-2',
+        quantity: 1,
+        customerName: 'Baraka Lema',
+        customerPhone: '+255755220033',
+        deliveryAddress: 'Arusha Main Bus Terminal',
+        deliveryDistrict: 'Arusha',
+        deliveryMethod: 'bus_upcountry',
+        paymentMethod: 'tigopesa',
+      }),
+    });
+    assert.equal(ordBRes.status, 201);
+    const { order: ordB } = await ordBRes.json();
+    await fetch(`${baseUrl}/api/v1/orders/${ordB.id}/pay`, { method: 'POST' });
+
+    const busDispRes = await fetch(`${baseUrl}/api/v1/orders/${ordB.id}/bus-dispatch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        transportCompany: 'Tahmeed Coach',
+        receiptImageUrl: 'data:image/jpeg;base64,TAHMEED_TICKET_8842',
+        trackingNumber: 'TH-8842',
+        expectedArrivalDate: '2026-12-30',
+        collectionPointInfo: 'Arusha Stand Office #4',
+      }),
+    });
+    assert.equal(busDispRes.status, 200);
+    const busDispatched = (await busDispRes.json()).order;
+    assert.equal(busDispatched.busParcel.transportCompany, 'Tahmeed Coach');
+    assert.equal(busDispatched.busParcel.receiptImageUrl, 'data:image/jpeg;base64,TAHMEED_TICKET_8842');
+
+    // Mark arrived at destination stand -> starts 48h window
+    const arrivedRes = await fetch(`${baseUrl}/api/v1/orders/${ordB.id}/bus-arrived`, {
+      method: 'POST',
+    });
+    assert.equal(arrivedRes.status, 200);
+    const arrivedOrder = (await arrivedRes.json()).order;
+    const arrivedMs = Date.parse(arrivedOrder.deliveredAt);
+
+    // At +25 hours, 48h upcountry window must NOT auto-complete yet
+    await fetch(`${baseUrl}/api/v1/orders/reconcile`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nowIso: new Date(arrivedMs + 25 * 60 * 60 * 1000).toISOString() }),
+    });
+    const check25h = await (await fetch(`${baseUrl}/api/v1/orders/${ordB.id}`)).json();
+    assert.equal(check25h.order.fulfillmentStatus, 'delivered');
+
+    // At +49 hours with valid bus ticket evidence & no dispute -> auto-completes!
+    await fetch(`${baseUrl}/api/v1/orders/reconcile`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nowIso: new Date(arrivedMs + 49 * 60 * 60 * 1000).toISOString() }),
+    });
+    const check49h = await (await fetch(`${baseUrl}/api/v1/orders/${ordB.id}`)).json();
+    assert.equal(check49h.order.fulfillmentStatus, 'completed');
+    assert.equal(check49h.order.autoCompleted, true);
+    assert.equal(check49h.order.payoutStatus, 'released');
+
+    // --- PART C: Buyer & Seller Protection / Dispute Centre + Segregated Refund Reserve ---
+    const ordCRes = await fetch(`${baseUrl}/api/v1/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        listingId: 'lst-1',
+        quantity: 1,
+        customerName: 'Neema Kweka',
+        customerPhone: '+255784990077',
+        deliveryAddress: 'Oysterbay, Haile Selassie Rd',
+        deliveryDistrict: 'Kinondoni',
+        paymentMethod: 'airtel_money',
+      }),
+    });
+    assert.equal(ordCRes.status, 201);
+    const { order: ordC } = await ordCRes.json();
+    await fetch(`${baseUrl}/api/v1/orders/${ordC.id}/pay`, { method: 'POST' });
+
+    // Buyer opens dispute -> pauses seller payout immediately
+    const openDspRes = await fetch(`${baseUrl}/api/v1/orders/${ordC.id}/dispute`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        reason: 'damaged_product',
+        buyerExplanation: 'Outer sole detached inside the box upon opening.',
+        buyerEvidenceUrls: ['data:image/jpeg;base64,DAMAGED_SHOE_PHOTO'],
+      }),
+    });
+    assert.equal(openDspRes.status, 201);
+    const { dispute, order: disputedOrder } = await openDspRes.json();
+    assert.equal(disputedOrder.payoutStatus, 'paused_dispute');
+    assert.equal(disputedOrder.fulfillmentStatus, 'disputed');
+
+    // Seller responds with optional evidence
+    const sellerReplyRes = await fetch(`${baseUrl}/api/v1/disputes/${dispute.id}/seller-response`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sellerResponse: 'We apologize — ready to approve full refund upon return pickup.',
+      }),
+    });
+    assert.equal(sellerReplyRes.status, 200);
+    assert.equal((await sellerReplyRes.json()).dispute.status, 'seller_responded');
+
+    // Verify segregated Refund Reserve before & after resolution
+    const reserveBefore = await (await fetch(`${baseUrl}/api/v1/admin/refund-reserve`)).json();
+    assert.equal(reserveBefore.segregatedPools.strictSegregationEnforced, true);
+    assert.ok(reserveBefore.segregatedPools.pausedDisputeOrdersTzs >= ordC.totalTzs);
+
+    // Admin resolves in buyer's favour -> refunded from THIS order's held escrow (never touching other buyers/sellers)
+    const resolveRes = await fetch(`${baseUrl}/api/v1/admin/disputes/${dispute.id}/resolve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        decision: 'refund_buyer',
+        resolutionNotes: 'Approved full buyer refund from held order escrow.',
+      }),
+    });
+    assert.equal(resolveRes.status, 200);
+    const resolvedBody = await resolveRes.json();
+    assert.equal(resolvedBody.dispute.refundFundingSource, 'escrow_hold');
+    assert.equal(resolvedBody.order.paymentStatus, 'refunded');
+    assert.equal(resolvedBody.order.payoutStatus, 'refunded');
+  });
+
+  it('runs full Services & Professionals Directory lifecycle (dynamic A-M categories, multi-profession, problem search, Swahili aliases, Kawe ward-first ranking, category requests & Admin tools)', async () => {
+    // 1. Dynamic directory starts with all 13 main categories (A-M) and problem rules
+    const dirRes = await fetch(`${baseUrl}/api/v1/services/directory`);
+    assert.equal(dirRes.status, 200);
+    const dir = await dirRes.json();
+    assert.ok(dir.mainCategories.length >= 13, `Expected >= 13 main categories, got ${dir.mainCategories.length}`);
+    assert.ok(dir.professions.length >= 80, `Expected rich profession catalog, got ${dir.professions.length}`);
+    assert.ok(dir.problemRules.length >= 8);
+
+    const findProfId = (namePart: string) => {
+      const p = dir.professions.find((x: { nameEn: string }) =>
+        x.nameEn.toLowerCase().includes(namePart.toLowerCase()),
+      );
+      assert.ok(p, `Could not find profession matching "${namePart}"`);
+      return p.id as string;
+    };
+
+    const painterId = findProfId('painter');
+    const gypsumId = findProfId('gypsum');
+    const interiorId = findProfId('interior');
+    const plumberId = findProfId('plumber');
+    const iphoneRepairId = findProfId('iphone');
+    const dentistId = findProfId('dentist');
+
+    // 2. Register multi-profession provider (Painter + Gypsum + Interior Design) based in Kawe, Kinondoni
+    const pro1Res = await fetch(`${baseUrl}/api/v1/sellers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        shopName: 'Kazi Bora Finishing',
+        businessType: 'service',
+        district: 'Dar es Salaam',
+        region: 'Dar es Salaam',
+        districtName: 'Kinondoni',
+        ward: 'Kawe',
+        areasCovered: ['Kawe', 'Mikocheni', 'Mbezi Beach'],
+        coverageScope: 'district',
+        workLocationType: 'travels_to_customer',
+        professionIds: [painterId, gypsumId, interiorId],
+        whatsappNumber: '+255754100200',
+        startingPriceTzs: 150000,
+        bio: 'Painting, gypsum ceilings and interior finishing across Kinondoni.',
+      }),
+    });
+    assert.equal(pro1Res.status, 201);
+    const { seller: pro1 } = await pro1Res.json();
+    assert.equal(pro1.professionIds.length, 3);
+
+    // Register two plumbers: one in Temeke (same region), one in Mwenge who explicitly covers Kawe
+    const plumTemekeRes = await fetch(`${baseUrl}/api/v1/sellers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        shopName: 'Temeke Pipes Ltd',
+        businessType: 'service',
+        district: 'Dar es Salaam',
+        region: 'Dar es Salaam',
+        districtName: 'Temeke',
+        ward: 'Mbagala',
+        areasCovered: ['Mbagala', 'Tandika'],
+        coverageScope: 'district',
+        workLocationType: 'travels_to_customer',
+        professionIds: [plumberId],
+        whatsappNumber: '+255754200300',
+      }),
+    });
+    assert.equal(plumTemekeRes.status, 201);
+
+    const plumKaweRes = await fetch(`${baseUrl}/api/v1/sellers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        shopName: 'Rapid Plumbing Mwenge',
+        businessType: 'service',
+        district: 'Dar es Salaam',
+        region: 'Dar es Salaam',
+        districtName: 'Kinondoni',
+        ward: 'Mwenge',
+        areasCovered: ['Mwenge', 'Kawe', 'Sinza'],
+        coverageScope: 'district',
+        workLocationType: 'travels_to_customer',
+        professionIds: [plumberId],
+        whatsappNumber: '+255754300400',
+      }),
+    });
+    assert.equal(plumKaweRes.status, 201);
+    const { seller: plumKawe } = await plumKaweRes.json();
+
+    // Register iPhone repair tech & regulated healthcare dentist
+    const techRes = await fetch(`${baseUrl}/api/v1/sellers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        shopName: 'Kariakoo iFix Lab',
+        businessType: 'service',
+        district: 'Dar es Salaam',
+        region: 'Dar es Salaam',
+        districtName: 'Ilala',
+        ward: 'Kariakoo',
+        workLocationType: 'fixed_location',
+        professionIds: [iphoneRepairId],
+        whatsappNumber: '+255754400500',
+        startingPriceTzs: 85000,
+      }),
+    });
+    assert.equal(techRes.status, 201);
+    const { seller: tech } = await techRes.json();
+
+    const docRes = await fetch(`${baseUrl}/api/v1/sellers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        shopName: 'Tabasamu Dental Clinic',
+        businessType: 'service',
+        district: 'Dar es Salaam',
+        region: 'Dar es Salaam',
+        districtName: 'Kinondoni',
+        ward: 'Mikocheni',
+        workLocationType: 'fixed_location',
+        professionIds: [dentistId],
+        credentialLicenseNumber: 'MCT-TZ-88291',
+        whatsappNumber: '+255754500600',
+      }),
+    });
+    assert.equal(docRes.status, 201);
+    const { seller: doc } = await docRes.json();
+
+    // 3. Problem-based search: "My iPhone screen is broken" -> returns real registered iPhone repair tech
+    const iphoneRes = await fetch(
+      `${baseUrl}/api/v1/services/professionals?q=${encodeURIComponent('My iPhone screen is broken')}`,
+    );
+    const iphoneData = await iphoneRes.json();
+    assert.equal(iphoneData.matchedProblemOrProfession, true);
+    assert.ok(iphoneData.professionals.some((p: { seller: { id: string } }) => p.seller.id === tech.id));
+
+    // 4. Problem-based search with NO registered electrician -> diagnoses electrician, returns ZERO fake providers
+    const elecRes = await fetch(
+      `${baseUrl}/api/v1/services/professionals?q=${encodeURIComponent('My electricity keeps going off')}`,
+    );
+    const elecData = await elecRes.json();
+    assert.equal(elecData.matchedProblemOrProfession, true);
+    assert.ok(
+      elecData.matchedProfessions.some((p: { nameEn: string }) =>
+        p.nameEn.toLowerCase().includes('electrician'),
+      ),
+    );
+    assert.equal(elecData.professionals.length, 0, 'Must never invent fake service providers');
+
+    // 5. Swahili / Tanzanian aliases map to the SAME central painter ID
+    for (const aliasQuery of ['fundi rangi', 'mchoraji nyumba']) {
+      const aRes = await fetch(
+        `${baseUrl}/api/v1/services/professionals?q=${encodeURIComponent(aliasQuery)}`,
+      );
+      const aData = await aRes.json();
+      assert.equal(aData.matchedProblemOrProfession, true);
+      assert.ok(aData.matchedProfessions.some((p: { id: string }) => p.id === painterId));
+      assert.ok(aData.professionals.some((p: { seller: { id: string } }) => p.seller.id === pro1.id));
+    }
+
+    // 6. Location ranking: customer in Kawe searches plumber -> provider covering Kawe ranks #1
+    const kaweRes = await fetch(
+      `${baseUrl}/api/v1/services/professionals?q=${encodeURIComponent('My sink is leaking')}&region=${encodeURIComponent('Dar es Salaam')}&ward=Kawe&scope=near_me`,
+    );
+    const kaweData = await kaweRes.json();
+    assert.ok(kaweData.professionals.length >= 2);
+    assert.equal(kaweData.professionals[0].seller.id, plumKawe.id);
+    assert.equal(kaweData.professionals[0].locationTier, 'ward_or_covered_area');
+
+    // 7. "My profession isn't listed" -> Admin links duplicate as alias + approves brand-new profession
+    const dupReqRes = await fetch(`${baseUrl}/api/v1/services/category-requests`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sellerId: pro1.id,
+        professionName: 'Mpaka Rangi Nyumba',
+        description: 'House painting specialist spelling',
+        suggestedMainCategoryId: 'cat-construction',
+      }),
+    });
+    assert.equal(dupReqRes.status, 201);
+    const { request: dupReq } = await dupReqRes.json();
+
+    const linkRes = await fetch(`${baseUrl}/api/v1/admin/services/requests/${dupReq.id}/decide`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'link_existing', existingProfessionId: painterId }),
+    });
+    assert.equal(linkRes.status, 200);
+    const linked = await linkRes.json();
+    assert.equal(linked.request.status, 'linked_existing');
+    assert.ok(linked.profession.aliases.includes('Mpaka Rangi Nyumba'));
+
+    const newReqRes = await fetch(`${baseUrl}/api/v1/services/category-requests`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sellerId: pro1.id,
+        professionName: 'Epoxy Floor Specialist',
+        description: '3D metallic epoxy floor coating for homes and offices',
+        suggestedMainCategoryId: 'cat-construction',
+      }),
+    });
+    const { request: newReq } = await newReqRes.json();
+    const approveRes = await fetch(`${baseUrl}/api/v1/admin/services/requests/${newReq.id}/decide`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'approve_new', nameSw: 'Fundi Sakafu za Epoxy' }),
+    });
+    assert.equal(approveRes.status, 201);
+    const approved = await approveRes.json();
+    assert.equal(approved.request.status, 'approved');
+
+    // 8. Admin dynamically adds a brand-new Main Category (no code change)
+    const addCatRes = await fetch(`${baseUrl}/api/v1/admin/services/categories`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nameEn: 'Marine & Boating', nameSw: 'Huduma za Bahari' }),
+    });
+    assert.equal(addCatRes.status, 201);
+    const dirAfter = await (await fetch(`${baseUrl}/api/v1/services/directory`)).json();
+    assert.ok(dirAfter.mainCategories.length === dir.mainCategories.length + 1);
+
+    // 9. Regulated healthcare credential verification, customer review & listing report
+    const verifyCredRes = await fetch(`${baseUrl}/api/v1/admin/sellers/${doc.id}/credentials`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ credentialVerified: true, verificationStatus: 'verified' }),
+    });
+    assert.equal(verifyCredRes.status, 200);
+    assert.equal((await verifyCredRes.json()).seller.credentialVerified, true);
+
+    const revRes = await fetch(`${baseUrl}/api/v1/services/providers/${doc.id}/reviews`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ customerName: 'Asha M.', rating: 5, comment: 'Clean clinic and gentle dentist.' }),
+    });
+    assert.equal(revRes.status, 201);
+    assert.equal((await revRes.json()).reviewsCount, 1);
+
+    const reportRes = await fetch(`${baseUrl}/api/v1/services/providers/${plumKawe.id}/report`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reporterPhone: '+255700111222', reason: 'Unresponsive after deposit' }),
+    });
+    assert.equal(reportRes.status, 201);
+    const { report } = await reportRes.json();
+
+    const resolveRepRes = await fetch(`${baseUrl}/api/v1/admin/services/reports/${report.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'dismissed' }),
+    });
+    assert.equal(resolveRepRes.status, 200);
+    assert.equal((await resolveRepRes.json()).report.status, 'dismissed');
+  });
+
+  it('supports in-app Seller Storefront, Creator Follow, Written Reviews, and Direct Creator Bookings', async () => {
+    // 1. Register a real seller with both a product and a service
+    const selRes = await fetch(`${baseUrl}/api/v1/sellers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        shopName: 'Kariakoo Direct Hub',
+        businessType: 'product',
+        district: 'Dar es Salaam',
+        ward: 'Kariakoo',
+        whatsappNumber: '+255712111222',
+        instagramHandle: '@kariakoodirect',
+      }),
+    });
+    assert.equal(selRes.status, 201);
+    const { seller } = await selRes.json();
+
+    await fetch(`${baseUrl}/api/v1/listings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sellerId: seller.id,
+        categoryId: 'fashion',
+        vertical: 'product',
+        title: 'Kitenge Linen Shirt',
+        description: 'Tailored cotton shirt',
+        basePriceTzs: 45000,
+        stockQty: 10,
+        deliveryFeeTzs: 5000,
+        status: 'active',
+        source: 'manual',
+      }),
+    });
+    await fetch(`${baseUrl}/api/v1/listings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sellerId: seller.id,
+        categoryId: 'fashion',
+        vertical: 'service',
+        title: 'Custom Suit Fitting',
+        description: 'In-shop tailoring measurement',
+        basePriceTzs: 25000,
+        stockQty: 1,
+        status: 'active',
+        source: 'manual',
+      }),
+    });
+
+    const sfRes = await fetch(`${baseUrl}/api/v1/sellers/${seller.id}/storefront`);
+    assert.equal(sfRes.status, 200);
+    const sf = await sfRes.json();
+    assert.equal(sf.seller.instagramHandle, '@kariakoodirect');
+    assert.equal(sf.products.length, 1);
+    assert.equal(sf.services.length, 1);
+    assert.equal(sf.totalListings, 2);
+    assert.equal(sf.stats.totalProducts, 1);
+    assert.equal(sf.stats.totalServices, 1);
+    assert.equal(sf.categories.length, 1);
+    assert.equal(sf.featuredProducts.length, 1);
+
+    // Follow & unfollow shop storefront
+    const sfFlw1 = await (
+      await fetch(`${baseUrl}/api/v1/sellers/${seller.id}/follow`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ followerKey: 'cust-77', followerName: 'Amina' }),
+      })
+    ).json();
+    assert.equal(sfFlw1.following, true);
+    assert.equal(sfFlw1.followersCount, 1);
+
+    const sfAfter = await (
+      await fetch(`${baseUrl}/api/v1/sellers/${seller.id}/storefront?followerKey=cust-77`)
+    ).json();
+    assert.equal(sfAfter.isFollowing, true);
+    assert.equal(sfAfter.stats.followersCount, 1);
+
+    const sfFlw2 = await (
+      await fetch(`${baseUrl}/api/v1/sellers/${seller.id}/follow`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ followerKey: 'cust-77' }),
+      })
+    ).json();
+    assert.equal(sfFlw2.following, false);
+    assert.equal(sfFlw2.followersCount, 0);
+
+    // 2. Register a creator -> Follow / Unfollow -> Written Reviews -> Direct Booking
+    const cRes = await fetch(`${baseUrl}/api/v1/creators`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        displayName: 'Baraka Studio',
+        handle: '@barakastudio_tz',
+        location: 'Dar es Salaam',
+        startingPriceTzs: 180000,
+        instagramUrl: '@barakastudio_tz',
+        tiktokUrl: '@barakastudio_tz',
+      }),
+    });
+    assert.equal(cRes.status, 201);
+    const { creator } = await cRes.json();
+
+    // Follow
+    const flw1 = await (
+      await fetch(`${baseUrl}/api/v1/creators/${creator.id}/follow`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ followerKey: 'cust-77', followerName: 'Amina' }),
+      })
+    ).json();
+    assert.equal(flw1.following, true);
+    assert.equal(flw1.itafuteFollowersCount, 1);
+
+    const socialCheck = await (
+      await fetch(`${baseUrl}/api/v1/creators/${creator.id}/social?followerKey=cust-77`)
+    ).json();
+    assert.equal(socialCheck.isFollowing, true);
+    assert.equal(socialCheck.itafuteFollowersCount, 1);
+
+    // Unfollow toggle
+    const flw2 = await (
+      await fetch(`${baseUrl}/api/v1/creators/${creator.id}/follow`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ followerKey: 'cust-77' }),
+      })
+    ).json();
+    assert.equal(flw2.following, false);
+    assert.equal(flw2.itafuteFollowersCount, 0);
+
+    // Written Review
+    const revRes = await fetch(`${baseUrl}/api/v1/creators/${creator.id}/reviews`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        authorId: 'cust-77',
+        authorName: 'Amina K.',
+        rating: 4,
+        comment: 'Delivered crisp product video on time inside ITAFUTE!',
+      }),
+    });
+    assert.equal(revRes.status, 201);
+    const revData = await revRes.json();
+    assert.equal(revData.reviewsCount, 1);
+    assert.equal(revData.ratingAvg, 4);
+
+    // Direct In-App Creator Booking
+    const bkRes = await fetch(`${baseUrl}/api/v1/creators/${creator.id}/bookings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        serviceTitle: 'Reel or TikTok Video',
+        agreedPriceTzs: 180000,
+        customerId: 'cust-77',
+        customerName: 'Amina K.',
+        customerPhone: '+255754888999',
+        preferredDate: '2026-12-30',
+        briefNotes: 'Promote our new December collection.',
+      }),
+    });
+    assert.equal(bkRes.status, 201);
+    const { booking } = await bkRes.json();
+    assert.equal(booking.status, 'pending');
+
+    const confRes = await fetch(`${baseUrl}/api/v1/creator-bookings/${booking.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'confirmed', creatorNote: 'Confirmed for Dec 30!' }),
+    });
+    assert.equal(confRes.status, 200);
+    assert.equal((await confRes.json()).booking.status, 'confirmed');
+  });
+
+  it('supports Multi-Item Cart checkout (consolidated per shop), Persistent Following & guest-to-customer sync, and Customer Creator Bookings', async () => {
+    // 1. Register two product shops (Shop A with 2 items, Shop B with 1 item)
+    const shopARes = await fetch(`${baseUrl}/api/v1/sellers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        shopName: 'Mikocheni Home & Style',
+        businessType: 'product',
+        district: 'Kinondoni',
+        ward: 'Mikocheni',
+        whatsappNumber: '+255712333111',
+      }),
+    });
+    assert.equal(shopARes.status, 201);
+    const { seller: shopA } = await shopARes.json();
+
+    const shopBRes = await fetch(`${baseUrl}/api/v1/sellers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        shopName: 'Kariakoo Tech Corner',
+        businessType: 'product',
+        district: 'Ilala',
+        ward: 'Kariakoo',
+        whatsappNumber: '+255712333222',
+      }),
+    });
+    assert.equal(shopBRes.status, 201);
+    const { seller: shopB } = await shopBRes.json();
+
+    const itemA1 = (
+      await (
+        await fetch(`${baseUrl}/api/v1/listings`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sellerId: shopA.id,
+            title: 'Handwoven Sisal Basket',
+            categoryId: 'home',
+            vertical: 'product',
+            basePriceTzs: 30000,
+            stockQty: 5,
+            deliveryFeeTzs: 5000,
+          }),
+        })
+      ).json()
+    ).listing;
+
+    const itemA2 = (
+      await (
+        await fetch(`${baseUrl}/api/v1/listings`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sellerId: shopA.id,
+            title: 'Ceramic Coffee Set',
+            categoryId: 'home',
+            vertical: 'product',
+            basePriceTzs: 45000,
+            stockQty: 4,
+            deliveryFeeTzs: 7000,
+          }),
+        })
+      ).json()
+    ).listing;
+
+    const itemB1 = (
+      await (
+        await fetch(`${baseUrl}/api/v1/listings`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sellerId: shopB.id,
+            title: 'USB-C Fast Charger 65W',
+            categoryId: 'electronics',
+            vertical: 'product',
+            basePriceTzs: 35000,
+            stockQty: 6,
+            deliveryFeeTzs: 4000,
+          }),
+        })
+      ).json()
+    ).listing;
+
+    // 2. Multi-Item Cart Checkout: 2x itemA1 + 1x itemA2 (same shop) + 1x itemB1 (second shop)
+    const cartRes = await fetch(`${baseUrl}/api/v1/orders/cart`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        items: [
+          { listingId: itemA1.id, quantity: 2 },
+          { listingId: itemA2.id, quantity: 1 },
+          { listingId: itemB1.id, quantity: 1 },
+        ],
+        customerId: 'cust-cart-99',
+        customerName: 'Salma Hassan',
+        customerPhone: '+255755222333',
+        deliveryAddress: 'Masaki, Haile Selassie Rd',
+        deliveryDistrict: 'Kinondoni',
+        deliveryMethod: 'boda',
+        deliverySchedulePreset: 'asap',
+        paymentMethod: 'mpesa',
+      }),
+    });
+    assert.equal(cartRes.status, 201);
+    const cartData = await cartRes.json();
+    assert.equal(cartData.orders.length, 2, 'Cart across 2 shops must create 2 consolidated shop orders');
+
+    const orderShopA = cartData.orders.find((o: { sellerId: string }) => o.sellerId === shopA.id);
+    const orderShopB = cartData.orders.find((o: { sellerId: string }) => o.sellerId === shopB.id);
+    assert.ok(orderShopA);
+    assert.ok(orderShopB);
+
+    // Shop A: (2 * 30,000) + (1 * 45,000) = 105,000 subtotal + ONE single delivery fee (max(5000, 7000) = 7000) = 112,000
+    assert.equal(orderShopA.items.length, 2);
+    assert.equal(orderShopA.quantity, 3);
+    assert.equal(orderShopA.itemPriceTzs, 105000);
+    assert.equal(orderShopA.deliveryFeeTzs, 7000);
+    assert.equal(orderShopA.totalTzs, 112000);
+    assert.ok(orderShopA.listingTitle.includes('+ 1 more'));
+
+    // Shop B: 35,000 + 4,000 = 39,000
+    assert.equal(orderShopB.items.length, 1);
+    assert.equal(orderShopB.totalTzs, 39000);
+    assert.equal(cartData.grandTotalTzs, 151000);
+
+    // Stock deducted accurately
+    const shopAStorefront = await (await fetch(`${baseUrl}/api/v1/sellers/${shopA.id}/storefront`)).json();
+    const updatedA1 = shopAStorefront.products.find((p: { id: string }) => p.id === itemA1.id);
+    assert.equal(updatedA1.stockQty, 3);
+
+    // Batch payment confirmation settles all cart orders into protected escrow
+    const batchPayRes = await fetch(`${baseUrl}/api/v1/orders/pay-batch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ orderIds: [orderShopA.id, orderShopB.id] }),
+    });
+    assert.equal(batchPayRes.status, 200);
+    const batchPaid = await batchPayRes.json();
+    assert.equal(batchPaid.orders.length, 2);
+    assert.ok(
+      batchPaid.orders.every(
+        (o: { paymentStatus: string; payoutStatus: string }) =>
+          o.paymentStatus === 'paid' && o.payoutStatus === 'held_in_escrow',
+      ),
+    );
+
+    // 3. Persistent Following & Guest-to-Customer Sync
+    const crtRes = await fetch(`${baseUrl}/api/v1/creators`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        displayName: 'Nadia Content Lab',
+        handle: '@nadiacontent_tz',
+        location: 'Dar es Salaam',
+        startingPriceTzs: 160000,
+      }),
+    });
+    assert.equal(crtRes.status, 201);
+    const { creator } = await crtRes.json();
+
+    const guestKey = 'viewer-device-abc123';
+    await fetch(`${baseUrl}/api/v1/sellers/${shopA.id}/follow`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ followerKey: guestKey }),
+    });
+    await fetch(`${baseUrl}/api/v1/creators/${creator.id}/follow`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ followerKey: guestKey }),
+    });
+
+    const guestFollowing = await (
+      await fetch(`${baseUrl}/api/v1/following?followerKey=${encodeURIComponent(guestKey)}`)
+    ).json();
+    assert.equal(guestFollowing.shops.length, 1);
+    assert.equal(guestFollowing.creators.length, 1);
+
+    // Customer already followed Shop B while signed in, then syncs guest follows
+    await fetch(`${baseUrl}/api/v1/sellers/${shopB.id}/follow`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ followerKey: 'cust-cart-99', followerName: 'Salma' }),
+    });
+    const syncRes = await fetch(`${baseUrl}/api/v1/following/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        guestFollowerKey: guestKey,
+        customerId: 'cust-cart-99',
+        customerName: 'Salma Hassan',
+      }),
+    });
+    assert.equal(syncRes.status, 200);
+    const syncedFollowing = await (
+      await fetch(`${baseUrl}/api/v1/following?customerId=cust-cart-99`)
+    ).json();
+    assert.equal(syncedFollowing.shops.length, 2);
+    assert.equal(syncedFollowing.creators.length, 1);
+
+    // 4. Customer Creator Bookings: guest books by phone -> signs in -> lists by ID/phone -> cancels pending booking
+    const guestBkRes = await fetch(`${baseUrl}/api/v1/creators/${creator.id}/bookings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        serviceTitle: 'Product Photography',
+        agreedPriceTzs: 160000,
+        customerName: 'Salma Hassan',
+        customerPhone: '0755 222 333',
+        preferredDate: '2026-12-31',
+        briefNotes: 'Studio shots for 5 baskets.',
+      }),
+    });
+    assert.equal(guestBkRes.status, 201);
+    const { booking: crtBooking } = await guestBkRes.json();
+
+    // Matches when both customerId AND customerPhone are passed (even though guest booking had no customerId)
+    const myCrtBkgs = await (
+      await fetch(
+        `${baseUrl}/api/v1/creator-bookings?customerId=cust-cart-99&customerPhone=${encodeURIComponent('+255755222333')}`,
+      )
+    ).json();
+    assert.ok(myCrtBkgs.bookings.some((b: { id: string }) => b.id === crtBooking.id));
+
+    const cancelCrtBkg = await fetch(`${baseUrl}/api/v1/creator-bookings/${crtBooking.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'cancelled', actorRole: 'customer' }),
+    });
+    assert.equal(cancelCrtBkg.status, 200);
+    assert.equal((await cancelCrtBkg.json()).booking.status, 'cancelled');
   });
 });

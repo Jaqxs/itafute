@@ -134,7 +134,11 @@ export function DiscoveryFeedSection({
     feed.newFromConnectedShops.length > 0 ||
     feed.trendingProducts.length > 0 ||
     feed.sponsoredProducts.length > 0 ||
-    feed.personalizedForYou.length > 0;
+    feed.personalizedForYou.length > 0 ||
+    feed.categorySpotlights.fashion.length > 0 ||
+    feed.categorySpotlights.beauty.length > 0 ||
+    feed.categorySpotlights.electronics.length > 0 ||
+    feed.categorySpotlights.home.length > 0;
 
   if (!hasAnyContent) return null;
 
@@ -210,15 +214,6 @@ export function DiscoveryFeedSection({
                         >
                           <Ionicons name="play" size={24} color="#FFFFFF" />
                           <Text style={styles.playBtnText}>{t.watchVideo}</Text>
-                        </TouchableOpacity>
-                      ) : activeVideo.permalink ? (
-                        <TouchableOpacity
-                          style={styles.playBtn}
-                          onPress={() => openExternalUrl(activeVideo.permalink!)}
-                          activeOpacity={0.85}
-                        >
-                          <Ionicons name="logo-instagram" size={20} color="#FFFFFF" />
-                          <Text style={styles.playBtnText}>{t.openOnInstagram}</Text>
                         </TouchableOpacity>
                       ) : null}
                     </View>

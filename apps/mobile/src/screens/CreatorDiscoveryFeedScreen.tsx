@@ -17,6 +17,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import type {
   CreatorProfile,
+  CustomerProfile,
   DiscoveryFeedResponse,
   DiscoveryVideoItem,
   LanguageCode,
@@ -28,6 +29,7 @@ import { formatTzs } from '../utils/format';
 
 interface CreatorDiscoveryFeedScreenProps {
   lang: LanguageCode;
+  customer?: CustomerProfile | null;
   onSelectListing: (item: ListingWithSeller) => void;
   onClose: () => void;
 }
@@ -86,6 +88,7 @@ function formatCount(n: number): string {
 
 export function CreatorDiscoveryFeedScreen({
   lang,
+  customer,
   onSelectListing,
   onClose,
 }: CreatorDiscoveryFeedScreenProps) {
@@ -470,6 +473,7 @@ export function CreatorDiscoveryFeedScreen({
       <CreatorProfileModal
         visible={activeCreator !== null}
         creator={activeCreator}
+        customer={customer}
         lang={lang}
         onClose={() => setActiveCreator(null)}
       />

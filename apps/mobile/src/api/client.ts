@@ -1,19 +1,31 @@
 import { NativeModules, Platform } from 'react-native';
 import type {
   AppNotification,
+  CreatorProfile,
   CustomerProfile,
+  DeliverySchedulePreset,
+  DirectoryProfessionalResult,
   DiscoveryFeedResponse,
   HiiParsedQuery,
+  InstagramMediaItem,
   Order,
+  OrderDeliveryMethod,
+  OrderDispute,
+  OrderDisputeReason,
   PaymentMethod,
+  ProblemToProfessionRule,
   ProductListing,
   ProductRequest,
+  ProviderReview,
   PushDeviceRegistration,
+  ReportedProviderListing,
   SellerOffer,
   SellerProfile,
   ServiceBooking,
   ServiceBookingStatus,
   ServiceLocationMode,
+  ServiceMainCategory,
+  ServiceProfession,
   VisualMatchResult,
 } from '@itafute/shared';
 import { extractApiBaseFromScriptUrl } from '../utils/format';
@@ -371,6 +383,9 @@ export const itafuteApi = {
     customerPhone: string;
     deliveryAddress: string;
     deliveryDistrict: string;
+    deliveryMethod?: OrderDeliveryMethod;
+    deliverySchedulePreset?: DeliverySchedulePreset;
+    requestedDeliveryDate?: string;
     paymentMethod: PaymentMethod;
   }): Promise<{ order: Order; payment: { providerRef: string; status: string } }> {
     return apiFetch<{ order: Order; payment: { providerRef: string; status: string } }>('/api/v1/orders', {
@@ -379,9 +394,84 @@ export const itafuteApi = {
     });
   },
 
+  createCartOrders(payload: {
+    items: Array<{ listingId: string; quantity: number }>;
+    customerId?: string;
+    customerName?: string;
+    customerPhone: string;
+    deliveryAddress: string;
+    deliveryDistrict: string;
+    deliveryMethod?: OrderDeliveryMethod;
+    deliverySchedulePreset?: DeliverySchedulePreset;
+    requestedDeliveryDate?: string;
+    paymentMethod: PaymentMethod;
+  }): Promise<{
+    orders: Order[];
+    grandTotalTzs: number;
+    payment: { providerRef: string; status: string };
+  }> {
+    return apiFetch('/api/v1/orders/cart', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  confirmBatchOrderPayments(orderIds: string[]): Promise<{ orders: Order[] }> {
+    return apiFetch<{ orders: Order[] }>('/api/v1/orders/pay-batch', {
+      method: 'POST',
+      body: JSON.stringify({ orderIds }),
+    });
+  },
+
   confirmOrderPayment(orderId: string): Promise<{ order: Order }> {
     return apiFetch<{ order: Order }>(`/api/v1/orders/${encodeURIComponent(orderId)}/pay`, {
       method: 'POST',
+    });
+  },
+
+  confirmOrderReceipt(orderId: string): Promise<{ order: Order }> {
+    return apiFetch<{ order: Order }>(`/api/v1/orders/${encodeURIComponent(orderId)}/confirm-receipt`, {
+      method: 'POST',
+    });
+  },
+
+  openOrderDispute(
+    orderId: string,
+    payload: {
+      reason: OrderDisputeReason;
+      buyerExplanation: string;
+      buyerEvidenceUrls?: string[];
+    },
+  ): Promise<{ dispute: OrderDispute; order: Order }> {
+    return apiFetch<{ dispute: OrderDispute; order: Order }>(
+      `/api/v1/orders/${encodeURIComponent(orderId)}/dispute`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  listOrderDisputes(params?: {
+    customerId?: string;
+    customerPhone?: string;
+    orderId?: string;
+  }): Promise<{ disputes: OrderDispute[] }> {
+    const q = new URLSearchParams();
+    if (params?.customerId) q.set('customerId', params.customerId);
+    if (params?.customerPhone) q.set('customerPhone', params.customerPhone);
+    if (params?.orderId) q.set('orderId', params.orderId);
+    const qs = q.toString();
+    return apiFetch<{ disputes: OrderDispute[] }>(`/api/v1/disputes${qs ? `?${qs}` : ''}`);
+  },
+
+  uploadEvidenceMedia(payload: {
+    base64Data: string;
+    mimeType: string;
+  }): Promise<{ url: string; path: string }> {
+    return apiFetch<{ url: string; path: string }>('/api/v1/media/upload', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     });
   },
 
@@ -652,6 +742,137 @@ export const itafuteApi = {
     platform?: 'ios' | 'android' | 'web';
   }): Promise<{ device: PushDeviceRegistration }> {
     return apiFetch('/api/v1/push/register', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  // Services & Professionals Dynamic Directory
+  getServiceDirectory(): Promise<{
+    mainCategories: ServiceMainCategory[];
+    professions: ServiceProfession[];
+    problemRules: ProblemToProfessionRule[];
+  }> {
+    return apiFetch('/api/v1/services/directory');
+  },
+
+  searchProfessionals(params: {
+    q?: string;
+    mainCategoryId?: string;
+    professionId?: string;
+    region?: string;
+    district?: string;
+    ward?: string;
+    scope?: 'near_me' | 'ward' | 'district' | 'region' | 'nationwide';
+  }): Promise<{
+    count: number;
+    matchedProblemOrProfession: boolean;
+    matchedMainCategories: Array<{ id: string; nameEn: string; nameSw: string }>;
+    matchedProfessions: Array<{ id: string; mainCategoryId: string; nameEn: string; nameSw: string }>;
+    professionals: DirectoryProfessionalResult[];
+  }> {
+    const q = new URLSearchParams();
+    if (params.q?.trim()) q.set('q', params.q.trim());
+    if (params.mainCategoryId) q.set('mainCategoryId', params.mainCategoryId);
+    if (params.professionId) q.set('professionId', params.professionId);
+    if (params.region?.trim()) q.set('region', params.region.trim());
+    if (params.district?.trim()) q.set('district', params.district.trim());
+    if (params.ward?.trim()) q.set('ward', params.ward.trim());
+    if (params.scope) q.set('scope', params.scope);
+    const qs = q.toString();
+    return apiFetch(`/api/v1/services/professionals${qs ? `?${qs}` : ''}`);
+  },
+
+  getProviderProfile(sellerId: string): Promise<{
+    seller: SellerProfile;
+    mainCategories: ServiceMainCategory[];
+    professions: ServiceProfession[];
+    listings: ProductListing[];
+    reviews: ProviderReview[];
+    requiresHealthcareVerification: boolean;
+  }> {
+    return apiFetch(`/api/v1/services/providers/${encodeURIComponent(sellerId)}`);
+  },
+
+  submitProviderReview(
+    sellerId: string,
+    payload: { customerName?: string; customerPhone?: string; rating: number; comment: string },
+  ): Promise<{ review: ProviderReview; ratingAvg: number; reviewsCount: number }> {
+    return apiFetch(`/api/v1/services/providers/${encodeURIComponent(sellerId)}/reviews`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  reportProvider(
+    sellerId: string,
+    payload: { listingId?: string; reporterPhone?: string; reason: string },
+  ): Promise<{ report: ReportedProviderListing }> {
+    return apiFetch(`/api/v1/services/providers/${encodeURIComponent(sellerId)}/report`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getSellerStorefront(
+    sellerId: string,
+    followerKey?: string,
+  ): Promise<{
+    seller: SellerProfile;
+    products: ProductListing[];
+    services: ProductListing[];
+    featuredProducts?: ProductListing[];
+    categories?: Array<{ id: string; count: number }>;
+    reviews?: ProviderReview[];
+    reels?: InstagramMediaItem[];
+    isFollowing?: boolean;
+    totalListings: number;
+    stats?: {
+      totalProducts: number;
+      totalServices: number;
+      totalOrdersCompleted: number;
+      followersCount: number;
+      reviewsCount: number;
+      ratingAvg: number;
+      categoriesCount: number;
+    };
+  }> {
+    const qs = followerKey ? `?followerKey=${encodeURIComponent(followerKey)}` : '';
+    return apiFetch(`/api/v1/sellers/${encodeURIComponent(sellerId)}/storefront${qs}`);
+  },
+
+  toggleFollowShop(
+    sellerId: string,
+    payload: { followerKey: string; followerName?: string },
+  ): Promise<{ following: boolean; followersCount: number }> {
+    return apiFetch(`/api/v1/sellers/${encodeURIComponent(sellerId)}/follow`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getFollowing(params: {
+    followerKey?: string;
+    customerId?: string;
+  }): Promise<{
+    creators: CreatorProfile[];
+    shops: SellerProfile[];
+    creatorIds: string[];
+    shopIds: string[];
+  }> {
+    const q = new URLSearchParams();
+    if (params.followerKey) q.set('followerKey', params.followerKey);
+    if (params.customerId) q.set('customerId', params.customerId);
+    const qs = q.toString();
+    return apiFetch(`/api/v1/following${qs ? `?${qs}` : ''}`);
+  },
+
+  syncGuestFollowing(payload: {
+    guestFollowerKey: string;
+    customerId: string;
+    customerName?: string;
+  }): Promise<{ migratedCreators: number; migratedShops: number }> {
+    return apiFetch('/api/v1/following/sync', {
       method: 'POST',
       body: JSON.stringify(payload),
     });

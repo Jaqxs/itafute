@@ -16,6 +16,8 @@ import {
   POPULAR_EXPLORE_CATEGORIES,
   TANZANIA_REGIONS,
   type CreatorProfile,
+  type CustomerProfile,
+  type DirectoryProfessionalResult,
   type DiscoveryFeedResponse,
   type LanguageCode,
 } from '@itafute/shared';
@@ -29,23 +31,32 @@ import { creatorApi } from '../api/creatorClient';
 import { CreatorProfileModal } from '../components/CreatorProfileModal';
 import { DiscoveryFeedSection } from '../components/DiscoveryFeedSection';
 import { ListingCard } from '../components/ListingCard';
+import { ServiceProviderProfileModal } from '../components/ServiceProviderProfileModal';
 import { TOKENS } from '../theme/tokens';
 
 interface HomeScreenProps {
   lang: LanguageCode;
+  customer?: CustomerProfile | null;
   onSelectListing: (item: ListingWithSeller) => void;
   onOpenHii: () => void;
   onOpenVisual: () => void;
   onOpenCreators?: () => void;
+  onOpenDirectory?: () => void;
+  onOpenShop?: (sellerId: string) => void;
+  onBookService?: (offer: ListingWithSeller) => void;
   onStartRequest: (prefill: { descriptionText: string; district?: string }) => void;
 }
 
 export function HomeScreen({
   lang,
+  customer,
   onSelectListing,
   onOpenHii,
   onOpenVisual,
   onOpenCreators,
+  onOpenDirectory,
+  onOpenShop,
+  onBookService,
   onStartRequest,
 }: HomeScreenProps) {
   const t = I18N_STRINGS[lang];
@@ -58,6 +69,8 @@ export function HomeScreen({
   const [discoveryFeed, setDiscoveryFeed] = useState<DiscoveryFeedResponse | null>(null);
   const [trendingCreators, setTrendingCreators] = useState<CreatorProfile[]>([]);
   const [selectedCreatorProfile, setSelectedCreatorProfile] = useState<CreatorProfile | null>(null);
+  const [serviceProviders, setServiceProviders] = useState<DirectoryProfessionalResult[]>([]);
+  const [selectedProviderId, setSelectedProviderId] = useState<string | null>(null);
   const [recentCategories, setRecentCategories] = useState<string[]>([]);
   const [recentQueries, setRecentQueries] = useState<string[]>([]);
   const [recentBrands, setRecentBrands] = useState<string[]>([]);
@@ -129,7 +142,7 @@ export function HomeScreen({
         if (trimmedQ.length >= 3) {
           setRecentQueries((prev) => [trimmedQ, ...prev.filter((x) => x !== trimmedQ)].slice(0, 5));
         }
-        const [data, feed, crtRes] = await Promise.all([
+        const [data, feed, crtRes, proRes] = await Promise.all([
           itafuteApi.searchListings({
             q: searchText,
             district: district || undefined,
@@ -151,10 +164,17 @@ export function HomeScreen({
                 .catch(() => null)
             : Promise.resolve(null),
           creatorApi.listCreators({ sort: 'featured' }).catch(() => null),
+          itafuteApi
+            .searchProfessionals({
+              region: district || undefined,
+              scope: district ? 'region' : 'nationwide',
+            })
+            .catch(() => null),
         ]);
         setResults(data.results);
         if (feed) setDiscoveryFeed(feed);
         if (crtRes) setTrendingCreators(crtRes.creators.slice(0, 6));
+        if (proRes) setServiceProviders(proRes.professionals.slice(0, 10));
         setSourcesSearched(data.sourcesSearched ?? []);
       } catch {
         setOffline(true);
@@ -452,6 +472,102 @@ export function HomeScreen({
         </ScrollView>
       </View>
 
+      {/* Service Providers & Fundis Profile Section (Real Registered Providers Only, styled like Creators) */}
+      {onOpenDirectory && !searchText.trim() ? (
+        <View style={styles.creatorsHomeWrap}>
+          <View style={styles.popCatHeader}>
+            <Text style={styles.popCatTitle}>
+              {lang === 'sw' ? 'Wataalamu & Mafundi' : 'Service Providers & Fundis'}
+            </Text>
+            <TouchableOpacity onPress={onOpenDirectory} activeOpacity={0.7}>
+              <Text style={{ fontSize: 13, fontWeight: '600', color: '#111827' }}>
+                {lang === 'sw' ? 'Tazama Wote →' : 'See All →'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {serviceProviders.length > 0 ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.creatorsAvatarRow}
+            >
+              {serviceProviders.map((pro) => {
+                const { seller, professions, locationMatchLabel } = pro;
+                const initials = seller.shopName.slice(0, 2).toUpperCase();
+                const primaryProf = professions[0]
+                  ? lang === 'sw'
+                    ? professions[0].nameSw
+                    : professions[0].nameEn
+                  : lang === 'sw'
+                    ? 'Mtoa Huduma'
+                    : 'Provider';
+                return (
+                  <TouchableOpacity
+                    key={seller.id}
+                    style={styles.providerProfileTile}
+                    onPress={() => setSelectedProviderId(seller.id)}
+                    activeOpacity={0.8}
+                  >
+                    <View style={styles.providerAvatarRing}>
+                      {seller.avatarUrl ? (
+                        <Image source={{ uri: seller.avatarUrl }} style={styles.creatorAvatarImg} />
+                      ) : (
+                        <View
+                          style={[
+                            styles.creatorAvatarImg,
+                            { backgroundColor: '#111827', alignItems: 'center', justifyContent: 'center' },
+                          ]}
+                        >
+                          <Text style={{ color: '#FFFFFF', fontSize: 17, fontWeight: '700' }}>
+                            {initials}
+                          </Text>
+                        </View>
+                      )}
+                      {seller.verificationStatus === 'verified' ? (
+                        <View style={styles.providerVerifyDot}>
+                          <Ionicons name="checkmark" size={9} color="#FFFFFF" />
+                        </View>
+                      ) : null}
+                    </View>
+                    <Text style={styles.creatorTileHandle} numberOfLines={1}>
+                      {seller.shopName}
+                    </Text>
+                    <Text style={styles.creatorTileFollowers} numberOfLines={1}>
+                      {primaryProf}
+                    </Text>
+                    <Text style={styles.providerLocMini} numberOfLines={1}>
+                      {locationMatchLabel || seller.district}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          ) : (
+            <TouchableOpacity
+              style={styles.directoryEntryCard}
+              onPress={onOpenDirectory}
+              activeOpacity={0.8}
+            >
+              <View style={styles.directoryEntryIcon}>
+                <Ionicons name="construct-outline" size={20} color="#111827" />
+              </View>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={styles.directoryEntryTitle}>
+                  {lang === 'sw' ? 'Tafuta kwa Tatizo au Huduma' : 'Browse by Problem or Category'}
+                </Text>
+                <Text style={styles.directoryEntrySub} numberOfLines={1}>
+                  {lang === 'sw'
+                    ? 'Wataalamu halisi waliosajiliwa wataonekana hapa'
+                    : 'Registered pros & fundis appear here as they join'}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color="#6B7280" />
+            </TouchableOpacity>
+          )}
+        </View>
+      ) : null}
+
       {/* Instagram-Style Creator & Reels Discovery Section (Real Joined Creators & Shops Only) */}
       {onOpenCreators && !searchText.trim() ? (
         <View style={styles.creatorsHomeWrap}>
@@ -694,29 +810,63 @@ export function HomeScreen({
             </TouchableOpacity>
           </View>
         </View>
-      ) : (
-        <View style={styles.list}>
-          {(searchText.trim().length > 0
+      ) : (() => {
+        // Deduplicate: hide items already shown inside discoveryFeed shelves above when browsing
+        const shownInFeedIds = new Set<string>();
+        if (searchText.trim().length === 0 && !category && discoveryFeed) {
+          for (const x of [
+            ...discoveryFeed.sponsoredProducts,
+            ...discoveryFeed.newFromConnectedShops,
+            ...discoveryFeed.trendingProducts,
+            ...discoveryFeed.categorySpotlights.fashion,
+            ...discoveryFeed.categorySpotlights.beauty,
+            ...discoveryFeed.categorySpotlights.electronics,
+            ...discoveryFeed.categorySpotlights.home,
+            ...discoveryFeed.personalizedForYou,
+          ]) {
+            shownInFeedIds.add(x.listing.id);
+          }
+        }
+        const rawList =
+          searchText.trim().length > 0
             ? exactOnly
               ? results.filter((r) => r.listing.matchTier === 'exact')
               : results.filter((r) => r.listing.matchTier !== 'exact')
-            : results
-          ).map((item) => (
-            <ListingCard
-              key={item.listing.id}
-              listing={item.listing}
-              seller={item.seller}
-              lang={lang}
-              onPress={() => handleSelectListingWithTaste(item)}
-            />
-          ))}
-        </View>
-      )}
+            : results.filter((r) => !shownInFeedIds.has(r.listing.id));
+
+        if (rawList.length === 0) return null;
+        return (
+          <View style={styles.list}>
+            {rawList.map((item) => (
+              <ListingCard
+                key={item.listing.id}
+                listing={item.listing}
+                seller={item.seller}
+                lang={lang}
+                onPress={() => handleSelectListingWithTaste(item)}
+                onOpenShop={onOpenShop}
+              />
+            ))}
+          </View>
+        );
+      })()}
       <CreatorProfileModal
         visible={selectedCreatorProfile !== null}
         creator={selectedCreatorProfile}
+        customer={customer}
         lang={lang}
         onClose={() => setSelectedCreatorProfile(null)}
+      />
+      <ServiceProviderProfileModal
+        visible={selectedProviderId !== null}
+        sellerId={selectedProviderId}
+        customer={customer}
+        lang={lang}
+        onClose={() => setSelectedProviderId(null)}
+        onBookService={(offer) => {
+          if (onBookService) onBookService(offer);
+          else onSelectListing(offer);
+        }}
       />
     </ScrollView>
   );
@@ -1340,6 +1490,65 @@ const styles = StyleSheet.create({
     paddingHorizontal: TOKENS.space[4],
     marginBottom: TOKENS.space[4],
     gap: 14,
+  },
+  directoryEntryCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#EBEBEB',
+    backgroundColor: '#FFFFFF',
+  },
+  providerProfileTile: {
+    width: 88,
+    alignItems: 'center',
+    gap: 3,
+  },
+  providerAvatarRing: {
+    width: 62,
+    height: 62,
+    borderRadius: 31,
+    padding: 2,
+    borderWidth: 1.5,
+    borderColor: '#111827',
+    position: 'relative',
+  },
+  providerVerifyDot: {
+    position: 'absolute',
+    right: 0,
+    bottom: 0,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: '#111827',
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  providerLocMini: {
+    fontSize: 9.5,
+    color: '#9CA3AF',
+  },
+  directoryEntryIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#F7F7F7',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  directoryEntryTitle: {
+    fontSize: 14.5,
+    fontWeight: '600',
+    color: '#111827',
+  },
+  directoryEntrySub: {
+    fontSize: 12.5,
+    color: '#6B7280',
   },
   creatorsPromoBanner: {
     flexDirection: 'row',

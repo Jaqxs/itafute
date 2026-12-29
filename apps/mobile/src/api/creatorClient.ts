@@ -3,8 +3,11 @@ import type {
   CampaignCreatorInvite,
   CreatorCampaign,
   CreatorCategory,
+  CreatorDirectBooking,
+  CreatorDirectBookingStatus,
   CreatorPlatformConfig,
   CreatorProfile,
+  CreatorReview,
   CreatorServiceType,
   PaymentMethod,
 } from '@itafute/shared';
@@ -321,6 +324,96 @@ export const creatorApi = {
     return reqJson(`/api/v1/campaigns/${campaignId}/invite`, {
       method: 'POST',
       body: JSON.stringify({ invitations: [{ creatorId, proposedFeeTzs }] }),
+    });
+  },
+
+  getCreatorSocial(creatorId: string, followerKey?: string): Promise<{
+    itafuteFollowersCount: number;
+    isFollowing: boolean;
+    reviewsCount: number;
+    ratingAvg: number;
+    reviews: CreatorReview[];
+  }> {
+    const qs = followerKey ? `?followerKey=${encodeURIComponent(followerKey)}` : '';
+    return reqJson(`/api/v1/creators/${encodeURIComponent(creatorId)}/social${qs}`);
+  },
+
+  toggleFollowCreator(
+    creatorId: string,
+    payload: { followerKey: string; followerName?: string },
+  ): Promise<{ following: boolean; itafuteFollowersCount: number }> {
+    return reqJson(`/api/v1/creators/${encodeURIComponent(creatorId)}/follow`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getCreatorReviews(creatorId: string): Promise<{
+    reviews: CreatorReview[];
+    ratingAvg: number;
+    reviewsCount: number;
+  }> {
+    return reqJson(`/api/v1/creators/${encodeURIComponent(creatorId)}/reviews`);
+  },
+
+  submitCreatorReview(
+    creatorId: string,
+    payload: {
+      authorId?: string;
+      authorName: string;
+      authorPhone?: string;
+      rating: number;
+      comment: string;
+    },
+  ): Promise<{ review: CreatorReview; ratingAvg: number; reviewsCount: number }> {
+    return reqJson(`/api/v1/creators/${encodeURIComponent(creatorId)}/reviews`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  createCreatorBooking(
+    creatorId: string,
+    payload: {
+      serviceTitle: string;
+      agreedPriceTzs: number;
+      customerId?: string;
+      customerName: string;
+      customerPhone: string;
+      preferredDate: string;
+      briefNotes?: string;
+    },
+  ): Promise<{ booking: CreatorDirectBooking }> {
+    return reqJson(`/api/v1/creators/${encodeURIComponent(creatorId)}/bookings`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  listCreatorBookings(params?: {
+    creatorId?: string;
+    customerId?: string;
+    customerPhone?: string;
+  }): Promise<{ bookings: CreatorDirectBooking[] }> {
+    const qs = new URLSearchParams();
+    if (params?.creatorId) qs.set('creatorId', params.creatorId);
+    if (params?.customerId) qs.set('customerId', params.customerId);
+    if (params?.customerPhone) qs.set('customerPhone', params.customerPhone);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return reqJson(`/api/v1/creator-bookings${suffix}`);
+  },
+
+  updateCreatorBooking(
+    bookingId: string,
+    patch: {
+      status?: CreatorDirectBookingStatus;
+      creatorNote?: string;
+      actorRole?: 'customer' | 'creator';
+    },
+  ): Promise<{ booking: CreatorDirectBooking }> {
+    return reqJson(`/api/v1/creator-bookings/${encodeURIComponent(bookingId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
     });
   },
 };

@@ -12,23 +12,32 @@ import {
   type SellerProfile,
 } from '@itafute/shared';
 import { itafuteApi, type ListingWithSeller } from './src/api/client';
+import { CartModal } from './src/components/CartModal';
 import { CheckoutModal } from './src/components/CheckoutModal';
 import { CustomerAuthModal } from './src/components/CustomerAuthModal';
 import { NotificationsModal } from './src/components/NotificationsModal';
 import { ProductCompareModal } from './src/components/ProductCompareModal';
 import { ServiceBookingModal } from './src/components/ServiceBookingModal';
+import { ShopProfileModal } from './src/components/ShopProfileModal';
 import { CreatorAuthScreen } from './src/screens/CreatorAuthScreen';
 import { CreatorDiscoveryFeedScreen } from './src/screens/CreatorDiscoveryFeedScreen';
 import { CreatorsStudioScreen } from './src/screens/CreatorsStudioScreen';
 import { CreatorWorkspaceScreen, type CreatorTabKey } from './src/screens/CreatorWorkspaceScreen';
 import { HomeScreen } from './src/screens/HomeScreen';
-import { OrdersScreen } from './src/screens/OrdersScreen';
+import { OrdersScreen, type OrdersSectionKey } from './src/screens/OrdersScreen';
+import { ProfessionalsDirectoryScreen } from './src/screens/ProfessionalsDirectoryScreen';
 import { RequestsScreen, type RequestPrefill } from './src/screens/RequestsScreen';
 import { RolePickerScreen, type AppRole } from './src/screens/RolePickerScreen';
 import { SellerAuthScreen } from './src/screens/SellerAuthScreen';
 import { SellerPortalScreen, type SellerTabKey } from './src/screens/SellerPortalScreen';
 import { TafutaScreen, type TafutaMode } from './src/screens/TafutaScreen';
 import { TOKENS } from './src/theme/tokens';
+import {
+  getGuestFollowerKey,
+  hydrateClientState,
+  persistClientState,
+  type CartEntry,
+} from './src/utils/localPersistence';
 
 type TabKey = 'home' | 'tafuta' | 'requests' | 'orders';
 type SellerNavKey = SellerTabKey | 'creators';
@@ -93,15 +102,19 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabKey>('home');
   const [tafutaMode, setTafutaMode] = useState<TafutaMode>('assistant');
   const [creatorDiscoveryOpen, setCreatorDiscoveryOpen] = useState(false);
+  const [professionalsDirectoryOpen, setProfessionalsDirectoryOpen] = useState(false);
   const [sellerTab, setSellerTab] = useState<SellerNavKey>('inventory');
   const [creatorTab, setCreatorTab] = useState<CreatorTabKey>('studio');
   const [authenticatedSeller, setAuthenticatedSeller] = useState<SellerProfile | null>(null);
   const [authenticatedCreator, setAuthenticatedCreator] = useState<CreatorProfile | null>(null);
   const [authenticatedCustomer, setAuthenticatedCustomer] = useState<CustomerProfile | null>(null);
   const [selectedItem, setSelectedItem] = useState<ListingWithSeller | null>(null);
+  const [selectedShopId, setSelectedShopId] = useState<string | null>(null);
   const [checkoutOffer, setCheckoutOffer] = useState<ListingWithSeller | null>(null);
   const [bookingOffer, setBookingOffer] = useState<ListingWithSeller | null>(null);
-  const [ordersSection, setOrdersSection] = useState<'orders' | 'bookings'>('orders');
+  const [cartItems, setCartItems] = useState<CartEntry[]>([]);
+  const [cartOpen, setCartOpen] = useState(false);
+  const [ordersSection, setOrdersSection] = useState<OrdersSectionKey>('orders');
   const [requestPrefill, setRequestPrefill] = useState<RequestPrefill | null>(null);
   const [ordersRefreshSignal, setOrdersRefreshSignal] = useState(0);
   const [accountSheetOpen, setAccountSheetOpen] = useState(false);
@@ -112,6 +125,69 @@ export default function App() {
 
   const t = I18N_STRINGS[lang];
   const sw = lang === 'sw';
+
+  // Hydrate persistent guest follower key, shopping cart, and customer session on mount
+  useEffect(() => {
+    void (async () => {
+      const saved = await hydrateClientState();
+      if (saved.cart.length > 0) setCartItems(saved.cart);
+      if (saved.customer) setAuthenticatedCustomer(saved.customer);
+    })();
+  }, []);
+
+  const totalCartCount = React.useMemo(
+    () => cartItems.reduce((sum, entry) => sum + entry.quantity, 0),
+    [cartItems],
+  );
+
+  const handleAddToCart = useCallback((offer: ListingWithSeller) => {
+    if (offer.listing.vertical === 'service') {
+      setBookingOffer(offer);
+      return;
+    }
+    setCartItems((prev) => {
+      const maxStock = Math.max(1, offer.listing.stockQty || 20);
+      const existingIdx = prev.findIndex((e) => e.offer.listing.id === offer.listing.id);
+      let next: CartEntry[];
+      if (existingIdx >= 0) {
+        next = prev.map((e, i) =>
+          i === existingIdx
+            ? { ...e, offer, quantity: Math.min(maxStock, e.quantity + 1) }
+            : e,
+        );
+      } else {
+        next = [...prev, { offer, quantity: 1 }];
+      }
+      void persistClientState({ cart: next });
+      return next;
+    });
+  }, []);
+
+  const handleUpdateCartQty = useCallback((listingId: string, nextQty: number) => {
+    setCartItems((prev) => {
+      const next =
+        nextQty <= 0
+          ? prev.filter((e) => e.offer.listing.id !== listingId)
+          : prev.map((e) =>
+              e.offer.listing.id === listingId ? { ...e, quantity: nextQty } : e,
+            );
+      void persistClientState({ cart: next });
+      return next;
+    });
+  }, []);
+
+  const handleRemoveCartItem = useCallback((listingId: string) => {
+    setCartItems((prev) => {
+      const next = prev.filter((e) => e.offer.listing.id !== listingId);
+      void persistClientState({ cart: next });
+      return next;
+    });
+  }, []);
+
+  const handleClearCart = useCallback(() => {
+    setCartItems([]);
+    void persistClientState({ cart: [] });
+  }, []);
 
   const activeNotifIdentity = React.useMemo(() => {
     if (role === 'seller' && authenticatedSeller) {
@@ -242,8 +318,9 @@ export default function App() {
     }
     if (role === 'customer') {
       setCreatorDiscoveryOpen(false);
+      setProfessionalsDirectoryOpen(false);
       if (notif.type === 'booking_created' || notif.type === 'booking_updated') {
-        setOrdersSection('bookings');
+        setOrdersSection(notif.entityId?.startsWith('cbk-') ? 'creators' : 'bookings');
         setOrdersRefreshSignal((n) => n + 1);
         setActiveTab('orders');
       } else if (notif.type === 'order_update') {
@@ -278,6 +355,7 @@ export default function App() {
             onPress={() => {
               if (role === 'customer') {
                 setCreatorDiscoveryOpen(false);
+                setProfessionalsDirectoryOpen(false);
                 setActiveTab('home');
               } else if (role === 'seller') {
                 setSellerTab('inventory');
@@ -314,12 +392,19 @@ export default function App() {
             <TouchableOpacity
               style={styles.headerIconBtn}
               onPress={() => {
-                if (role === 'customer') setActiveTab('orders');
+                if (role === 'customer') setCartOpen(true);
                 else setSellerTab('orders');
               }}
               activeOpacity={0.7}
             >
               <Ionicons name="cart-outline" size={24} color="#0F172A" />
+              {role === 'customer' && totalCartCount > 0 ? (
+                <View style={[styles.notifBadge, { backgroundColor: '#11182A' }]}>
+                  <Text style={styles.notifBadgeText}>
+                    {totalCartCount > 9 ? '9+' : totalCartCount}
+                  </Text>
+                </View>
+              ) : null}
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -389,9 +474,17 @@ export default function App() {
                 }}
               />
             )
+          ) : professionalsDirectoryOpen ? (
+            <ProfessionalsDirectoryScreen
+              lang={lang}
+              customer={authenticatedCustomer}
+              onClose={() => setProfessionalsDirectoryOpen(false)}
+              onBookService={handleBookService}
+            />
           ) : creatorDiscoveryOpen ? (
             <CreatorDiscoveryFeedScreen
               lang={lang}
+              customer={authenticatedCustomer}
               onSelectListing={(item) => {
                 setSelectedItem(item);
               }}
@@ -402,6 +495,7 @@ export default function App() {
               {activeTab === 'home' ? (
                 <HomeScreen
                   lang={lang}
+                  customer={authenticatedCustomer}
                   onSelectListing={setSelectedItem}
                   onOpenHii={() => {
                     setTafutaMode('assistant');
@@ -412,6 +506,9 @@ export default function App() {
                     setActiveTab('tafuta');
                   }}
                   onOpenCreators={() => setCreatorDiscoveryOpen(true)}
+                  onOpenDirectory={() => setProfessionalsDirectoryOpen(true)}
+                  onOpenShop={(sellerId) => setSelectedShopId(sellerId)}
+                  onBookService={handleBookService}
                   onStartRequest={handleStartRequest}
                 />
               ) : null}
@@ -442,6 +539,8 @@ export default function App() {
                   initialSection={ordersSection}
                   refreshSignal={ordersRefreshSignal}
                   onExplore={() => setActiveTab('home')}
+                  onOpenShop={(sellerId) => setSelectedShopId(sellerId)}
+                  onOpenCreators={() => setCreatorDiscoveryOpen(true)}
                 />
               ) : null}
             </>
@@ -449,7 +548,7 @@ export default function App() {
         </View>
 
         {/* Quiet Bottom Navigation (Customer vs Signed-In Seller vs Signed-In Creator) */}
-        {(role === 'customer' && !creatorDiscoveryOpen) ||
+        {(role === 'customer' && !creatorDiscoveryOpen && !professionalsDirectoryOpen) ||
         (role === 'seller' && authenticatedSeller) ||
         (role === 'creator' && authenticatedCreator) ? (
         <View style={styles.tabBar}>
@@ -546,7 +645,44 @@ export default function App() {
           lang={lang}
           onClose={() => setSelectedItem(null)}
           onCheckoutOffer={handleCheckoutOffer}
+          onAddToCart={handleAddToCart}
           onBookService={handleBookService}
+          onOpenShop={(sellerId) => setSelectedShopId(sellerId)}
+        />
+
+        {/* In-App Seller Shop Storefront (Shop Products & Book Services Directly) */}
+        <ShopProfileModal
+          visible={selectedShopId !== null}
+          sellerId={selectedShopId}
+          customer={authenticatedCustomer}
+          lang={lang}
+          cartCount={totalCartCount}
+          onClose={() => setSelectedShopId(null)}
+          onCheckoutOffer={handleCheckoutOffer}
+          onAddToCart={handleAddToCart}
+          onOpenCart={() => setCartOpen(true)}
+          onBookService={handleBookService}
+        />
+
+        {/* Multi-Item Shopping Bag & Per-Shop Consolidated Checkout */}
+        <CartModal
+          visible={cartOpen}
+          items={cartItems}
+          customer={authenticatedCustomer}
+          lang={lang}
+          onClose={() => setCartOpen(false)}
+          onUpdateQty={handleUpdateCartQty}
+          onRemoveItem={handleRemoveCartItem}
+          onClearCart={handleClearCart}
+          onOpenShop={(sellerId) => setSelectedShopId(sellerId)}
+          onOrdersCompleted={() => {
+            setCartOpen(false);
+            setCreatorDiscoveryOpen(false);
+            setProfessionalsDirectoryOpen(false);
+            setOrdersSection('orders');
+            setOrdersRefreshSignal((n) => n + 1);
+            setActiveTab('orders');
+          }}
         />
 
         {/* Phase 2 In-App Checkout Modal */}
@@ -575,8 +711,22 @@ export default function App() {
           customer={authenticatedCustomer}
           lang={lang}
           onClose={() => setCustomerAuthOpen(false)}
-          onAuthenticated={(cust) => setAuthenticatedCustomer(cust)}
-          onSignOut={() => setAuthenticatedCustomer(null)}
+          onAuthenticated={(cust) => {
+            setAuthenticatedCustomer(cust);
+            void persistClientState({ customer: cust });
+            void itafuteApi
+              .syncGuestFollowing({
+                guestFollowerKey: getGuestFollowerKey(),
+                customerId: cust.id,
+                customerName: cust.fullName,
+              })
+              .catch(() => {});
+            setOrdersRefreshSignal((n) => n + 1);
+          }}
+          onSignOut={() => {
+            setAuthenticatedCustomer(null);
+            void persistClientState({ customer: null });
+          }}
         />
 
         {/* Real-Time Notifications Center */}

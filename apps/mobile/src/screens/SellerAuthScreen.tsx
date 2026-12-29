@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
+  Image,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -10,14 +12,17 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
 import {
   TANZANIA_REGIONS,
   type LanguageCode,
   type SellerBusinessType,
   type SellerProfile,
+  type SellerWorkLocationType,
 } from '@itafute/shared';
 import { sellerApi } from '../api/sellerClient';
+import { ServiceProfessionSelector } from '../components/ServiceProfessionSelector';
 import { TOKENS } from '../theme/tokens';
 
 interface SellerAuthScreenProps {
@@ -33,10 +38,39 @@ export function SellerAuthScreen({ lang, onAuthenticated }: SellerAuthScreenProp
   const [shopName, setShopName] = useState('');
   const [businessType, setBusinessType] = useState<SellerBusinessType>('product');
   const [district, setDistrict] = useState<string>('Dar es Salaam');
+  const [districtName, setDistrictName] = useState('');
   const [ward, setWard] = useState('');
+  const [areasCoveredInput, setAreasCoveredInput] = useState('');
+  const [workLocationType, setWorkLocationType] = useState<SellerWorkLocationType>('both');
+  const [professionIds, setProfessionIds] = useState<string[]>([]);
+  const [requiresHealthcareLicense, setRequiresHealthcareLicense] = useState(false);
+  const [credentialLicense, setCredentialLicense] = useState('');
+  const [bio, setBio] = useState('');
+  const [startingPriceInput, setStartingPriceInput] = useState('');
+  const [avatarUri, setAvatarUri] = useState('');
   const [instagramHandle, setInstagramHandle] = useState('');
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  async function pickLogoOrPhoto() {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      Alert.alert(sw ? 'Ruhusa inahitajika' : 'Permission required');
+      return;
+    }
+    const res = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: true,
+      aspect: [1, 1],
+      quality: 0.45,
+      base64: true,
+    });
+    if (!res.canceled && res.assets?.[0]?.base64) {
+      const a = res.assets[0];
+      const mime = a.mimeType ?? 'image/jpeg';
+      setAvatarUri(a.base64!.startsWith('data:') ? a.base64! : `data:${mime};base64,${a.base64}`);
+    }
+  }
 
   async function handleSubmit() {
     setErrorMsg('');
@@ -67,22 +101,62 @@ export function SellerAuthScreen({ lang, onAuthenticated }: SellerAuthScreenProp
     if (!shopName.trim() || !phone.trim() || pin.trim().length < 4) {
       setErrorMsg(
         sw
-          ? 'Jaza jina la duka, namba ya WhatsApp, na PIN ya tarakimu 4+.'
-          : 'Enter your shop name, WhatsApp number, and a 4+ digit PIN.',
+          ? 'Jaza jina, namba ya WhatsApp, na PIN ya tarakimu 4+.'
+          : 'Enter your business/professional name, WhatsApp number, and a 4+ digit PIN.',
       );
       return;
     }
+
+    if (businessType === 'service' && professionIds.length === 0) {
+      setErrorMsg(
+        sw
+          ? 'Tafadhali chagua huduma au taaluma angalau moja unayotoa.'
+          : 'Please select at least one service/profession you provide (or request a new one).',
+      );
+      return;
+    }
+
+    if (businessType === 'service' && requiresHealthcareLicense && !credentialLicense.trim()) {
+      setErrorMsg(
+        sw
+          ? 'Huduma za afya zinahitaji namba ya usajili/leseni kwa ajili ya uthibitisho.'
+          : 'Regulated healthcare professions require a registration/license number for credential verification.',
+      );
+      return;
+    }
+
+    const parsedAreas = areasCoveredInput
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const parsedStartingPrice = Number(startingPriceInput.replace(/[^\d]/g, '')) || undefined;
 
     setBusy(true);
     try {
       const res = await sellerApi.registerSellerAccount({
         shopName: shopName.trim(),
         businessType,
+        region: district,
         district,
+        districtName: districtName.trim() || undefined,
         ward: ward.trim() || undefined,
         whatsappNumber: phone.trim(),
+        phone: phone.trim(),
         instagramHandle: instagramHandle.trim() || undefined,
         pin: pin.trim(),
+        ...(businessType === 'service'
+          ? {
+              professionIds,
+              areasCovered: parsedAreas.length > 0 ? parsedAreas : ward.trim() ? [ward.trim()] : undefined,
+              workLocationType,
+              coverageScope: parsedAreas.length > 1 ? 'district' : 'region',
+              avatarUrl: avatarUri || undefined,
+              bio: bio.trim() || undefined,
+              startingPriceTzs: parsedStartingPrice,
+              credentialLicenseNumber: credentialLicense.trim() || undefined,
+              availabilityStatus: 'available',
+            }
+          : {}),
       });
       onAuthenticated(res.seller, res.token);
     } catch (err) {
@@ -185,7 +259,7 @@ export function SellerAuthScreen({ lang, onAuthenticated }: SellerAuthScreenProp
                       {sw ? 'Duka la Bidhaa' : 'Product Shop'}
                     </Text>
                     <Text style={styles.typeSub}>
-                      {sw ? 'Nguo, simu, viatu, vifaa' : 'Physical goods, stock & delivery'}
+                      {sw ? 'Bidhaa halisi, stoo na usafirishaji' : 'Physical products, stock and delivery'}
                     </Text>
                   </TouchableOpacity>
 
@@ -205,18 +279,49 @@ export function SellerAuthScreen({ lang, onAuthenticated }: SellerAuthScreenProp
                       {sw ? 'Mtoa Huduma' : 'Service Provider'}
                     </Text>
                     <Text style={styles.typeSub}>
-                      {sw ? 'Saluni, ufundi, picha, usafi' : 'Salons, repairs, photo & bookings'}
+                      {sw ? 'Huduma, mafundi, wataalamu na miadi' : 'Services, professionals, repairs and bookings'}
                     </Text>
                   </TouchableOpacity>
                 </View>
               </View>
 
+              {/* Dynamic Multi-Profession Selector when Service Provider is selected */}
+              {businessType === 'service' ? (
+                <>
+                  <ServiceProfessionSelector
+                    lang={lang}
+                    selectedProfessionIds={professionIds}
+                    onChangeProfessionIds={setProfessionIds}
+                    onHealthcareRequirementChange={setRequiresHealthcareLicense}
+                    requesterName={shopName.trim() || undefined}
+                    requesterPhone={phone.trim() || undefined}
+                  />
+
+                  {requiresHealthcareLicense ? (
+                    <View style={styles.field}>
+                      <Text style={styles.label}>
+                        {sw
+                          ? 'Namba ya Leseni / Usajili wa Kitaalamu (Afya) *'
+                          : 'Healthcare / Professional License Number *'}
+                      </Text>
+                      <TextInput
+                        style={styles.input}
+                        value={credentialLicense}
+                        onChangeText={setCredentialLicense}
+                        placeholder={sw ? 'mf. MCT / Pharmacy Council / TMDA #' : 'e.g. MCT / Pharmacy Council Reg #'}
+                        placeholderTextColor="#94A3B8"
+                      />
+                    </View>
+                  ) : null}
+                </>
+              ) : null}
+
               <View style={styles.field}>
                 <Text style={styles.label}>
                   {businessType === 'service'
                     ? sw
-                      ? 'Jina la Biashara / Studio *'
-                      : 'Business / Studio Name *'
+                      ? 'Jina la Mtaalamu / Biashara *'
+                      : 'Professional / Business Name *'
                     : sw
                       ? 'Jina la Duka *'
                       : 'Shop Name *'}
@@ -228,8 +333,8 @@ export function SellerAuthScreen({ lang, onAuthenticated }: SellerAuthScreenProp
                   placeholder={
                     businessType === 'service'
                       ? sw
-                        ? 'mf. Glamour Studio DSM'
-                        : 'e.g. Glamour Studio DSM'
+                        ? 'mf. Juma Fundi Rangi & Gypsum'
+                        : 'e.g. Juma Painting & Interiors'
                       : sw
                         ? 'mf. Kariakoo Kicks TZ'
                         : 'e.g. Kariakoo Kicks TZ'
@@ -237,6 +342,50 @@ export function SellerAuthScreen({ lang, onAuthenticated }: SellerAuthScreenProp
                   placeholderTextColor="#94A3B8"
                 />
               </View>
+
+              {businessType === 'service' ? (
+                <View style={styles.field}>
+                  <Text style={styles.label}>
+                    {sw ? 'Picha ya Wasifu au Logo (hiari)' : 'Profile Photo or Business Logo (optional)'}
+                  </Text>
+                  <TouchableOpacity
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 12,
+                      padding: 10,
+                      borderRadius: 14,
+                      borderWidth: 1,
+                      borderColor: '#E2E8F0',
+                      backgroundColor: '#F8FAFC',
+                    }}
+                    onPress={() => void pickLogoOrPhoto()}
+                    activeOpacity={0.8}
+                  >
+                    {avatarUri ? (
+                      <Image source={{ uri: avatarUri }} style={{ width: 44, height: 44, borderRadius: 22 }} />
+                    ) : (
+                      <View
+                        style={{
+                          width: 44,
+                          height: 44,
+                          borderRadius: 22,
+                          backgroundColor: '#E2E8F0',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        <Ionicons name="camera-outline" size={18} color="#475569" />
+                      </View>
+                    )}
+                    <Text style={{ fontSize: 13.5, fontWeight: '600', color: '#0F172A' }}>
+                      {avatarUri
+                        ? sw ? 'Badili picha / logo' : 'Change photo / logo'
+                        : sw ? 'Chagua picha au logo' : 'Upload photo or logo'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              ) : null}
 
               <View style={styles.field}>
                 <Text style={styles.label}>{sw ? 'Mkoa *' : 'Region (Mkoa) *'}</Text>
@@ -257,16 +406,110 @@ export function SellerAuthScreen({ lang, onAuthenticated }: SellerAuthScreenProp
                 </ScrollView>
               </View>
 
+              {businessType === 'service' ? (
+                <View style={styles.field}>
+                  <Text style={styles.label}>{sw ? 'Wilaya (District)' : 'District'}</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={districtName}
+                    onChangeText={setDistrictName}
+                    placeholder={sw ? 'mf. Kinondoni, Ilala, Temeke, Arusha CC' : 'e.g. Kinondoni, Ilala, Temeke, Ubungo'}
+                    placeholderTextColor="#94A3B8"
+                  />
+                </View>
+              ) : null}
+
               <View style={styles.field}>
-                <Text style={styles.label}>{sw ? 'Kata / Mtaa (hiari)' : 'Ward / Street (optional)'}</Text>
+                <Text style={styles.label}>
+                  {businessType === 'service'
+                    ? sw ? 'Kata au Mtaa Unapopatikana' : 'Ward or Neighbourhood'
+                    : sw ? 'Kata / Mtaa (hiari)' : 'Ward / Street (optional)'}
+                </Text>
                 <TextInput
                   style={styles.input}
                   value={ward}
                   onChangeText={setWard}
-                  placeholder={sw ? 'mf. Sinza, Kariakoo, Posta' : 'e.g. Sinza, Kariakoo, Posta'}
+                  placeholder={sw ? 'mf. Kawe, Mikocheni, Sinza, Kariakoo' : 'e.g. Kawe, Mikocheni, Sinza, Kariakoo'}
                   placeholderTextColor="#94A3B8"
                 />
               </View>
+
+              {businessType === 'service' ? (
+                <>
+                  <View style={styles.field}>
+                    <Text style={styles.label}>
+                      {sw ? 'Maeneo Unayofanyia Kazi (Areas Covered)' : 'Areas Covered (separated by commas)'}
+                    </Text>
+                    <TextInput
+                      style={styles.input}
+                      value={areasCoveredInput}
+                      onChangeText={setAreasCoveredInput}
+                      placeholder={sw ? 'mf. Kawe, Mikocheni, Mbezi Beach, Masaki' : 'e.g. Kawe, Mikocheni, Mbezi Beach, Sinza'}
+                      placeholderTextColor="#94A3B8"
+                    />
+                  </View>
+
+                  <View style={styles.field}>
+                    <Text style={styles.label}>
+                      {sw ? 'Namna Unavyotoa Huduma' : 'Where do you deliver your service?'}
+                    </Text>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.districtRow}>
+                      {(
+                        [
+                          { id: 'both', en: 'Fixed Location & Travels', sw: 'Ofisini & Namfuata Mteja' },
+                          { id: 'travels_to_customer', en: 'Travels to Customer', sw: 'Namfuata Mteja' },
+                          { id: 'fixed_location', en: 'Fixed Shop / Studio', sw: 'Ofisini / Studio Pekee' },
+                        ] as const
+                      ).map((wl) => {
+                        const active = workLocationType === wl.id;
+                        return (
+                          <TouchableOpacity
+                            key={wl.id}
+                            style={[styles.districtPill, active && styles.districtPillActive]}
+                            onPress={() => setWorkLocationType(wl.id)}
+                          >
+                            <Text style={[styles.districtText, active && styles.districtTextActive]}>
+                              {sw ? wl.sw : wl.en}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </ScrollView>
+                  </View>
+
+                  <View style={styles.field}>
+                    <Text style={styles.label}>
+                      {sw ? 'Bei ya Kuanzia (TZS — hiari)' : 'Starting Price (TZS — optional)'}
+                    </Text>
+                    <TextInput
+                      style={styles.input}
+                      value={startingPriceInput}
+                      onChangeText={setStartingPriceInput}
+                      keyboardType="numeric"
+                      placeholder={sw ? 'mf. 30000 (acha wazi kama ni maelewano)' : 'e.g. 30000 (leave blank for quote)'}
+                      placeholderTextColor="#94A3B8"
+                    />
+                  </View>
+
+                  <View style={styles.field}>
+                    <Text style={styles.label}>
+                      {sw ? 'Maelezo ya Huduma Zako' : 'Description of Your Services'}
+                    </Text>
+                    <TextInput
+                      style={[styles.input, { height: 84, textAlignVertical: 'top', paddingTop: 12 }]}
+                      multiline
+                      value={bio}
+                      onChangeText={setBio}
+                      placeholder={
+                        sw
+                          ? 'Eleza uzoefu wako, huduma unazotoa na saa za kazi...'
+                          : 'Describe your experience, specialties, and availability...'
+                      }
+                      placeholderTextColor="#94A3B8"
+                    />
+                  </View>
+                </>
+              ) : null}
 
               <View style={styles.field}>
                 <Text style={styles.label}>{sw ? 'Instagram Handle (hiari)' : 'Instagram Handle (optional)'}</Text>

@@ -48,7 +48,7 @@ async function dispatchExpoPush(tokens: string[], title: string, body: string, d
 }
 
 export function notifyRecipient(params: {
-  recipientRole: 'customer' | 'seller' | 'creator';
+  recipientRole: AppNotification['recipientRole'];
   recipientId: string;
   recipientPhone?: string;
   type: NotificationType;
@@ -98,7 +98,7 @@ export function notifyRecipient(params: {
 }
 
 export function listRecipientNotifications(params: {
-  role: 'customer' | 'seller' | 'creator';
+  role: AppNotification['recipientRole'];
   userId?: string;
   phone?: string;
 }): { notifications: AppNotification[]; unreadCount: number } {
@@ -126,7 +126,7 @@ export function listRecipientNotifications(params: {
 }
 
 export function markNotificationsRead(params: {
-  role?: 'customer' | 'seller' | 'creator';
+  role?: AppNotification['recipientRole'];
   userId?: string;
   phone?: string;
   notificationId?: string;
@@ -161,7 +161,7 @@ export function markNotificationsRead(params: {
 
 export function registerPushDevice(params: {
   token: string;
-  role: 'customer' | 'seller' | 'creator';
+  role: AppNotification['recipientRole'];
   userId: string;
   phone?: string;
   platform?: 'ios' | 'android' | 'web';

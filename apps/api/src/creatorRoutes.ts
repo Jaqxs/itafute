@@ -9,7 +9,11 @@ import type {
   CreatorAssignmentStatus,
   CreatorCampaign,
   CreatorCategory,
+  CreatorDirectBooking,
+  CreatorDirectBookingStatus,
+  CreatorFollow,
   CreatorProfile,
+  CreatorReview,
   CreatorServiceType,
   PaymentMethod,
 } from '../../../packages/shared/src/types.ts';
@@ -17,8 +21,11 @@ import {
   auditLogs,
   campaignInvites,
   creatorAccounts,
+  creatorBookings,
   creatorCampaigns,
   creatorConfig,
+  creatorFollows,
+  creatorReviews,
   creators,
   saveStore,
   sellers,
@@ -228,6 +235,7 @@ export async function handleCreatorRoutes(
   if (
     !pathname.startsWith('/api/v1/creators') &&
     !pathname.startsWith('/api/v1/creator/auth') &&
+    !pathname.startsWith('/api/v1/creator-bookings') &&
     !pathname.startsWith('/api/v1/campaigns') &&
     !pathname.startsWith('/api/v1/admin/creators') &&
     !pathname.startsWith('/api/v1/media') &&
@@ -877,7 +885,7 @@ export async function handleCreatorRoutes(
     const method = (body.paymentMethod as PaymentMethod) ?? 'mpesa';
     campaign.paymentMethod = method;
     campaign.paymentStatus = 'paid';
-    campaign.paymentProviderRef = `TZ-CMP-${method.slice(0, 3).toUpperCase()}-${Date.now().toString(36).toUpperCase()}`;
+    campaign.paymentProviderRef = `TZ-CAMP-${method.slice(0, 3).toUpperCase()}-${Date.now().toString().slice(-6)}`;
     campaign.status = 'active';
     campaign.updatedAt = new Date().toISOString();
     saveStore();
@@ -1216,6 +1224,272 @@ export async function handleCreatorRoutes(
     recordCreatorAudit('admin-1', 'UPDATE_CREATOR_CONFIG', 'config', 'creator-platform');
     saveStore();
     sendJson(res, 200, { config: creatorConfig });
+    return true;
+  }
+
+  // -------------------------------------------------------------------------
+  // 4. CREATOR SOCIAL: FOLLOW, WRITTEN REVIEWS & DIRECT IN-APP BOOKINGS
+  // -------------------------------------------------------------------------
+  const socialSummaryMatch = pathname.match(/^\/api\/v1\/creators\/([^/]+)\/social$/);
+  if (req.method === 'GET' && socialSummaryMatch) {
+    const creator = creators.find((c) => c.id === socialSummaryMatch[1]);
+    if (!creator) {
+      sendJson(res, 404, { error: 'Creator not found' });
+      return true;
+    }
+    const followerKey = (url.searchParams.get('followerKey') ?? '').trim();
+    const followers = creatorFollows.filter((f) => f.creatorId === creator.id);
+    const reviews = creatorReviews
+      .filter((r) => r.creatorId === creator.id)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const isFollowing = followerKey ? followers.some((f) => f.followerKey === followerKey) : false;
+    creator.itafuteFollowersCount = followers.length;
+    creator.reviewsCount = reviews.length;
+
+    sendJson(res, 200, {
+      itafuteFollowersCount: followers.length,
+      isFollowing,
+      reviewsCount: reviews.length,
+      ratingAvg: creator.ratingAvg,
+      reviews,
+    });
+    return true;
+  }
+
+  const followMatch = pathname.match(/^\/api\/v1\/creators\/([^/]+)\/follow$/);
+  if (req.method === 'POST' && followMatch) {
+    const creator = creators.find((c) => c.id === followMatch[1]);
+    if (!creator) {
+      sendJson(res, 404, { error: 'Creator not found' });
+      return true;
+    }
+    const body = await readBody(req);
+    const followerKey = String(body.followerKey ?? '').trim() || 'guest-default';
+    const followerName = typeof body.followerName === 'string' ? body.followerName.trim() : undefined;
+
+    const existingIdx = creatorFollows.findIndex(
+      (f) => f.creatorId === creator.id && f.followerKey === followerKey,
+    );
+    let following = false;
+    if (existingIdx >= 0) {
+      creatorFollows.splice(existingIdx, 1);
+      following = false;
+    } else {
+      const follow: CreatorFollow = {
+        id: `flw-${Date.now().toString(36)}-${creatorFollows.length + 1}`,
+        creatorId: creator.id,
+        followerKey,
+        followerName,
+        createdAt: new Date().toISOString(),
+      };
+      creatorFollows.push(follow);
+      following = true;
+      notifyRecipient({
+        recipientRole: 'creator',
+        recipientId: creator.id,
+        recipientPhone: creator.whatsappNumber,
+        type: 'campaign_invite',
+        title: 'New ITAFUTE Follower',
+        body: `${followerName || 'An ITAFUTE user'} started following ${creator.handle}.`,
+        entityId: creator.id,
+      });
+    }
+
+    const count = creatorFollows.filter((f) => f.creatorId === creator.id).length;
+    creator.itafuteFollowersCount = count;
+    saveStore();
+    sendJson(res, 200, { following, itafuteFollowersCount: count });
+    return true;
+  }
+
+  const creatorReviewsMatch = pathname.match(/^\/api\/v1\/creators\/([^/]+)\/reviews$/);
+  if (creatorReviewsMatch) {
+    const creator = creators.find((c) => c.id === creatorReviewsMatch[1]);
+    if (!creator) {
+      sendJson(res, 404, { error: 'Creator not found' });
+      return true;
+    }
+
+    if (req.method === 'GET') {
+      const reviews = creatorReviews
+        .filter((r) => r.creatorId === creator.id)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      sendJson(res, 200, {
+        reviews,
+        ratingAvg: creator.ratingAvg,
+        reviewsCount: reviews.length,
+      });
+      return true;
+    }
+
+    if (req.method === 'POST') {
+      const body = await readBody(req);
+      const comment = String(body.comment ?? '').trim();
+      if (!comment) {
+        sendJson(res, 400, { error: 'Please write a short review comment.' });
+        return true;
+      }
+      const rating = Math.min(5, Math.max(1, Math.round(Number(body.rating ?? 5))));
+      const authorName = String(body.authorName ?? '').trim() || 'ITAFUTE User';
+      const review: CreatorReview = {
+        id: `crev-${Date.now().toString(36)}-${creatorReviews.length + 1}`,
+        creatorId: creator.id,
+        authorId: typeof body.authorId === 'string' ? body.authorId.trim() || undefined : undefined,
+        authorName,
+        authorPhone: typeof body.authorPhone === 'string' ? body.authorPhone.trim() || undefined : undefined,
+        rating,
+        comment,
+        createdAt: new Date().toISOString(),
+      };
+      creatorReviews.push(review);
+
+      const allReviews = creatorReviews.filter((r) => r.creatorId === creator.id);
+      const avg = allReviews.reduce((sum, r) => sum + r.rating, 0) / allReviews.length;
+      creator.ratingAvg = Number(avg.toFixed(1));
+      creator.reviewsCount = allReviews.length;
+
+      notifyRecipient({
+        recipientRole: 'creator',
+        recipientId: creator.id,
+        recipientPhone: creator.whatsappNumber,
+        type: 'campaign_invite',
+        title: `New ${rating}★ Review`,
+        body: `${authorName}: "${comment.slice(0, 90)}"`,
+        entityId: creator.id,
+      });
+      saveStore();
+      sendJson(res, 201, {
+        review,
+        ratingAvg: creator.ratingAvg,
+        reviewsCount: creator.reviewsCount,
+      });
+      return true;
+    }
+  }
+
+  const creatorBookingsForIdMatch = pathname.match(/^\/api\/v1\/creators\/([^/]+)\/bookings$/);
+  if (creatorBookingsForIdMatch) {
+    const creator = creators.find((c) => c.id === creatorBookingsForIdMatch[1]);
+    if (!creator) {
+      sendJson(res, 404, { error: 'Creator not found' });
+      return true;
+    }
+
+    if (req.method === 'GET') {
+      const bookings = creatorBookings
+        .filter((b) => b.creatorId === creator.id)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      sendJson(res, 200, { bookings });
+      return true;
+    }
+
+    if (req.method === 'POST') {
+      const body = await readBody(req);
+      const customerName = String(body.customerName ?? '').trim();
+      const customerPhone = String(body.customerPhone ?? '').trim();
+      const serviceTitle = String(body.serviceTitle ?? '').trim() || 'Creator Booking';
+      const preferredDate = String(body.preferredDate ?? '').trim() || new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+      const agreedPriceTzs = Math.max(0, Number(body.agreedPriceTzs ?? creator.startingPriceTzs ?? 0));
+
+      if (!customerName || customerPhone.replace(/[^\d]/g, '').length < 9) {
+        sendJson(res, 400, { error: 'Your name and a valid phone number are required to book this creator.' });
+        return true;
+      }
+
+      const now = new Date().toISOString();
+      const booking: CreatorDirectBooking = {
+        id: `cbk-${101 + creatorBookings.length}`,
+        creatorId: creator.id,
+        creatorName: creator.displayName,
+        creatorHandle: creator.handle,
+        serviceTitle,
+        agreedPriceTzs,
+        customerId: typeof body.customerId === 'string' ? body.customerId.trim() || undefined : undefined,
+        customerName,
+        customerPhone,
+        preferredDate,
+        briefNotes: typeof body.briefNotes === 'string' ? body.briefNotes.trim() || undefined : undefined,
+        status: 'pending',
+        createdAt: now,
+        updatedAt: now,
+      };
+      creatorBookings.unshift(booking);
+
+      notifyRecipient({
+        recipientRole: 'creator',
+        recipientId: creator.id,
+        recipientPhone: creator.whatsappNumber,
+        type: 'booking_created',
+        title: `New Booking: ${serviceTitle}`,
+        body: `${customerName} requested ${serviceTitle} for ${preferredDate} on ITAFUTE.`,
+        entityId: booking.id,
+      });
+      saveStore();
+      sendJson(res, 201, { booking });
+      return true;
+    }
+  }
+
+  if (req.method === 'GET' && pathname === '/api/v1/creator-bookings') {
+    const creatorId = url.searchParams.get('creatorId')?.trim();
+    const customerId = url.searchParams.get('customerId')?.trim();
+    const customerPhone = url.searchParams.get('customerPhone')?.trim();
+    const normPhone = customerPhone ? normalizeTzPhone(customerPhone) : '';
+
+    const filtered = creatorBookings.filter((b) => {
+      if (creatorId && b.creatorId !== creatorId) return false;
+      if (customerId || normPhone) {
+        const byId = Boolean(customerId && b.customerId === customerId);
+        const byPhone = Boolean(normPhone && normalizeTzPhone(b.customerPhone) === normPhone);
+        return byId || byPhone;
+      }
+      return true;
+    });
+    sendJson(res, 200, { bookings: filtered });
+    return true;
+  }
+
+  const patchCreatorBookingMatch = pathname.match(/^\/api\/v1\/creator-bookings\/([^/]+)$/);
+  if (req.method === 'PATCH' && patchCreatorBookingMatch) {
+    const booking = creatorBookings.find((b) => b.id === patchCreatorBookingMatch[1]);
+    if (!booking) {
+      sendJson(res, 404, { error: 'Creator booking not found' });
+      return true;
+    }
+    const body = await readBody(req);
+    const validStatuses: CreatorDirectBookingStatus[] = ['pending', 'confirmed', 'declined', 'completed', 'cancelled'];
+    if (typeof body.status === 'string' && validStatuses.includes(body.status as CreatorDirectBookingStatus)) {
+      booking.status = body.status as CreatorDirectBookingStatus;
+    }
+    if (typeof body.creatorNote === 'string') {
+      booking.creatorNote = body.creatorNote.trim() || undefined;
+    }
+    booking.updatedAt = new Date().toISOString();
+
+    if (body.actorRole === 'customer' && booking.status === 'cancelled') {
+      const creator = creators.find((c) => c.id === booking.creatorId);
+      notifyRecipient({
+        recipientRole: 'creator',
+        recipientId: booking.creatorId,
+        recipientPhone: creator?.whatsappNumber,
+        type: 'booking_updated',
+        title: `Creator Booking Cancelled`,
+        body: `${booking.customerName} cancelled the ${booking.serviceTitle} booking (${booking.preferredDate}).`,
+        entityId: booking.id,
+      });
+    } else {
+      notifyRecipient({
+        recipientRole: 'customer',
+        recipientId: booking.customerId || booking.customerPhone,
+        recipientPhone: booking.customerPhone,
+        type: 'booking_updated',
+        title: `Creator Booking ${booking.status.toUpperCase()}`,
+        body: `${booking.creatorName} updated your ${booking.serviceTitle} booking to ${booking.status}.`,
+        entityId: booking.id,
+      });
+    }
+    saveStore();
+    sendJson(res, 200, { booking });
     return true;
   }
 

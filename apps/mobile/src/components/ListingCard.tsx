@@ -20,9 +20,10 @@ interface ListingCardProps {
     score: number;
   };
   onPress: () => void;
+  onOpenShop?: (sellerId: string) => void;
 }
 
-export function ListingCard({ listing, seller, lang, matchBadge, onPress }: ListingCardProps) {
+export function ListingCard({ listing, seller, lang, matchBadge, onPress, onOpenShop }: ListingCardProps) {
   if (listing.vertical === 'service') {
     return (
       <ServiceProviderCard
@@ -134,7 +135,13 @@ export function ListingCard({ listing, seller, lang, matchBadge, onPress }: List
         ) : null}
 
         <View style={styles.shopMetaRow}>
-          <View style={styles.shopIdentity}>
+          <TouchableOpacity
+            style={styles.shopIdentity}
+            disabled={!onOpenShop || seller.id.startsWith('idx-')}
+            onPress={() => onOpenShop?.(seller.id)}
+            activeOpacity={0.7}
+            hitSlop={{ top: 6, bottom: 6, left: 4, right: 8 }}
+          >
             {isVerified ? (
               <View style={[styles.statusDot, { backgroundColor: TOKENS.color.positive }]} />
             ) : null}
@@ -146,7 +153,7 @@ export function ListingCard({ listing, seller, lang, matchBadge, onPress }: List
               {seller.ward ? `${seller.ward}, ` : ''}
               {seller.district}
             </Text>
-          </View>
+          </TouchableOpacity>
           <View style={styles.ratingRow}>
             <Ionicons name="star" size={12} color="#111111" />
             <Text style={styles.ratingText}>{seller.ratingAvg.toFixed(1)}</Text>

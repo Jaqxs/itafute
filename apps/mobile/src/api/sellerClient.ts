@@ -2,16 +2,25 @@ import { NativeModules, Platform } from 'react-native';
 import type {
   InstagramConnection,
   InstagramMediaItem,
+  NewProfessionRequest,
   Order,
+  OrderDispute,
+  OrderFulfillmentStatus,
+  ProblemToProfessionRule,
   ProductListing,
   ProductRequest,
   SellerBusinessType,
+  SellerCoverageScope,
   SellerOffer,
   SellerProfile,
+  SellerWorkLocationType,
   ServiceBooking,
   ServiceBookingStatus,
   ServiceLocationMode,
+  ServiceMainCategory,
   ServicePricingModel,
+  ServiceProfession,
+  ShopWorker,
 } from '@itafute/shared';
 
 export interface SellerAnalyticsResponse {
@@ -96,16 +105,40 @@ async function apiFetch<T>(path: string, init?: RequestInit, timeoutMs = 25000):
 }
 
 export const sellerApi = {
-  registerSellerAccount(payload: {
-    shopName: string;
-    district: string;
-    ward?: string;
-    whatsappNumber: string;
-    instagramHandle?: string;
-    returnPolicy?: string;
-    businessType?: SellerBusinessType;
-    pin: string;
-  }): Promise<{ seller: SellerProfile; token: string }> {
+  getServiceDirectory(): Promise<{
+    mainCategories: ServiceMainCategory[];
+    professions: ServiceProfession[];
+    problemRules: ProblemToProfessionRule[];
+  }> {
+    return apiFetch('/api/v1/services/directory');
+  },
+
+  requestNewProfession(payload: {
+    sellerId?: string;
+    requesterName?: string;
+    requesterPhone?: string;
+    professionName: string;
+    description: string;
+    suggestedMainCategoryId: string;
+  }): Promise<{ request: NewProfessionRequest }> {
+    return apiFetch('/api/v1/services/category-requests', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  registerSellerAccount(
+    payload: Partial<SellerProfile> & {
+      shopName: string;
+      district: string;
+      ward?: string;
+      whatsappNumber: string;
+      instagramHandle?: string;
+      returnPolicy?: string;
+      businessType?: SellerBusinessType;
+      pin: string;
+    },
+  ): Promise<{ seller: SellerProfile; token: string }> {
     return apiFetch('/api/v1/seller/auth/register', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -126,15 +159,17 @@ export const sellerApi = {
     return apiFetch('/api/v1/sellers');
   },
 
-  registerSeller(payload: {
-    shopName: string;
-    district: string;
-    ward?: string;
-    whatsappNumber: string;
-    instagramHandle?: string;
-    returnPolicy?: string;
-    businessType?: SellerBusinessType;
-  }): Promise<{ seller: SellerProfile }> {
+  registerSeller(
+    payload: Partial<SellerProfile> & {
+      shopName: string;
+      district: string;
+      ward?: string;
+      whatsappNumber: string;
+      instagramHandle?: string;
+      returnPolicy?: string;
+      businessType?: SellerBusinessType;
+    },
+  ): Promise<{ seller: SellerProfile }> {
     return apiFetch('/api/v1/sellers', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -146,7 +181,28 @@ export const sellerApi = {
     patch: Partial<
       Pick<
         SellerProfile,
-        'shopName' | 'district' | 'ward' | 'whatsappNumber' | 'instagramHandle' | 'returnPolicy' | 'businessType'
+        | 'shopName'
+        | 'region'
+        | 'district'
+        | 'districtName'
+        | 'ward'
+        | 'areasCovered'
+        | 'coverageScope'
+        | 'workLocationType'
+        | 'professionIds'
+        | 'mainCategoryIds'
+        | 'additionalServices'
+        | 'avatarUrl'
+        | 'bio'
+        | 'startingPriceTzs'
+        | 'availabilityStatus'
+        | 'availabilityHours'
+        | 'portfolioImageUrls'
+        | 'credentialLicenseNumber'
+        | 'whatsappNumber'
+        | 'instagramHandle'
+        | 'returnPolicy'
+        | 'businessType'
       >
     >,
   ): Promise<{ seller: SellerProfile }> {
@@ -345,12 +401,103 @@ export const sellerApi = {
     });
   },
 
-  listOrders(): Promise<{ orders: Order[] }> {
-    return apiFetch('/api/v1/orders');
+  listOrders(sellerId?: string): Promise<{ orders: Order[] }> {
+    const qs = sellerId ? `?sellerId=${encodeURIComponent(sellerId)}` : '';
+    return apiFetch(`/api/v1/orders${qs}`);
   },
 
   advanceOrderDelivery(orderId: string): Promise<{ order: Order }> {
     return apiFetch(`/api/v1/orders/${encodeURIComponent(orderId)}/advance`, { method: 'PATCH' });
+  },
+
+  updateOrderFulfillmentStatus(
+    orderId: string,
+    payload: {
+      fulfillmentStatus: OrderFulfillmentStatus;
+      actorName?: string;
+      preDispatchPhotoUrls?: string[];
+    },
+  ): Promise<{ order: Order }> {
+    return apiFetch(`/api/v1/orders/${encodeURIComponent(orderId)}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  riderConfirmCollection(orderId: string): Promise<{ order: Order }> {
+    return apiFetch(`/api/v1/orders/${encodeURIComponent(orderId)}/rider/collect`, {
+      method: 'POST',
+    });
+  },
+
+  riderConfirmDelivery(orderId: string): Promise<{ order: Order }> {
+    return apiFetch(`/api/v1/orders/${encodeURIComponent(orderId)}/rider/deliver`, {
+      method: 'POST',
+    });
+  },
+
+  dispatchBusParcel(
+    orderId: string,
+    payload: {
+      transportCompany: string;
+      receiptImageUrl?: string;
+      trackingNumber?: string;
+      expectedArrivalDate?: string;
+      collectionPointInfo?: string;
+      preDispatchPhotoUrls?: string[];
+    },
+  ): Promise<{ order: Order }> {
+    return apiFetch(`/api/v1/orders/${encodeURIComponent(orderId)}/bus-dispatch`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  confirmBusParcelArrival(orderId: string): Promise<{ order: Order }> {
+    return apiFetch(`/api/v1/orders/${encodeURIComponent(orderId)}/bus-arrived`, {
+      method: 'POST',
+    });
+  },
+
+  addShopWorker(
+    sellerId: string,
+    payload: { name: string; phone?: string; roleLabel?: string },
+  ): Promise<{ worker: ShopWorker; workers: ShopWorker[] }> {
+    return apiFetch(`/api/v1/sellers/${encodeURIComponent(sellerId)}/workers`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  removeShopWorker(sellerId: string, workerId: string): Promise<{ workers: ShopWorker[] }> {
+    return apiFetch(
+      `/api/v1/sellers/${encodeURIComponent(sellerId)}/workers/${encodeURIComponent(workerId)}`,
+      { method: 'DELETE' },
+    );
+  },
+
+  assignOrderWorker(
+    orderId: string,
+    payload: { workerId?: string | null; workerName?: string; workerPhone?: string },
+  ): Promise<{ order: Order }> {
+    return apiFetch(`/api/v1/orders/${encodeURIComponent(orderId)}/assign-worker`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  listSellerDisputes(sellerId: string): Promise<{ disputes: OrderDispute[] }> {
+    return apiFetch(`/api/v1/disputes?sellerId=${encodeURIComponent(sellerId)}`);
+  },
+
+  respondToDispute(
+    disputeId: string,
+    payload: { sellerResponse: string; sellerEvidenceUrls?: string[] },
+  ): Promise<{ dispute: OrderDispute }> {
+    return apiFetch(`/api/v1/disputes/${encodeURIComponent(disputeId)}/seller-response`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   },
 
   getSellerAnalytics(sellerId: string): Promise<SellerAnalyticsResponse> {

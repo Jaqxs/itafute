@@ -1,9 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Image,
-  Linking,
   Modal,
   SafeAreaView,
   ScrollView,
@@ -17,9 +15,6 @@ import { getCategoryLabel, I18N_STRINGS, type LanguageCode } from '@itafute/shar
 import { itafuteApi, type ListingWithSeller, type PaymentStatusResponse } from '../api/client';
 import { TOKENS } from '../theme/tokens';
 import {
-  buildInstagramUrl,
-  buildSellerInquiryMessage,
-  buildWhatsAppUrl,
   formatTzs,
   getCategoryAccent,
   getColorHex,
@@ -32,7 +27,9 @@ interface ProductCompareModalProps {
   lang: LanguageCode;
   onClose: () => void;
   onCheckoutOffer: (offer: ListingWithSeller) => void;
+  onAddToCart?: (offer: ListingWithSeller) => void;
   onBookService?: (offer: ListingWithSeller) => void;
+  onOpenShop?: (sellerId: string) => void;
 }
 
 export function ProductCompareModal({
@@ -41,7 +38,9 @@ export function ProductCompareModal({
   lang,
   onClose,
   onCheckoutOffer,
+  onAddToCart,
   onBookService,
+  onOpenShop,
 }: ProductCompareModalProps) {
   const t = I18N_STRINGS[lang];
   const [offers, setOffers] = useState<ListingWithSeller[]>([]);
@@ -49,6 +48,7 @@ export function ProductCompareModal({
   const [paymentInfo, setPaymentInfo] = useState<PaymentStatusResponse | null>(null);
   const [imgFailed, setImgFailed] = useState(false);
   const [selectedImgIdx, setSelectedImgIdx] = useState(0);
+  const [addedListingId, setAddedListingId] = useState<string | null>(null);
 
   useEffect(() => {
     setImgFailed(false);
@@ -101,15 +101,6 @@ export function ProductCompareModal({
     const total = getTotalPriceTzs(o.listing.basePriceTzs, o.listing.deliveryFeeTzs);
     return total < min ? total : min;
   }, Number.POSITIVE_INFINITY);
-
-  async function openUrl(url: string | null) {
-    if (!url) return;
-    try {
-      await Linking.openURL(url);
-    } catch {
-      Alert.alert('ITAFUTE', url);
-    }
-  }
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
@@ -255,9 +246,7 @@ export function ProductCompareModal({
               {offers.map((offer) => {
                 const total = getTotalPriceTzs(offer.listing.basePriceTzs, offer.listing.deliveryFeeTzs);
                 const isLowestTotal = total === lowestTotal && offers.length > 1;
-                const waMsg = buildSellerInquiryMessage(lang, offer.listing.title, offer.listing.basePriceTzs);
-                const waUrl = buildWhatsAppUrl(offer.seller.whatsappNumber, waMsg);
-                const igUrl = buildInstagramUrl(offer.seller.instagramHandle);
+                const isRegisteredSeller = !offer.seller.id.startsWith('idx-');
 
                 if (isServiceItem) {
                   return (
@@ -299,6 +288,22 @@ export function ProductCompareModal({
                         ) : null}
                       </View>
 
+                      {/* Read-only Social & Contact Details (stays inside ITAFUTE) */}
+                      {(offer.seller.whatsappNumber || offer.seller.instagramHandle) ? (
+                        <View style={{ gap: 4, paddingVertical: 8, paddingHorizontal: 10, borderRadius: 10, backgroundColor: '#F7F7F7' }}>
+                          {offer.seller.whatsappNumber ? (
+                            <Text style={{ fontSize: 12.5, color: '#374151' }}>
+                              WhatsApp / Phone: {offer.seller.whatsappNumber}
+                            </Text>
+                          ) : null}
+                          {offer.seller.instagramHandle ? (
+                            <Text style={{ fontSize: 12.5, color: '#374151' }}>
+                              Instagram: {offer.seller.instagramHandle}
+                            </Text>
+                          ) : null}
+                        </View>
+                      ) : null}
+
                       <View style={styles.actionsBlock}>
                         <TouchableOpacity
                           style={styles.buyBtn}
@@ -306,57 +311,24 @@ export function ProductCompareModal({
                           activeOpacity={0.85}
                         >
                           <Text style={styles.buyBtnText}>
-                            {lang === 'sw' ? 'Weka Miadi ya Huduma' : 'Book Service Appointment'}
+                            {lang === 'sw' ? 'Weka Miadi ya Huduma' : 'Book Service Directly'}
                             {offer.listing.basePriceTzs > 0 ? ` · ${formatTzs(offer.listing.basePriceTzs)}` : ''}
                           </Text>
                         </TouchableOpacity>
 
-                        {offer.seller.whatsappNumber ? (
-                          <View style={styles.actionRow}>
-                            <TouchableOpacity
-                              style={[styles.secondaryBtn, { flex: 1 }]}
-                              onPress={() => openUrl(`tel:${offer.seller.whatsappNumber}`)}
-                              activeOpacity={0.8}
-                            >
-                              <Ionicons name="call-outline" size={16} color={TOKENS.color.textPrimary} />
-                              <Text style={styles.secondaryBtnText}>{lang === 'sw' ? 'Piga Simu' : 'Call'}</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity
-                              style={[styles.secondaryBtn, { flex: 1 }]}
-                              onPress={() => openUrl(waUrl)}
-                              activeOpacity={0.8}
-                            >
-                              <Ionicons name="logo-whatsapp" size={16} color="#059669" />
-                              <Text style={styles.secondaryBtnText}>WhatsApp</Text>
-                            </TouchableOpacity>
-                          </View>
-                        ) : null}
-
-                        {offer.listing.sourceUrl ? (
+                        {onOpenShop && isRegisteredSeller ? (
                           <TouchableOpacity
                             style={styles.secondaryBtn}
-                            onPress={() => openUrl(offer.listing.sourceUrl ?? null)}
+                            onPress={() => {
+                              onClose();
+                              onOpenShop(offer.seller.id);
+                            }}
                             activeOpacity={0.8}
                           >
-                            <Ionicons name="open-outline" size={16} color={TOKENS.color.textPrimary} />
+                            <Ionicons name="storefront-outline" size={16} color={TOKENS.color.textPrimary} />
                             <Text style={styles.secondaryBtnText}>
-                              {offer.listing.sourcePlatform === 'instagram'
-                                ? lang === 'sw' ? 'Fungua Wasifu wa Instagram' : 'Open Instagram Profile'
-                                : offer.listing.sourceUrl.includes('google.com/maps')
-                                  ? lang === 'sw' ? 'Fungua Ramani & Maelekezo' : 'Open Map & Directions'
-                                  : lang === 'sw' ? 'Fungua Tovuti ya Mtoa Huduma' : 'Visit Provider Website'}
+                              {lang === 'sw' ? 'Fungua Duka / Wasifu' : 'Visit Shop & Services'}
                             </Text>
-                          </TouchableOpacity>
-                        ) : null}
-
-                        {igUrl && offer.listing.sourcePlatform !== 'instagram' ? (
-                          <TouchableOpacity
-                            style={styles.secondaryBtn}
-                            onPress={() => openUrl(igUrl)}
-                            activeOpacity={0.8}
-                          >
-                            <Ionicons name="logo-instagram" size={16} color={TOKENS.color.textPrimary} />
-                            <Text style={styles.secondaryBtnText}>{t.instagramBtn}</Text>
                           </TouchableOpacity>
                         ) : null}
                       </View>
@@ -371,14 +343,25 @@ export function ProductCompareModal({
                   >
                     {/* Shop Header */}
                     <View style={styles.shopHeader}>
-                      <View style={styles.shopNameRow}>
+                      <TouchableOpacity
+                        style={styles.shopNameRow}
+                        disabled={!onOpenShop || !isRegisteredSeller}
+                        onPress={() => {
+                          onClose();
+                          onOpenShop?.(offer.seller.id);
+                        }}
+                        activeOpacity={0.7}
+                      >
                         {offer.seller.verificationStatus === 'verified' ? (
                           <View style={[styles.verifiedDot, { backgroundColor: TOKENS.color.positive }]} />
                         ) : null}
                         <Text style={styles.shopName} numberOfLines={1}>
                           {offer.seller.shopName}
                         </Text>
-                      </View>
+                        {onOpenShop && isRegisteredSeller ? (
+                          <Ionicons name="chevron-forward" size={14} color={TOKENS.color.textMuted} />
+                        ) : null}
+                      </TouchableOpacity>
                       {isLowestTotal ? <Text style={styles.lowestLabel}>{t.lowestTotal}</Text> : null}
                     </View>
 
@@ -412,56 +395,88 @@ export function ProductCompareModal({
                       </Text>
                     ) : null}
 
-                    {/* Actions: External live vendor link OR In-App Checkout + Seller Contact */}
+                    {/* Actions: In-App Direct Checkout & Visit Seller Shop (no external social redirects) */}
+                    {(offer.seller.whatsappNumber || offer.seller.instagramHandle) ? (
+                      <View style={{ gap: 4, paddingVertical: 8, paddingHorizontal: 10, borderRadius: 10, backgroundColor: '#F7F7F7' }}>
+                        {offer.seller.whatsappNumber ? (
+                          <Text style={{ fontSize: 12.5, color: '#374151' }}>
+                            WhatsApp / Phone: {offer.seller.whatsappNumber}
+                          </Text>
+                        ) : null}
+                        {offer.seller.instagramHandle ? (
+                          <Text style={{ fontSize: 12.5, color: '#374151' }}>
+                            Instagram: {offer.seller.instagramHandle}
+                          </Text>
+                        ) : null}
+                      </View>
+                    ) : null}
+
                     <View style={styles.actionsBlock}>
-                      {offer.listing.sourceUrl ? (
+                      <TouchableOpacity
+                        style={styles.buyBtn}
+                        onPress={() => onCheckoutOffer(offer)}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={styles.buyBtnText}>
+                          {t.buyNow} · {formatTzs(total)}
+                        </Text>
+                      </TouchableOpacity>
+
+                      {onAddToCart && offer.listing.stockQty > 0 ? (
                         <TouchableOpacity
-                          style={styles.buyBtn}
-                          onPress={() => openUrl(offer.listing.sourceUrl ?? null)}
+                          style={[
+                            styles.secondaryBtn,
+                            addedListingId === offer.listing.id && {
+                              borderColor: '#059669',
+                              backgroundColor: '#ECFDF5',
+                            },
+                          ]}
+                          onPress={() => {
+                            onAddToCart(offer);
+                            setAddedListingId(offer.listing.id);
+                            setTimeout(() => {
+                              setAddedListingId((curr) => (curr === offer.listing.id ? null : curr));
+                            }, 1500);
+                          }}
                           activeOpacity={0.8}
                         >
-                          <Text style={styles.buyBtnText}>
-                            {lang === 'sw' ? 'Fungua tangazo la muuzaji' : 'Open vendor listing'} ·{' '}
-                            {formatTzs(offer.listing.basePriceTzs)}
+                          <Ionicons
+                            name={addedListingId === offer.listing.id ? 'checkmark-circle' : 'bag-add-outline'}
+                            size={16}
+                            color={addedListingId === offer.listing.id ? '#059669' : TOKENS.color.textPrimary}
+                          />
+                          <Text
+                            style={[
+                              styles.secondaryBtnText,
+                              addedListingId === offer.listing.id && { color: '#059669', fontWeight: '600' },
+                            ]}
+                          >
+                            {addedListingId === offer.listing.id
+                              ? lang === 'sw'
+                                ? 'Imeongezwa Kikapuni ✓'
+                                : 'Added to Bag ✓'
+                              : lang === 'sw'
+                                ? 'Weka Kikapuni'
+                                : 'Add to Bag'}
                           </Text>
                         </TouchableOpacity>
-                      ) : (
-                        <>
-                          <TouchableOpacity
-                            style={styles.buyBtn}
-                            onPress={() => onCheckoutOffer(offer)}
-                            activeOpacity={0.8}
-                          >
-                            <Text style={styles.buyBtnText}>
-                              {t.buyNow} · {formatTzs(total)}
-                            </Text>
-                          </TouchableOpacity>
+                      ) : null}
 
-                          <View style={styles.actionRow}>
-                            {offer.seller.whatsappNumber ? (
-                              <TouchableOpacity
-                                style={styles.secondaryBtn}
-                                onPress={() => openUrl(waUrl)}
-                                activeOpacity={0.8}
-                              >
-                                <Ionicons name="logo-whatsapp" size={16} color={TOKENS.color.textPrimary} />
-                                <Text style={styles.secondaryBtnText}>{t.whatsappBtn}</Text>
-                              </TouchableOpacity>
-                            ) : null}
-
-                            {igUrl ? (
-                              <TouchableOpacity
-                                style={styles.secondaryBtn}
-                                onPress={() => openUrl(igUrl)}
-                                activeOpacity={0.8}
-                              >
-                                <Ionicons name="logo-instagram" size={16} color={TOKENS.color.textPrimary} />
-                                <Text style={styles.secondaryBtnText}>{t.instagramBtn}</Text>
-                              </TouchableOpacity>
-                            ) : null}
-                          </View>
-                        </>
-                      )}
+                      {onOpenShop && isRegisteredSeller ? (
+                        <TouchableOpacity
+                          style={styles.secondaryBtn}
+                          onPress={() => {
+                            onClose();
+                            onOpenShop(offer.seller.id);
+                          }}
+                          activeOpacity={0.8}
+                        >
+                          <Ionicons name="storefront-outline" size={16} color={TOKENS.color.textPrimary} />
+                          <Text style={styles.secondaryBtnText}>
+                            {lang === 'sw' ? `Nunua Dukani · ${offer.seller.shopName}` : `Shop ${offer.seller.shopName}`}
+                          </Text>
+                        </TouchableOpacity>
+                      ) : null}
                     </View>
                   </View>
                 );

@@ -40,10 +40,22 @@ import {
   type RawInstagramMedia,
 } from './instagramSync.ts';
 import { handleCreatorRoutes } from './creatorRoutes.ts';
+import {
+  handleOrderProtectionRoutes,
+  reconcileOrdersAndReminders,
+  resolveRequestedDeliverySchedule,
+} from './orderWorkflow.ts';
+import {
+  applySellerProfileFields,
+  handleServiceDirectoryRoutes,
+  matchQueryToProfessions,
+} from './serviceDirectoryRoutes.ts';
 import { paymentGateway } from './payments.ts';
 import { rankAndDiversifyFeed } from './rankingEngine.ts';
 import {
   auditLogs,
+  creatorFollows,
+  creators,
   customerAccounts,
   customers,
   getStoreHealth,
@@ -53,12 +65,14 @@ import {
   listings,
   orders,
   productRequests,
+  providerReviews,
   riders,
   saveStore,
   sellerAccounts,
   sellerOffers,
   sellers,
   serviceBookings,
+  shopFollows,
 } from './store.ts';
 import {
   listRecipientNotifications,
@@ -69,13 +83,17 @@ import {
 } from './notifications.ts';
 import type {
   CustomerProfile,
+  DeliverySchedulePreset,
   DiscoveryFeedResponse,
   DiscoveryListingItem,
   DiscoveryVideoItem,
   Order,
+  OrderDeliveryMethod,
+  OrderLineItem,
   PaymentMethod,
   ProductListing,
   SellerProfile,
+  ShopFollow,
   ServiceBooking,
   ServiceBookingStatus,
   ServiceLocationMode,
@@ -109,6 +127,56 @@ function normalizeTzPhone(raw: string): string {
   if (digits.startsWith('0') && digits.length >= 10) return `255${digits.slice(1)}`;
   if (digits.startsWith('255')) return digits;
   return digits;
+}
+
+function settleOrderPaid(order: Order): void {
+  order.paymentStatus = 'paid';
+  order.payoutStatus = 'held_in_escrow';
+  order.fulfillmentStatus = order.fulfillmentStatus ?? 'new_order';
+
+  const isBoda = (order.deliveryMethod ?? 'boda') === 'boda';
+  const matchedRider = isBoda
+    ? (riders.find((r) => r.isOnline && r.verificationStatus === 'verified' && r.district === order.sellerDistrict) ??
+      riders.find((r) => r.isOnline && r.verificationStatus === 'verified'))
+    : undefined;
+
+  if (matchedRider) {
+    order.rider = matchedRider;
+    order.etaMinutes = order.sellerDistrict === order.deliveryDistrict ? 35 : 55;
+    order.status = 'rider_assigned';
+    notifyRecipient({
+      recipientRole: 'rider',
+      recipientId: matchedRider.id,
+      recipientPhone: matchedRider.phone,
+      type: 'rider_assigned',
+      title: `Delivery Assigned (${order.id.toUpperCase()})`,
+      body: `${order.sellerName} (${order.sellerDistrict}) → ${order.deliveryDistrict}: ${order.listingTitle} × ${order.quantity}.`,
+      entityId: order.id,
+    });
+  } else {
+    order.status = 'paid';
+  }
+  order.updatedAt = new Date().toISOString();
+
+  notifyRecipient({
+    recipientRole: 'seller',
+    recipientId: order.sellerId,
+    type: 'order_update',
+    title: `Payment Confirmed: ${order.id.toUpperCase()}`,
+    body: `TZS ${order.totalTzs.toLocaleString('en-US')} paid & protected for ${order.listingTitle} (Requested: ${order.requestedDeliveryLabel || 'ASAP'}).`,
+    entityId: order.id,
+  });
+  notifyRecipient({
+    recipientRole: 'customer',
+    recipientId: order.customerId || '',
+    recipientPhone: order.customerPhone,
+    type: 'order_update',
+    title: `Payment Protected (${order.id.toUpperCase()})`,
+    body: order.rider
+      ? `ITAFUTE Boda ${order.rider.fullName} (${order.rider.plateNumber}) is assigned — ETA ~${order.etaMinutes} mins.`
+      : `Your payment of TZS ${order.totalTzs.toLocaleString('en-US')} is safeguarded under ITAFUTE Buyer Protection.`,
+    entityId: order.id,
+  });
 }
 
 function hashSellerPin(pin: string, salt: string): string {
@@ -233,6 +301,16 @@ export function createApiServer() {
         return;
       }
 
+      // ITAFUTE Marketplace Order Management, Delivery Scheduling, Bus Parcels & Buyer/Seller Protection
+      if (await handleOrderProtectionRoutes(req, res, url)) {
+        return;
+      }
+
+      // ITAFUTE Dynamic Services & Professionals Directory, Problem Matcher & Admin Categories
+      if (await handleServiceDirectoryRoutes(req, res, url)) {
+        return;
+      }
+
       // Product Search + Filters + Sorting (Local shops + Real-Time Web/Marketplace Vendors)
       if (req.method === 'GET' && path === '/api/v1/search') {
         const q = (url.searchParams.get('q') ?? '').trim();
@@ -258,6 +336,8 @@ export function createApiServer() {
         const parsedSearch = q ? parseHiiQuery(q) : null;
         const broadSearch = q ? isBroadCategoryQuery(q) : false;
         const queryFamily = q ? detectProductFamily(q) : null;
+        const problemDiagnosis = q ? matchQueryToProfessions(q) : null;
+        const diagnosedProfIds = new Set(problemDiagnosis?.matchedProfessions.map((p) => p.id) ?? []);
 
         const localMatched = listings
           .filter((l) => l.status === 'active' && !l.sellerId.startsWith('idx-'))
@@ -269,15 +349,33 @@ export function createApiServer() {
             }
             if (category && listing.categoryId.toLowerCase() !== category.toLowerCase()) return null;
             if (maxPrice && listing.basePriceTzs > maxPrice) return null;
-            if (
-              district &&
-              seller.district.toLowerCase() !== district.toLowerCase() &&
-              seller.ward?.toLowerCase() !== district.toLowerCase()
-            ) {
-              return null;
+            if (district) {
+              const dLow = district.toLowerCase();
+              const distHit =
+                seller.district.toLowerCase() === dLow ||
+                seller.region?.toLowerCase() === dLow ||
+                seller.districtName?.toLowerCase() === dLow ||
+                seller.ward?.toLowerCase() === dLow ||
+                (seller.areasCovered ?? []).some((a) => a.toLowerCase().includes(dLow));
+              if (!distHit) return null;
             }
             if (!qLower) {
               return { listing: { ...listing, matchTier: 'exact' as const, relevanceScore: 1 }, seller };
+            }
+
+            // Problem-to-Profession & Swahili/Fundi alias match for registered professionals
+            // Skip when the query is a plain physical product query (e.g. "laptop", "shoes")
+            if (
+              diagnosedProfIds.size > 0 &&
+              !broadSearch &&
+              !queryFamily &&
+              (listing.vertical === 'service' || seller.businessType === 'service') &&
+              (seller.professionIds ?? []).some((pid) => diagnosedProfIds.has(pid))
+            ) {
+              return {
+                listing: { ...listing, matchTier: 'exact' as const, relevanceScore: 0.96 },
+                seller,
+              };
             }
 
             const hay = `${listing.title} ${listing.description} ${listing.brand ?? ''} ${listing.categoryId} ${listing.colors.join(' ')} ${seller.shopName}`;
@@ -324,7 +422,10 @@ export function createApiServer() {
         const registeredOnly = url.searchParams.get('registeredOnly') === 'true';
         const svcIntent = q ? detectServiceIntent(q) : { isService: false };
         const isServiceSearch =
-          vertical === 'service' || svcIntent.isService || isServiceCategory(category);
+          vertical === 'service' ||
+          svcIntent.isService ||
+          (Boolean(problemDiagnosis?.isProblemOrProfessionMatch) && !broadSearch && !queryFamily) ||
+          isServiceCategory(category);
         let liveMatched: LiveVendorMatch[] = [];
         let discoveredSocialAccounts: Awaited<ReturnType<typeof searchLiveDarVendorsBundle>>['discoveredSocialAccounts'] = [];
         if ((q || isServiceCategory(category)) && (isServiceSearch || !registeredOnly || localMatched.length === 0)) {
@@ -332,19 +433,19 @@ export function createApiServer() {
             svcIntent.category || (isServiceCategory(category) ? category : undefined);
           const liveBundle = isServiceSearch
             ? await searchLiveTanzaniaServices({
-                query: q || resolvedSvcCat?.replace(/_/g, ' ') || 'services',
-                category: resolvedSvcCat,
-                district: district || undefined,
-                limit: 24,
-              })
+              query: q || resolvedSvcCat?.replace(/_/g, ' ') || 'services',
+              category: resolvedSvcCat,
+              district: district || undefined,
+              limit: 24,
+            })
             : await searchLiveDarVendorsBundle({
-                query: q,
-                matchAgainst: q,
-                maxPriceTzs: maxPrice,
-                district: district || undefined,
-                category: category || undefined,
-                limit: 48,
-              });
+              query: q,
+              matchAgainst: q,
+              maxPriceTzs: maxPrice,
+              district: district || undefined,
+              category: category || undefined,
+              limit: 48,
+            });
           liveMatched = q
             ? await applyGeminiPrecisionFilter(q, liveBundle.matches)
             : liveBundle.matches;
@@ -450,21 +551,21 @@ export function createApiServer() {
 
         let bundle = isServiceSearch
           ? await searchLiveTanzaniaServices({
-              query: rawQuery,
-              altQuery: englishAlt || searchTerm,
-              category: parsed.category,
-              district: brief?.district || parsed.district,
-              limit: 20,
-            })
+            query: rawQuery,
+            altQuery: englishAlt || searchTerm,
+            category: parsed.category,
+            district: brief?.district || parsed.district,
+            limit: 20,
+          })
           : await searchLiveDarVendorsBundle({
-              query: searchTerm,
-              altQuery: englishAlt,
-              matchAgainst: rawQuery,
-              maxPriceTzs: parsed.maxPriceTzs,
-              district: brief?.district || parsed.district,
-              category: parsed.category,
-              limit: 42,
-            });
+            query: searchTerm,
+            altQuery: englishAlt,
+            matchAgainst: rawQuery,
+            maxPriceTzs: parsed.maxPriceTzs,
+            district: brief?.district || parsed.district,
+            category: parsed.category,
+            limit: 42,
+          });
 
         // If strict district/budget filters returned 0 live listings, broaden search query while STILL matching against full description
         if (!isServiceSearch && bundle.matches.length === 0 && searchTerm) {
@@ -501,14 +602,14 @@ export function createApiServer() {
         const priceSummary =
           prices.length > 0
             ? {
-                lowestTzs: Math.min(...prices),
-                highestTzs: Math.max(...prices),
-                vendorCount: matches.length,
-                averageAuthenticity:
-                  trustScores.length > 0
-                    ? Math.round(trustScores.reduce((a, b) => a + b, 0) / trustScores.length)
-                    : undefined,
-              }
+              lowestTzs: Math.min(...prices),
+              highestTzs: Math.max(...prices),
+              vendorCount: matches.length,
+              averageAuthenticity:
+                trustScores.length > 0
+                  ? Math.round(trustScores.reduce((a, b) => a + b, 0) / trustScores.length)
+                  : undefined,
+            }
             : undefined;
 
         const extractedHandles = matches
@@ -557,10 +658,10 @@ export function createApiServer() {
 
         const liveMatches = visionSearchTerm
           ? await searchLiveDarVendors({
-              query: visionSearchTerm,
-              category: vision.detectedCategory,
-              limit: 10,
-            })
+            query: visionSearchTerm,
+            category: vision.detectedCategory,
+            limit: 10,
+          })
           : [];
 
         const combinedPool = [
@@ -605,18 +706,20 @@ export function createApiServer() {
         });
       }
 
-      // Seller Auth: Register New Shop with Phone + PIN
+      // Seller Auth: Register New Shop or Service Provider with Phone + PIN
       if (req.method === 'POST' && path === '/api/v1/seller/auth/register') {
-        const body = await readBody<{
-          shopName: string;
-          district: string;
-          ward?: string;
-          whatsappNumber: string;
-          instagramHandle?: string;
-          returnPolicy?: string;
-          businessType?: 'product' | 'service';
-          pin: string;
-        }>(req);
+        const body = await readBody<
+          Partial<SellerProfile> & {
+            shopName: string;
+            district: string;
+            ward?: string;
+            whatsappNumber: string;
+            instagramHandle?: string;
+            returnPolicy?: string;
+            businessType?: 'product' | 'service';
+            pin: string;
+          }
+        >(req);
 
         const shopName = body.shopName?.trim();
         const phoneNormalized = normalizeTzPhone(body.whatsappNumber ?? '');
@@ -644,6 +747,7 @@ export function createApiServer() {
           shopName,
           slug: slug || `shop-${sellers.length + 1}`,
           businessType: body.businessType === 'service' ? 'service' : 'product',
+          region: body.region?.trim() || body.district?.trim() || 'Dar es Salaam',
           district: body.district?.trim() || 'Dar es Salaam',
           ward: body.ward?.trim() || undefined,
           instagramHandle: body.instagramHandle?.trim() || undefined,
@@ -653,6 +757,7 @@ export function createApiServer() {
           returnPolicy: body.returnPolicy?.trim() || '7-day exchange for unused items with receipt',
         };
         sellers.push(seller);
+        applySellerProfileFields(seller, body);
 
         const pinSalt = crypto.randomBytes(16).toString('hex');
         const pinHash = hashSellerPin(pin, pinSalt);
@@ -701,6 +806,124 @@ export function createApiServer() {
         });
       }
 
+      // Seller In-App Storefront (Complete Shop Details + Products, Services, Categories, Reels, Reviews, Stats & Follow State)
+      const storefrontMatch = path.match(/^\/api\/v1\/sellers\/([^/]+)\/storefront$/);
+      if (req.method === 'GET' && storefrontMatch) {
+        const sellerId = storefrontMatch[1];
+        const seller = sellers.find((s) => s.id === sellerId);
+        if (!seller) return json(res, 404, { error: 'Seller shop not found' });
+
+        const followerKey = (url.searchParams.get('followerKey') ?? '').trim();
+        const shopListings = listings.filter((l) => l.sellerId === seller.id && l.status === 'active');
+        const products = shopListings.filter((l) => (l.vertical ?? 'product') !== 'service');
+        const services = shopListings.filter((l) => l.vertical === 'service');
+
+        // Build dynamic category breakdown from the shop's own active listings
+        const catCounts = new Map<string, number>();
+        for (const item of shopListings) {
+          const cid = item.categoryId || 'general';
+          catCounts.set(cid, (catCounts.get(cid) ?? 0) + 1);
+        }
+        const categories = Array.from(catCounts.entries())
+          .map(([id, count]) => ({ id, count }))
+          .sort((a, b) => b.count - a.count);
+
+        const featuredProducts = [...products]
+          .sort((a, b) => {
+            const sa = (a.isSponsored ? 100 : 0) + (a.trendingScore ?? 0) + (a.imageUrls.length > 0 ? 10 : 0);
+            const sb = (b.isSponsored ? 100 : 0) + (b.trendingScore ?? 0) + (b.imageUrls.length > 0 ? 10 : 0);
+            return sb - sa;
+          })
+          .slice(0, 6);
+
+        const reviews = providerReviews
+          .filter((r) => r.sellerId === seller.id)
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+        const followers = shopFollows.filter((f) => f.sellerId === seller.id);
+        const isFollowing = followerKey ? followers.some((f) => f.followerKey === followerKey) : false;
+
+        const completedOrdersCount = orders.filter(
+          (o) => o.sellerId === seller.id && (o.fulfillmentStatus === 'completed' || o.status === 'delivered'),
+        ).length;
+
+        const shopReels = instagramMediaItems
+          .filter((m) => m.sellerId === seller.id && (m.thumbnailUrl || m.mediaUrl))
+          .slice(0, 12);
+
+        const enrichedSeller: SellerProfile = {
+          ...seller,
+          reviewsCount: reviews.length,
+          itafuteFollowersCount: followers.length,
+        };
+
+        return json(res, 200, {
+          seller: enrichedSeller,
+          products,
+          services,
+          featuredProducts,
+          categories,
+          reviews,
+          reels: shopReels,
+          isFollowing,
+          totalListings: shopListings.length,
+          stats: {
+            totalProducts: products.length,
+            totalServices: services.length,
+            totalOrdersCompleted: completedOrdersCount,
+            followersCount: followers.length,
+            reviewsCount: reviews.length,
+            ratingAvg: seller.ratingAvg,
+            categoriesCount: categories.length,
+          },
+        });
+      }
+
+      // Toggle Follow / Unfollow a Seller Shop on ITAFUTE
+      const shopFollowMatch = path.match(/^\/api\/v1\/sellers\/([^/]+)\/follow$/);
+      if (req.method === 'POST' && shopFollowMatch) {
+        const sellerId = shopFollowMatch[1];
+        const seller = sellers.find((s) => s.id === sellerId);
+        if (!seller) return json(res, 404, { error: 'Seller shop not found' });
+
+        const body = await readBody<{ followerKey?: string; followerName?: string }>(req);
+        const followerKey = body.followerKey?.trim() || 'guest-default';
+        const followerName = body.followerName?.trim() || undefined;
+
+        const existingIdx = shopFollows.findIndex(
+          (f) => f.sellerId === seller.id && f.followerKey === followerKey,
+        );
+        let following = false;
+        if (existingIdx >= 0) {
+          shopFollows.splice(existingIdx, 1);
+          following = false;
+        } else {
+          const follow: ShopFollow = {
+            id: `sflw-${Date.now().toString(36)}-${shopFollows.length + 1}`,
+            sellerId: seller.id,
+            followerKey,
+            followerName,
+            createdAt: new Date().toISOString(),
+          };
+          shopFollows.push(follow);
+          following = true;
+          notifyRecipient({
+            recipientRole: 'seller',
+            recipientId: seller.id,
+            recipientPhone: seller.whatsappNumber,
+            type: 'order_update',
+            title: 'New Shop Follower',
+            body: `${followerName || 'An ITAFUTE shopper'} started following ${seller.shopName}.`,
+            entityId: seller.id,
+          });
+        }
+
+        const followersCount = shopFollows.filter((f) => f.sellerId === seller.id).length;
+        seller.itafuteFollowersCount = followersCount;
+        saveStore();
+        return json(res, 200, { following, followersCount });
+      }
+
       // List Registered Sellers (excludes external auto-indexed web stores; supports ?status=pending|verified|suspended)
       if (req.method === 'GET' && path === '/api/v1/sellers') {
         const statusFilter = url.searchParams.get('status')?.trim().toLowerCase();
@@ -722,6 +945,7 @@ export function createApiServer() {
           shopName: body.shopName.trim(),
           slug: body.shopName.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-'),
           businessType: body.businessType === 'service' ? 'service' : 'product',
+          region: body.region?.trim() || body.district.trim(),
           district: body.district.trim(),
           ward: body.ward?.trim(),
           instagramHandle: body.instagramHandle?.trim(),
@@ -731,11 +955,12 @@ export function createApiServer() {
           returnPolicy: body.returnPolicy?.trim(),
         };
         sellers.push(created);
+        applySellerProfileFields(created, body);
         recordAudit(created.id, 'REGISTER_SELLER', 'seller', created.id);
         return json(res, 201, { seller: created });
       }
 
-      // Update Seller Profile (shopName, district, ward, whatsappNumber, instagramHandle, returnPolicy)
+      // Update Seller / Service Provider Profile
       if (req.method === 'PATCH' && /^\/api\/v1\/sellers\/[^/]+$/.test(path)) {
         const sellerId = path.split('/')[4];
         const seller = sellers.find((s) => s.id === sellerId);
@@ -755,6 +980,7 @@ export function createApiServer() {
         if (body.businessType === 'product' || body.businessType === 'service') {
           seller.businessType = body.businessType;
         }
+        applySellerProfileFields(seller, body);
         recordAudit(seller.id, 'UPDATE_SELLER_PROFILE', 'seller', seller.id);
         return json(res, 200, { seller });
       }
@@ -1032,11 +1258,29 @@ export function createApiServer() {
         }
         const videosAndReels = Array.from(videoMap.values()).slice(0, 12);
 
-        // 2. New from Connected Shops (STRICT: only real ITAFUTE-connected / registered shops — never external indexed online stores)
-        const newFromConnectedShops = [...activeItems]
+        // 2. Build ranked candidate pools (STRICT: registered ITAFUTE sellers only)
+        const nonSponsored = activeItems.filter((i) => !i.listing.isSponsored);
+
+        // Allocate sponsored items first and mark them as used so they never repeat in organic shelves
+        const usedIds = new Set<string>();
+        const sponsoredProducts = activeItems
+          .filter((i) => Boolean(i.listing.isSponsored))
+          .map((i) => {
+            usedIds.add(i.listing.id);
+            return {
+              ...i,
+              listing: {
+                ...i.listing,
+                isSponsored: true,
+                sponsorLabel: i.listing.sponsorLabel || 'Sponsored',
+              },
+            };
+          })
+          .slice(0, 6);
+
+        const newCandidates = [...nonSponsored]
           .filter(
             (i) =>
-              !i.listing.isSponsored &&
               !i.seller.id.startsWith('idx-') &&
               (connectedSellerIds.has(i.seller.id) ||
                 i.listing.source === 'instagram' ||
@@ -1049,19 +1293,24 @@ export function createApiServer() {
             const ta = a.listing.publishedAt ? Date.parse(a.listing.publishedAt) : 0;
             const tb = b.listing.publishedAt ? Date.parse(b.listing.publishedAt) : 0;
             return tb - ta;
-          })
-          .slice(0, 10);
+          });
 
-        // 3. Trending Products (diversified across shops & categories — never 1 shop repeated)
-        const nonSponsored = activeItems.filter((i) => !i.listing.isSponsored);
-        const trendingProducts = rankAndDiversifyFeed(nonSponsored, {
+        const trendingCandidates = rankAndDiversifyFeed(nonSponsored, {
           district: district || undefined,
           maxPerShop: 2,
-          limit: 12,
+          limit: nonSponsored.length || 12,
         });
 
-        // 4. Category Spotlights (Fashion, Beauty, Electronics, Home — diversified across shops)
-        const byCat = (cats: string[]) =>
+        const personalizedCandidates = rankAndDiversifyFeed(nonSponsored, {
+          district: district || undefined,
+          recentCategories,
+          recentQueries,
+          recentBrands,
+          maxPerShop: 2,
+          limit: nonSponsored.length || 12,
+        });
+
+        const byCatCandidates = (cats: string[]) =>
           rankAndDiversifyFeed(
             nonSponsored.filter((i) => cats.includes(i.listing.categoryId.toLowerCase())),
             {
@@ -1069,39 +1318,54 @@ export function createApiServer() {
               recentQueries,
               recentBrands,
               maxPerShop: 2,
-              limit: 10,
+              limit: nonSponsored.length || 10,
             },
           );
 
+        const newFromConnectedShops: DiscoveryListingItem[] = [];
+        const trendingProducts: DiscoveryListingItem[] = [];
+        const personalizedForYou: DiscoveryListingItem[] = [];
         const categorySpotlights = {
-          fashion: byCat(['fashion', 'bags', 'shoes']),
-          beauty: byCat(['beauty']),
-          electronics: byCat(['electronics']),
-          home: byCat(['home']),
+          fashion: [] as DiscoveryListingItem[],
+          beauty: [] as DiscoveryListingItem[],
+          electronics: [] as DiscoveryListingItem[],
+          home: [] as DiscoveryListingItem[],
         };
 
-        // 5. Personalised Recommendations (tailored to user's taste + multi-shop/category variety)
-        const personalizedForYou = rankAndDiversifyFeed(nonSponsored, {
-          district: district || undefined,
-          recentCategories,
-          recentQueries,
-          recentBrands,
-          maxPerShop: 2,
-          limit: 12,
-        });
+        // Round-robin disjoint allocator: guarantees ZERO product repeats across
+        // New, Trending, Category Spotlights (Fashion/Beauty/Electronics/Home), and Recommended For You
+        const buckets: Array<{
+          candidates: DiscoveryListingItem[];
+          out: DiscoveryListingItem[];
+          cap: number;
+          cursor: number;
+        }> = [
+            { candidates: byCatCandidates(['beauty']), out: categorySpotlights.beauty, cap: 8, cursor: 0 },
+            { candidates: byCatCandidates(['fashion', 'bags', 'shoes']), out: categorySpotlights.fashion, cap: 8, cursor: 0 },
+            { candidates: byCatCandidates(['electronics']), out: categorySpotlights.electronics, cap: 8, cursor: 0 },
+            { candidates: byCatCandidates(['home']), out: categorySpotlights.home, cap: 8, cursor: 0 },
+            { candidates: trendingCandidates, out: trendingProducts, cap: 8, cursor: 0 },
+            { candidates: personalizedCandidates, out: personalizedForYou, cap: 8, cursor: 0 },
+            { candidates: newCandidates, out: newFromConnectedShops, cap: 8, cursor: 0 },
+          ];
 
-        // 6. Sponsored Products (always explicitly flagged & labelled)
-        const sponsoredProducts = activeItems
-          .filter((i) => Boolean(i.listing.isSponsored))
-          .map((i) => ({
-            ...i,
-            listing: {
-              ...i.listing,
-              isSponsored: true,
-              sponsorLabel: i.listing.sponsorLabel || 'Sponsored',
-            },
-          }))
-          .slice(0, 6);
+        let placed = true;
+        while (placed) {
+          placed = false;
+          for (const bucket of buckets) {
+            if (bucket.out.length >= bucket.cap) continue;
+            while (bucket.cursor < bucket.candidates.length) {
+              const cand = bucket.candidates[bucket.cursor];
+              bucket.cursor += 1;
+              if (!usedIds.has(cand.listing.id)) {
+                usedIds.add(cand.listing.id);
+                bucket.out.push(cand);
+                placed = true;
+                break;
+              }
+            }
+          }
+        }
 
         const payload: DiscoveryFeedResponse = {
           videosAndReels,
@@ -1640,15 +1904,106 @@ export function createApiServer() {
         return json(res, 200, { indexer: status });
       }
 
-      // Phase 2 Payment Adapter Status
+      // Phase 2: Payment Adapter Status (AzamPay / Selcom Sandbox Ready)
       if (req.method === 'GET' && path === '/api/v1/payments/status') {
         return json(res, 200, {
           phase: 2,
           configured: true,
           provider: paymentGateway.providerName,
           methods: ['mpesa', 'tigopesa', 'airtel_money', 'card'],
-          message: `${paymentGateway.providerName} active for M-Pesa, Tigo Pesa, Airtel Money, and Card checkout.`,
+          message: `${paymentGateway.providerName} active for M-Pesa, Tigo Pesa, Airtel Money, and Card payments.`,
         });
+      }
+
+      // Persistent Following List (Followed Creators & Followed Shops for a viewer/customer)
+      if (req.method === 'GET' && path === '/api/v1/following') {
+        const followerKey = url.searchParams.get('followerKey')?.trim();
+        const customerId = url.searchParams.get('customerId')?.trim();
+        const keys = new Set<string>();
+        if (followerKey) keys.add(followerKey);
+        if (customerId) keys.add(customerId);
+
+        if (keys.size === 0) {
+          return json(res, 200, { creators: [], shops: [], creatorIds: [], shopIds: [] });
+        }
+
+        const creatorIdSet = new Set(
+          creatorFollows.filter((f) => keys.has(f.followerKey)).map((f) => f.creatorId),
+        );
+        const shopIdSet = new Set(
+          shopFollows.filter((f) => keys.has(f.followerKey)).map((f) => f.sellerId),
+        );
+
+        const followedCreators = creators.filter(
+          (c) => creatorIdSet.has(c.id) && c.verificationStatus !== 'suspended',
+        );
+        const followedShops = sellers.filter(
+          (s) => shopIdSet.has(s.id) && s.verificationStatus !== 'suspended',
+        );
+
+        return json(res, 200, {
+          creators: followedCreators,
+          shops: followedShops,
+          creatorIds: Array.from(creatorIdSet),
+          shopIds: Array.from(shopIdSet),
+        });
+      }
+
+      // Merge Guest Follows into Signed-In Customer Account without duplicates
+      if (req.method === 'POST' && path === '/api/v1/following/sync') {
+        const body = await readBody<{
+          guestFollowerKey?: string;
+          customerId?: string;
+          customerName?: string;
+        }>(req);
+        const guestKey = String(body.guestFollowerKey ?? '').trim();
+        const custKey = String(body.customerId ?? '').trim();
+        if (!guestKey || !custKey || guestKey === custKey) {
+          return json(res, 200, { migratedCreators: 0, migratedShops: 0 });
+        }
+
+        let migratedCreators = 0;
+        for (let i = creatorFollows.length - 1; i >= 0; i -= 1) {
+          const f = creatorFollows[i];
+          if (f.followerKey !== guestKey) continue;
+          const alreadyExists = creatorFollows.some(
+            (other) => other.creatorId === f.creatorId && other.followerKey === custKey,
+          );
+          if (alreadyExists) {
+            creatorFollows.splice(i, 1);
+          } else {
+            f.followerKey = custKey;
+            if (body.customerName?.trim()) f.followerName = body.customerName.trim();
+            migratedCreators += 1;
+          }
+          const crt = creators.find((c) => c.id === f.creatorId);
+          if (crt) {
+            crt.itafuteFollowersCount = creatorFollows.filter((x) => x.creatorId === crt.id).length;
+          }
+        }
+
+        let migratedShops = 0;
+        for (let i = shopFollows.length - 1; i >= 0; i -= 1) {
+          const f = shopFollows[i];
+          if (f.followerKey !== guestKey) continue;
+          const alreadyExists = shopFollows.some(
+            (other) => other.sellerId === f.sellerId && other.followerKey === custKey,
+          );
+          if (alreadyExists) {
+            shopFollows.splice(i, 1);
+          } else {
+            f.followerKey = custKey;
+            if (body.customerName?.trim()) f.followerName = body.customerName.trim();
+            migratedShops += 1;
+          }
+          const sel = sellers.find((s) => s.id === f.sellerId);
+          if (sel) {
+            sel.itafuteFollowersCount = shopFollows.filter((x) => x.sellerId === sel.id).length;
+          }
+        }
+
+        saveStore();
+        return json(res, 200, { migratedCreators, migratedShops });
       }
 
       // Phase 2: Verified Online ITAFUTE Boda Riders
@@ -1660,6 +2015,7 @@ export function createApiServer() {
 
       // Phase 2: List Orders (newest first; supports ?customerId=...&customerPhone=...&sellerId=...)
       if (req.method === 'GET' && path === '/api/v1/orders') {
+        reconcileOrdersAndReminders();
         const custId = url.searchParams.get('customerId')?.trim();
         const custPhoneKey = normalizePhoneKey(url.searchParams.get('customerPhone') ?? undefined);
         const selId = url.searchParams.get('sellerId')?.trim();
@@ -1678,6 +2034,7 @@ export function createApiServer() {
 
       // Phase 2: Get Single Order
       if (req.method === 'GET' && /^\/api\/v1\/orders\/[^/]+$/.test(path)) {
+        reconcileOrdersAndReminders();
         const orderId = path.split('/')[4];
         const order = orders.find((o) => o.id === orderId);
         if (!order) return json(res, 404, { error: 'Order not found' });
@@ -1694,6 +2051,9 @@ export function createApiServer() {
           customerPhone: string;
           deliveryAddress: string;
           deliveryDistrict: string;
+          deliveryMethod?: OrderDeliveryMethod;
+          deliverySchedulePreset?: DeliverySchedulePreset;
+          requestedDeliveryDate?: string;
           paymentMethod: PaymentMethod;
         }>(req);
 
@@ -1708,8 +2068,12 @@ export function createApiServer() {
           return json(res, 400, { error: 'Insufficient stock available' });
         }
 
+        const deliveryMethod: OrderDeliveryMethod =
+          body.deliveryMethod === 'bus_upcountry' || body.deliveryMethod === 'shop_pickup'
+            ? body.deliveryMethod
+            : 'boda';
         const itemPriceTzs = listing.basePriceTzs * quantity;
-        const deliveryFeeTzs = listing.deliveryFeeTzs ?? 0;
+        const deliveryFeeTzs = deliveryMethod === 'shop_pickup' ? 0 : (listing.deliveryFeeTzs ?? 0);
         const totalTzs = itemPriceTzs + deliveryFeeTzs;
         const orderId = `ord-${1001 + orders.length}`;
 
@@ -1724,6 +2088,11 @@ export function createApiServer() {
           return json(res, 400, { error: 'Invalid payment phone number or amount' });
         }
 
+        const schedule = resolveRequestedDeliverySchedule(
+          body.deliverySchedulePreset,
+          body.requestedDeliveryDate,
+        );
+
         listing.stockQty -= quantity;
         const now = new Date().toISOString();
         const order: Order = {
@@ -1736,16 +2105,22 @@ export function createApiServer() {
           customerId: body.customerId?.trim() || undefined,
           customerName: body.customerName?.trim() || undefined,
           customerPhone: body.customerPhone.trim(),
-          deliveryAddress: body.deliveryAddress.trim() || `${body.deliveryDistrict}, Dar es Salaam`,
+          deliveryAddress: body.deliveryAddress.trim() || `${body.deliveryDistrict}, Tanzania`,
           deliveryDistrict: body.deliveryDistrict || seller.district,
+          deliveryMethod,
+          deliverySchedulePreset: schedule.preset,
+          requestedDeliveryDate: schedule.requestedDeliveryDate,
+          requestedDeliveryLabel: schedule.requestedDeliveryLabel,
           quantity,
           itemPriceTzs,
           deliveryFeeTzs,
           totalTzs,
           paymentMethod: body.paymentMethod ?? 'mpesa',
           paymentStatus: 'pending',
+          payoutStatus: 'awaiting_payment',
           providerRef: payment.providerRef,
           status: 'pending_payment',
+          fulfillmentStatus: 'new_order',
           createdAt: now,
           updatedAt: now,
         };
@@ -1759,18 +2134,249 @@ export function createApiServer() {
           recipientPhone: seller.whatsappNumber,
           type: 'order_update',
           title: `New Order ${order.id.toUpperCase()}`,
-          body: `${order.listingTitle} × ${order.quantity} (TZS ${order.totalTzs.toLocaleString('en-US')}) — awaiting payment confirmation.`,
+          body: `${order.listingTitle} × ${order.quantity} (TZS ${order.totalTzs.toLocaleString('en-US')}) · Delivery: ${schedule.requestedDeliveryLabel} (${deliveryMethod === 'bus_upcountry' ? 'Upcountry Bus' : deliveryMethod === 'shop_pickup' ? 'Store Pickup' : 'Boda Boda'}).`,
           entityId: order.id,
         });
 
         return json(res, 201, { order, payment });
       }
 
-      // Phase 2: Confirm Payment & Auto-Dispatch ITAFUTE Boda Rider
+      // Multi-Item Cart Checkout (Consolidated per Shop with Single Delivery Fee per Shop)
+      if (req.method === 'POST' && path === '/api/v1/orders/cart') {
+        const body = await readBody<{
+          items?: Array<{ listingId: string; quantity?: number }>;
+          customerId?: string;
+          customerName?: string;
+          customerPhone: string;
+          deliveryAddress: string;
+          deliveryDistrict: string;
+          deliveryMethod?: OrderDeliveryMethod;
+          deliverySchedulePreset?: DeliverySchedulePreset;
+          requestedDeliveryDate?: string;
+          paymentMethod: PaymentMethod;
+        }>(req);
+
+        const rawItems = Array.isArray(body.items) ? body.items : [];
+        if (rawItems.length === 0) {
+          return json(res, 400, { error: 'Your cart is empty.' });
+        }
+
+        // Merge duplicate listingIds in payload
+        const qtyByListing = new Map<string, number>();
+        for (const entry of rawItems) {
+          const lid = String(entry?.listingId ?? '').trim();
+          if (!lid) continue;
+          const q = Math.max(1, Math.min(20, Math.floor(Number(entry.quantity ?? 1))));
+          qtyByListing.set(lid, Math.min(20, (qtyByListing.get(lid) ?? 0) + q));
+        }
+        if (qtyByListing.size === 0) {
+          return json(res, 400, { error: 'No valid products in cart.' });
+        }
+
+        // Atomic upfront validation before deducting any stock
+        const groupedBySeller = new Map<
+          string,
+          { seller: SellerProfile; entries: Array<{ listing: ProductListing; quantity: number }> }
+        >();
+
+        for (const [lid, qty] of qtyByListing.entries()) {
+          const listing = listings.find((l) => l.id === lid && l.status === 'active');
+          if (!listing) {
+            return json(res, 404, { error: `Product ${lid} is no longer available.` });
+          }
+          if (listing.vertical === 'service') {
+            return json(res, 400, { error: `"${listing.title}" is a service and must be booked directly.` });
+          }
+          if (listing.stockQty < qty) {
+            return json(res, 400, {
+              error: `Insufficient stock for "${listing.title}" (${listing.stockQty} available).`,
+            });
+          }
+          const seller = sellers.find((s) => s.id === listing.sellerId);
+          if (!seller) {
+            return json(res, 404, { error: `Shop for "${listing.title}" was not found.` });
+          }
+          const group = groupedBySeller.get(seller.id) ?? { seller, entries: [] };
+          group.entries.push({ listing, quantity: qty });
+          groupedBySeller.set(seller.id, group);
+        }
+
+        const deliveryMethod: OrderDeliveryMethod =
+          body.deliveryMethod === 'bus_upcountry' || body.deliveryMethod === 'shop_pickup'
+            ? body.deliveryMethod
+            : 'boda';
+        const schedule = resolveRequestedDeliverySchedule(
+          body.deliverySchedulePreset,
+          body.requestedDeliveryDate,
+        );
+
+        // Compute total across all shop orders and validate payment initiation upfront
+        let grandTotalTzs = 0;
+        const preparedGroups: Array<{
+          seller: SellerProfile;
+          entries: Array<{ listing: ProductListing; quantity: number }>;
+          lineItems: OrderLineItem[];
+          totalUnits: number;
+          itemPriceTzs: number;
+          deliveryFeeTzs: number;
+          totalTzs: number;
+        }> = [];
+
+        for (const group of groupedBySeller.values()) {
+          const lineItems: OrderLineItem[] = group.entries.map(({ listing, quantity }) => {
+            const unitPriceTzs = listing.discountPriceTzs ?? listing.basePriceTzs;
+            return {
+              listingId: listing.id,
+              title: listing.title,
+              quantity,
+              unitPriceTzs,
+              lineTotalTzs: unitPriceTzs * quantity,
+              imageUrl: listing.imageUrls?.[0],
+            };
+          });
+          const totalUnits = lineItems.reduce((sum, li) => sum + li.quantity, 0);
+          const itemPriceTzs = lineItems.reduce((sum, li) => sum + li.lineTotalTzs, 0);
+          const deliveryFeeTzs =
+            deliveryMethod === 'shop_pickup'
+              ? 0
+              : Math.max(0, ...group.entries.map((e) => e.listing.deliveryFeeTzs ?? 0));
+          const totalTzs = itemPriceTzs + deliveryFeeTzs;
+          grandTotalTzs += totalTzs;
+          preparedGroups.push({
+            seller: group.seller,
+            entries: group.entries,
+            lineItems,
+            totalUnits,
+            itemPriceTzs,
+            deliveryFeeTzs,
+            totalTzs,
+          });
+        }
+
+        const firstOrderId = `ord-${1001 + orders.length}`;
+        const batchPayment = await paymentGateway.initiatePayment({
+          orderId: firstOrderId,
+          amountTzs: grandTotalTzs,
+          customerPhone: body.customerPhone ?? '',
+          method: body.paymentMethod ?? 'mpesa',
+        });
+
+        if (batchPayment.status === 'failed') {
+          return json(res, 400, { error: 'Invalid payment phone number or amount' });
+        }
+
+        const now = new Date().toISOString();
+        const createdOrders: Order[] = [];
+
+        for (const grp of preparedGroups) {
+          for (const { listing, quantity } of grp.entries) {
+            listing.stockQty -= quantity;
+            if (listing.stockQty <= 0) {
+              listing.stockQty = 0;
+            }
+          }
+
+          const orderId = `ord-${1001 + orders.length}`;
+          const firstItem = grp.lineItems[0];
+          const extraItemsCount = grp.lineItems.length - 1;
+          const summaryTitle =
+            extraItemsCount > 0
+              ? `${firstItem.title} + ${extraItemsCount} more`
+              : firstItem.title;
+
+          const order: Order = {
+            id: orderId,
+            listingId: firstItem.listingId,
+            listingTitle: summaryTitle,
+            items: grp.lineItems,
+            sellerId: grp.seller.id,
+            sellerName: grp.seller.shopName,
+            sellerDistrict: grp.seller.district,
+            customerId: body.customerId?.trim() || undefined,
+            customerName: body.customerName?.trim() || undefined,
+            customerPhone: body.customerPhone.trim(),
+            deliveryAddress: body.deliveryAddress.trim() || `${body.deliveryDistrict}, Tanzania`,
+            deliveryDistrict: body.deliveryDistrict || grp.seller.district,
+            deliveryMethod,
+            deliverySchedulePreset: schedule.preset,
+            requestedDeliveryDate: schedule.requestedDeliveryDate,
+            requestedDeliveryLabel: schedule.requestedDeliveryLabel,
+            quantity: grp.totalUnits,
+            itemPriceTzs: grp.itemPriceTzs,
+            deliveryFeeTzs: grp.deliveryFeeTzs,
+            totalTzs: grp.totalTzs,
+            paymentMethod: body.paymentMethod ?? 'mpesa',
+            paymentStatus: 'pending',
+            payoutStatus: 'awaiting_payment',
+            providerRef: batchPayment.providerRef,
+            status: 'pending_payment',
+            fulfillmentStatus: 'new_order',
+            createdAt: now,
+            updatedAt: now,
+          };
+
+          orders.push(order);
+          createdOrders.push(order);
+          recordAudit(order.customerId ?? 'cust-1', 'CREATE_CART_ORDER', 'order', order.id);
+
+          notifyRecipient({
+            recipientRole: 'seller',
+            recipientId: grp.seller.id,
+            recipientPhone: grp.seller.whatsappNumber,
+            type: 'order_update',
+            title: `New Order ${order.id.toUpperCase()}`,
+            body: `${order.listingTitle} (${grp.totalUnits} pcs · TZS ${order.totalTzs.toLocaleString('en-US')}) · Delivery: ${schedule.requestedDeliveryLabel}.`,
+            entityId: order.id,
+          });
+        }
+
+        return json(res, 201, {
+          orders: createdOrders,
+          grandTotalTzs,
+          payment: batchPayment,
+        });
+      }
+
+      // Confirm Payment for Multiple Cart Orders in One Tap
+      if (req.method === 'POST' && path === '/api/v1/orders/pay-batch') {
+        const body = await readBody<{ orderIds?: string[] }>(req);
+        const ids = Array.isArray(body.orderIds) ? body.orderIds : [];
+        if (ids.length === 0) {
+          return json(res, 400, { error: 'orderIds array is required' });
+        }
+
+        const confirmed: Order[] = [];
+        for (const id of ids) {
+          const order = orders.find((o) => o.id === id);
+          if (!order) continue;
+          if (order.paymentStatus !== 'paid') {
+            const webhookPayload = JSON.stringify({
+              orderId: order.id,
+              providerRef: order.providerRef,
+              status: 'paid',
+            });
+            const signature = paymentGateway.signWebhookPayload(webhookPayload);
+            if (!paymentGateway.verifyWebhookSignature(webhookPayload, signature)) {
+              return json(res, 400, { error: 'Webhook verification failed' });
+            }
+            settleOrderPaid(order);
+            recordAudit('payment-gateway', 'CONFIRM_PAYMENT_AND_DISPATCH', 'order', order.id);
+          }
+          confirmed.push(order);
+        }
+
+        return json(res, 200, { orders: confirmed });
+      }
+
+      // Phase 2: Confirm Payment & Safeguard Funds in Protected Escrow
       if (req.method === 'POST' && /^\/api\/v1\/orders\/[^/]+\/pay$/.test(path)) {
         const orderId = path.split('/')[4];
         const order = orders.find((o) => o.id === orderId);
         if (!order) return json(res, 404, { error: 'Order not found' });
+
+        if (order.paymentStatus === 'paid') {
+          return json(res, 200, { order });
+        }
 
         const webhookPayload = JSON.stringify({ orderId: order.id, providerRef: order.providerRef, status: 'paid' });
         const signature = paymentGateway.signWebhookPayload(webhookPayload);
@@ -1778,40 +2384,8 @@ export function createApiServer() {
           return json(res, 400, { error: 'Webhook verification failed' });
         }
 
-        order.paymentStatus = 'paid';
-        const matchedRider =
-          riders.find((r) => r.isOnline && r.verificationStatus === 'verified' && r.district === order.sellerDistrict) ??
-          riders.find((r) => r.isOnline && r.verificationStatus === 'verified');
-
-        if (matchedRider) {
-          order.rider = matchedRider;
-          order.etaMinutes = order.sellerDistrict === order.deliveryDistrict ? 35 : 55;
-          order.status = 'rider_assigned';
-        } else {
-          order.status = 'paid';
-        }
-        order.updatedAt = new Date().toISOString();
+        settleOrderPaid(order);
         recordAudit('payment-gateway', 'CONFIRM_PAYMENT_AND_DISPATCH', 'order', order.id);
-
-        notifyRecipient({
-          recipientRole: 'seller',
-          recipientId: order.sellerId,
-          type: 'order_update',
-          title: `Payment Confirmed: ${order.id.toUpperCase()}`,
-          body: `TZS ${order.totalTzs.toLocaleString('en-US')} paid for ${order.listingTitle}.${order.rider ? ` Rider ${order.rider.fullName} (${order.rider.plateNumber}) assigned.` : ''}`,
-          entityId: order.id,
-        });
-        notifyRecipient({
-          recipientRole: 'customer',
-          recipientId: order.customerId || '',
-          recipientPhone: order.customerPhone,
-          type: 'order_update',
-          title: `Order Paid & Dispatched (${order.id.toUpperCase()})`,
-          body: order.rider
-            ? `ITAFUTE Boda ${order.rider.fullName} (${order.rider.plateNumber}) is assigned — ETA ~${order.etaMinutes} mins.`
-            : `Your payment of TZS ${order.totalTzs.toLocaleString('en-US')} is confirmed.`,
-          entityId: order.id,
-        });
 
         return json(res, 200, { order });
       }
@@ -1822,14 +2396,21 @@ export function createApiServer() {
         const order = orders.find((o) => o.id === orderId);
         if (!order) return json(res, 404, { error: 'Order not found' });
 
-        if (order.status === 'rider_assigned') {
+        const now = new Date().toISOString();
+        if (order.status === 'rider_assigned' || order.fulfillmentStatus === 'ready_for_pickup') {
           order.status = 'picked_up';
+          order.fulfillmentStatus = 'dispatched';
+          order.riderCollectedAt = order.riderCollectedAt ?? now;
           order.etaMinutes = 18;
-        } else if (order.status === 'picked_up') {
+        } else if (order.status === 'picked_up' || order.fulfillmentStatus === 'dispatched') {
           order.status = 'delivered';
+          order.fulfillmentStatus = 'delivered';
+          order.riderDeliveredAt = order.riderDeliveredAt ?? now;
+          order.deliveredAt = order.deliveredAt ?? now;
+          order.autoCompleteEligibleAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
           order.etaMinutes = 0;
         }
-        order.updatedAt = new Date().toISOString();
+        order.updatedAt = now;
         recordAudit(order.rider?.id ?? 'rider', `ORDER_${order.status.toUpperCase()}`, 'order', order.id);
 
         notifyRecipient({
@@ -2191,18 +2772,17 @@ export function createApiServer() {
           return json(res, 400, { error: 'Wait for provider to confirm service rate before paying.' });
         }
 
-        const method = body.paymentMethod ?? 'mpesa';
         const payment = await paymentGateway.initiatePayment({
           orderId: booking.id,
           amountTzs: amount,
           customerPhone: body.customerPhone?.trim() || booking.customerPhone,
-          method,
+          method: body.paymentMethod ?? 'mpesa',
         });
         if (payment.status === 'failed') {
           return json(res, 400, { error: 'Invalid payment phone number.' });
         }
 
-        booking.paymentMethod = method;
+        booking.paymentMethod = body.paymentMethod ?? 'mpesa';
         booking.paymentStatus = 'paid';
         booking.providerRef = payment.providerRef;
         if (booking.status === 'pending') booking.status = 'confirmed';

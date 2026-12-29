@@ -7,18 +7,152 @@ export type SellerBusinessType = 'product' | 'service';
 export type ServicePricingModel = 'fixed' | 'starting_from' | 'hourly' | 'daily';
 export type ServiceLocationMode = 'in_studio' | 'mobile_home' | 'online';
 
+export interface ShopWorker {
+  id: string;
+  name: string;
+  phone?: string;
+  roleLabel?: string;
+}
+
+export type SellerCoverageScope = 'ward' | 'district' | 'region' | 'nationwide';
+export type SellerWorkLocationType = 'fixed_location' | 'travels_to_customer' | 'both';
+
 export interface SellerProfile {
   id: string;
   shopName: string;
   slug: string;
   businessType?: SellerBusinessType;
-  district: string;
-  ward?: string;
+  region?: string; // e.g. Dar es Salaam
+  district: string; // Region or District (kept backwards-compatible)
+  districtName?: string; // Specific municipal district e.g. Kinondoni, Ilala, Arusha CC
+  ward?: string; // Ward or neighbourhood e.g. Kawe, Mikocheni, Kariakoo
+  areasCovered?: string[]; // e.g. ["Kawe", "Mikocheni", "Mbezi Beach"]
+  coverageScope?: SellerCoverageScope;
+  workLocationType?: SellerWorkLocationType;
+  mainCategoryIds?: string[];
+  professionIds?: string[]; // Multiple professions under one account
+  additionalServices?: string[];
+  avatarUrl?: string; // Profile photo or business logo
+  coverImageUrl?: string; // Wide storefront cover photo
+  bio?: string; // Description of services & experience
+  phone?: string;
   instagramHandle?: string;
   whatsappNumber: string;
+  startingPriceTzs?: number;
+  availabilityStatus?: 'available' | 'busy';
+  availabilityHours?: string;
+  portfolioImageUrls?: string[];
   verificationStatus: VerificationStatus;
+  credentialLicenseNumber?: string; // Regulated healthcare / professional license #
+  credentialVerified?: boolean;
   ratingAvg: number;
+  reviewsCount?: number;
+  itafuteFollowersCount?: number;
   returnPolicy?: string;
+  workers?: ShopWorker[];
+}
+
+export interface ShopFollow {
+  id: string;
+  sellerId: string;
+  followerKey: string;
+  followerName?: string;
+  createdAt: string;
+}
+
+// ---------------------------------------------------------------------------
+// ITAFUTE SERVICES & PROFESSIONALS DYNAMIC DIRECTORY
+// ---------------------------------------------------------------------------
+
+export interface ServiceMainCategory {
+  id: string;
+  code: string; // e.g. "A", "B", ... "M"
+  nameEn: string;
+  nameSw: string;
+  iconName?: string;
+  requiresCredentialVerification?: boolean;
+  sortOrder: number;
+  isActive: boolean;
+}
+
+export interface ServiceProfession {
+  id: string;
+  mainCategoryId: string;
+  nameEn: string;
+  nameSw: string;
+  aliases: string[]; // English, Swahili & common Tanzanian names (e.g. "fundi rangi", "mchoraji nyumba")
+  keywords: string[];
+  problemPhrases: string[]; // e.g. "iphone screen broken", "sink is leaking"
+  requiresCredentialVerification?: boolean;
+  isActive: boolean;
+}
+
+export interface ProblemToProfessionRule {
+  id: string;
+  problemPattern: string; // Searchable symptom/problem keywords or phrase
+  exampleEn: string;
+  exampleSw: string;
+  mainCategoryId: string;
+  professionIds: string[];
+}
+
+export type ProfessionRequestStatus =
+  | 'pending'
+  | 'approved'
+  | 'linked_existing'
+  | 'rejected';
+
+export interface NewProfessionRequest {
+  id: string;
+  sellerId?: string;
+  requesterName?: string;
+  requesterPhone?: string;
+  professionName: string;
+  description: string;
+  suggestedMainCategoryId: string;
+  status: ProfessionRequestStatus;
+  approvedProfessionId?: string;
+  linkedProfessionId?: string;
+  adminNotes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProviderReview {
+  id: string;
+  sellerId: string;
+  customerName: string;
+  customerPhone?: string;
+  rating: number; // 1..5
+  comment: string;
+  createdAt: string;
+}
+
+export interface ReportedProviderListing {
+  id: string;
+  sellerId: string;
+  sellerName: string;
+  listingId?: string;
+  reporterPhone?: string;
+  reason: string;
+  status: 'open' | 'resolved' | 'dismissed';
+  createdAt: string;
+}
+
+export type LocationRelevanceTier =
+  | 'ward_or_covered_area'
+  | 'same_district'
+  | 'same_region'
+  | 'nationwide';
+
+export interface DirectoryProfessionalResult {
+  seller: SellerProfile;
+  mainCategories: Array<{ id: string; nameEn: string; nameSw: string }>;
+  professions: Array<{ id: string; mainCategoryId: string; nameEn: string; nameSw: string }>;
+  locationTier: LocationRelevanceTier;
+  locationMatchLabel: string;
+  relevanceScore: number;
+  reviewsCount: number;
 }
 
 export type MediaKind = 'image' | 'carousel' | 'reel' | 'video';
@@ -180,14 +314,104 @@ export interface SellerOffer {
 }
 
 export type PaymentMethod = 'mpesa' | 'tigopesa' | 'airtel_money' | 'card';
-export type PaymentStatus = 'pending' | 'paid' | 'failed';
+export type PaymentStatus = 'pending' | 'paid' | 'failed' | 'refunded';
+
+export type OrderFulfillmentStatus =
+  | 'new_order'
+  | 'accepted'
+  | 'preparing'
+  | 'ready_for_pickup'
+  | 'dispatched'
+  | 'delivered'
+  | 'completed'
+  | 'disputed'
+  | 'cancelled';
+
 export type OrderStatus =
   | 'pending_payment'
   | 'paid'
   | 'rider_assigned'
   | 'picked_up'
   | 'delivered'
-  | 'cancelled';
+  | 'cancelled'
+  | OrderFulfillmentStatus;
+
+export type OrderDeliveryMethod = 'boda' | 'bus_upcountry' | 'shop_pickup';
+export type DeliverySchedulePreset = 'asap' | 'later_today' | 'tomorrow' | 'custom_date';
+export type OrderPayoutStatus =
+  | 'awaiting_payment'
+  | 'held_in_escrow'
+  | 'paused_dispute'
+  | 'released'
+  | 'refunded';
+
+export interface BusParcelDetails {
+  transportCompany: string;
+  receiptImageUrl?: string;
+  trackingNumber?: string;
+  expectedArrivalDate?: string; // YYYY-MM-DD
+  collectionPointInfo?: string;
+  dispatchedAt: string;
+}
+
+export type OrderDisputeReason =
+  | 'wrong_product'
+  | 'damaged_product'
+  | 'missing_items'
+  | 'not_as_described'
+  | 'not_received';
+
+export type OrderDisputeStatus =
+  | 'open'
+  | 'seller_responded'
+  | 'additional_evidence_requested'
+  | 'resolved_refund_buyer'
+  | 'resolved_partial_refund'
+  | 'resolved_release_seller';
+
+export interface OrderDispute {
+  id: string;
+  orderId: string;
+  listingTitle: string;
+  orderTotalTzs: number;
+  sellerId: string;
+  sellerName: string;
+  customerId?: string;
+  customerName?: string;
+  customerPhone: string;
+  reason: OrderDisputeReason;
+  buyerExplanation: string;
+  buyerEvidenceUrls: string[];
+  sellerResponse?: string;
+  sellerEvidenceUrls?: string[];
+  sellerRespondedAt?: string;
+  adminEvidenceRequestNote?: string;
+  status: OrderDisputeStatus;
+  resolutionDecision?: 'refund_buyer' | 'partial_refund' | 'release_seller';
+  refundAmountTzs?: number;
+  refundFundingSource?: 'escrow_hold' | 'platform_refund_reserve';
+  resolutionNotes?: string;
+  resolvedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RefundReserveTransaction {
+  id: string;
+  kind: 'top_up' | 'platform_fee_allocation' | 'dispute_refund_payout';
+  amountTzs: number;
+  orderId?: string;
+  disputeId?: string;
+  note: string;
+  createdAt: string;
+}
+
+export interface RefundReserveState {
+  balanceTzs: number;
+  totalFundedTzs: number;
+  totalDisbursedTzs: number;
+  transactions: RefundReserveTransaction[];
+}
 
 export interface RiderProfile {
   id: string;
@@ -200,10 +424,20 @@ export interface RiderProfile {
   verificationStatus: VerificationStatus;
 }
 
+export interface OrderLineItem {
+  listingId: string;
+  title: string;
+  quantity: number;
+  unitPriceTzs: number;
+  lineTotalTzs: number;
+  imageUrl?: string;
+}
+
 export interface Order {
   id: string;
   listingId: string;
   listingTitle: string;
+  items?: OrderLineItem[];
   sellerId: string;
   sellerName: string;
   sellerDistrict: string;
@@ -212,23 +446,42 @@ export interface Order {
   customerPhone: string;
   deliveryAddress: string;
   deliveryDistrict: string;
+  deliveryMethod?: OrderDeliveryMethod;
+  deliverySchedulePreset?: DeliverySchedulePreset;
+  requestedDeliveryDate?: string; // YYYY-MM-DD
+  requestedDeliveryLabel?: string;
   quantity: number;
   itemPriceTzs: number;
   deliveryFeeTzs: number;
   totalTzs: number;
   paymentMethod: PaymentMethod;
   paymentStatus: PaymentStatus;
+  payoutStatus?: OrderPayoutStatus;
   providerRef: string;
   status: OrderStatus;
+  fulfillmentStatus?: OrderFulfillmentStatus;
+  assignedWorker?: ShopWorker;
   rider?: RiderProfile;
   etaMinutes?: number;
+  preDispatchPhotoUrls?: string[]; // Optional pre-dispatch photos
+  readyForPickupAt?: string;
+  riderCollectedAt?: string;
+  riderDeliveredAt?: string;
+  busParcel?: BusParcelDetails;
+  deliveredAt?: string;
+  autoCompleteEligibleAt?: string;
+  sellerReminderSentAt?: string;
+  buyerReminderSentAt?: string;
+  buyerConfirmedAt?: string;
+  autoCompleted?: boolean;
+  disputeId?: string;
   createdAt: string;
   updatedAt: string;
 }
 
 /**
  * Phase 2 Payment / Transaction API Adapter Interface.
- * Kept decoupled so AzamPay, Selcom, or DPO can be plugged in later.
+ * Allows plugging in AzamPay, Selcom, DPO, or Direct Mobile Money (M-Pesa / Tigo Pesa / Airtel Money).
  */
 export interface PaymentInitInput {
   orderId: string;
@@ -316,12 +569,58 @@ export interface CreatorProfile {
   isFeatured: boolean;
   subscriptionTier: 'free' | 'pro';
   ratingAvg: number;
+  reviewsCount?: number;
+  itafuteFollowersCount?: number;
   completedCampaigns: number;
   payoutMethod?: PaymentMethod | 'bank';
   payoutAccount?: string;
   payoutAccountName?: string; // Registered name on Mobile Money or Bank account
   payoutBankName?: string; // e.g. CRDB, NMB, NBC when payoutMethod === 'bank'
   createdAt: string;
+}
+
+export interface CreatorFollow {
+  id: string;
+  creatorId: string;
+  followerKey: string; // customerId, sellerId, phone, or device/session key
+  followerName?: string;
+  createdAt: string;
+}
+
+export interface CreatorReview {
+  id: string;
+  creatorId: string;
+  authorId?: string;
+  authorName: string;
+  authorPhone?: string;
+  rating: number; // 1..5
+  comment: string;
+  createdAt: string;
+}
+
+export type CreatorDirectBookingStatus =
+  | 'pending'
+  | 'confirmed'
+  | 'declined'
+  | 'completed'
+  | 'cancelled';
+
+export interface CreatorDirectBooking {
+  id: string;
+  creatorId: string;
+  creatorName: string;
+  creatorHandle: string;
+  serviceTitle: string;
+  agreedPriceTzs: number;
+  customerId?: string;
+  customerName: string;
+  customerPhone: string;
+  preferredDate: string; // YYYY-MM-DD
+  briefNotes?: string;
+  status: CreatorDirectBookingStatus;
+  creatorNote?: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export type CampaignStatus =
@@ -500,6 +799,11 @@ export type NotificationType =
   | 'offer_received'
   | 'offer_accepted'
   | 'order_update'
+  | 'delivery_reminder'
+  | 'worker_assigned'
+  | 'rider_assigned'
+  | 'buyer_confirm_receipt'
+  | 'dispute_update'
   | 'booking_created'
   | 'booking_updated'
   | 'campaign_invite'
@@ -507,7 +811,7 @@ export type NotificationType =
 
 export interface AppNotification {
   id: string;
-  recipientRole: 'customer' | 'seller' | 'creator';
+  recipientRole: 'customer' | 'seller' | 'creator' | 'rider' | 'worker';
   recipientId: string;
   recipientPhoneNormalized?: string;
   type: NotificationType;
@@ -520,7 +824,7 @@ export interface AppNotification {
 
 export interface PushDeviceRegistration {
   token: string;
-  role: 'customer' | 'seller' | 'creator';
+  role: 'customer' | 'seller' | 'creator' | 'rider' | 'worker';
   userId: string;
   phoneNormalized?: string;
   platform: 'ios' | 'android' | 'web';

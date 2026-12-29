@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Image, Linking, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import {
   getCategoryById,
@@ -123,27 +123,7 @@ export function ServiceProviderCard({
       ? listing.description
       : listing.title;
 
-  function handleWhatsApp() {
-    if (!phone) return;
-    const digits = phone.replace(/[^\d]/g, '');
-    const normalized = digits.startsWith('0') ? `255${digits.slice(1)}` : digits;
-    const topic = inquiryContext?.trim() || listing.title || categoryLabel;
-    const text = sw
-      ? `Habari ${cleanShopName}, nimeona huduma yenu kwenye ITAFUTE (${topic}). Naomba kujua upatikanaji na gharama.`
-      : `Hello ${cleanShopName}, I found your service on ITAFUTE (${topic}). Could you share your availability and rates?`;
-    Linking.openURL(`https://wa.me/${normalized}?text=${encodeURIComponent(text)}`).catch(() => {});
-  }
-
-  function handleCall() {
-    if (!phone) return;
-    Linking.openURL(`tel:${phone}`).catch(() => {});
-  }
-
   function handlePrimaryAction() {
-    if (listing.sourceUrl) {
-      Linking.openURL(listing.sourceUrl).catch(() => onPress());
-      return;
-    }
     onPress();
   }
 
@@ -242,11 +222,9 @@ export function ServiceProviderCard({
             </View>
           ) : null}
           {phone ? (
-            <View style={[styles.metaChip, { backgroundColor: '#F0FDF4' }]}>
-              <Ionicons name="call-outline" size={11} color="#15803D" />
-              <Text style={[styles.metaChipText, { color: '#15803D' }]}>
-                {sw ? 'Mawasiliano ya Moja kwa Moja' : 'Direct Phone'}
-              </Text>
+            <View style={styles.metaChip}>
+              <Ionicons name="call-outline" size={11} color="#475569" />
+              <Text style={styles.metaChipText}>{phone}</Text>
             </View>
           ) : null}
         </View>
@@ -270,39 +248,15 @@ export function ServiceProviderCard({
         </View>
 
         <View style={styles.actionsRow}>
-          {phone ? (
-            <>
-              <TouchableOpacity
-                style={styles.iconCircleBtn}
-                onPress={handleCall}
-                activeOpacity={0.8}
-                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-              >
-                <Ionicons name="call-outline" size={15} color="#0F172A" />
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.whatsappPillBtn}
-                onPress={handleWhatsApp}
-                activeOpacity={0.82}
-              >
-                <Ionicons name="logo-whatsapp" size={14} color="#047857" />
-                <Text style={styles.whatsappPillText}>WhatsApp</Text>
-              </TouchableOpacity>
-            </>
-          ) : null}
-
           <TouchableOpacity
             style={styles.primaryPillBtn}
             onPress={handlePrimaryAction}
             activeOpacity={0.85}
           >
-            <Text style={styles.primaryPillText}>{sourceMeta.cta}</Text>
-            <Ionicons
-              name={listing.sourceUrl ? 'arrow-up-outline' : 'chevron-forward'}
-              size={13}
-              color="#FFFFFF"
-              style={listing.sourceUrl ? { transform: [{ rotate: '45deg' }] } : undefined}
-            />
+            <Text style={styles.primaryPillText}>
+              {sw ? 'Weka Miadi' : 'Book Now'}
+            </Text>
+            <Ionicons name="chevron-forward" size={13} color="#FFFFFF" />
           </TouchableOpacity>
         </View>
       </View>

@@ -14,9 +14,12 @@ import { Ionicons } from '@expo/vector-icons';
 import {
   DAR_ES_SALAAM_DISTRICTS,
   I18N_STRINGS,
+  TANZANIA_REGIONS,
   type CustomerProfile,
+  type DeliverySchedulePreset,
   type LanguageCode,
   type Order,
+  type OrderDeliveryMethod,
   type PaymentMethod,
 } from '@itafute/shared';
 import { itafuteApi, type ListingWithSeller } from '../api/client';
@@ -39,9 +42,39 @@ const PAYMENT_METHODS: { id: PaymentMethod; label: string; sub: string }[] = [
   { id: 'card', label: 'Card', sub: 'Visa / Mastercard' },
 ];
 
+const DELIVERY_METHODS: { id: OrderDeliveryMethod; labelEn: string; labelSw: string; subEn: string; subSw: string }[] = [
+  { id: 'boda', labelEn: 'Boda Boda', labelSw: 'Boda Boda', subEn: 'Same-city rider', subSw: 'Ndani ya mji' },
+  { id: 'bus_upcountry', labelEn: 'Upcountry Bus', labelSw: 'Basi (Mikoani)', subEn: 'Parcel + ticket receipt', subSw: 'Kifurushi na risiti' },
+  { id: 'shop_pickup', labelEn: 'Shop Pickup', labelSw: 'Chukua Dukani', subEn: 'Free pickup', subSw: 'Bila gharama ya usafiri' },
+];
+
+const SCHEDULE_PRESETS: { id: DeliverySchedulePreset; labelEn: string; labelSw: string }[] = [
+  { id: 'asap', labelEn: 'As soon as possible', labelSw: 'Haraka iwezekanavyo' },
+  { id: 'later_today', labelEn: 'Later today', labelSw: 'Baadaye leo' },
+  { id: 'tomorrow', labelEn: 'Tomorrow', labelSw: 'Kesho' },
+  { id: 'custom_date', labelEn: 'Select another date', labelSw: 'Chagua tarehe nyingine' },
+];
+
+function buildUpcomingDates(): { iso: string; label: string }[] {
+  const out: { iso: string; label: string }[] = [];
+  const now = new Date();
+  for (let i = 2; i <= 8; i += 1) {
+    const d = new Date(now.getTime() + i * 24 * 60 * 60 * 1000);
+    const iso = d.toISOString().slice(0, 10);
+    const label = d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+    out.push({ iso, label });
+  }
+  return out;
+}
+
 export function CheckoutModal({ visible, offer, customer, lang, onClose, onOrderComplete }: CheckoutModalProps) {
   const t = I18N_STRINGS[lang];
+  const sw = lang === 'sw';
   const [quantity, setQuantity] = useState(1);
+  const [deliveryMethod, setDeliveryMethod] = useState<OrderDeliveryMethod>('boda');
+  const [schedulePreset, setSchedulePreset] = useState<DeliverySchedulePreset>('asap');
+  const [customDates] = useState(() => buildUpcomingDates());
+  const [customDateIso, setCustomDateIso] = useState<string>(() => buildUpcomingDates()[0]?.iso ?? '');
   const [district, setDistrict] = useState<string>('Kinondoni');
   const [address, setAddress] = useState('');
   const [phone, setPhone] = useState('');
@@ -53,6 +86,8 @@ export function CheckoutModal({ visible, offer, customer, lang, onClose, onOrder
   useEffect(() => {
     if (visible && offer) {
       setQuantity(1);
+      setDeliveryMethod('boda');
+      setSchedulePreset('asap');
       setDistrict(customer?.district || offer.seller.district || 'Kinondoni');
       if (customer?.phone) setPhone(customer.phone);
       if (customer?.defaultAddress) setAddress(customer.defaultAddress);
@@ -65,8 +100,9 @@ export function CheckoutModal({ visible, offer, customer, lang, onClose, onOrder
 
   const maxQty = Math.max(1, offer.listing.stockQty);
   const itemSubtotal = offer.listing.basePriceTzs * quantity;
-  const deliveryFee = offer.listing.deliveryFeeTzs ?? 0;
+  const deliveryFee = deliveryMethod === 'shop_pickup' ? 0 : (offer.listing.deliveryFeeTzs ?? 0);
   const landedTotal = getTotalPriceTzs(itemSubtotal, deliveryFee);
+  const locationChoices = deliveryMethod === 'bus_upcountry' ? TANZANIA_REGIONS : DAR_ES_SALAAM_DISTRICTS;
 
   async function handleCreateOrder() {
     if (!offer) return;
@@ -79,8 +115,11 @@ export function CheckoutModal({ visible, offer, customer, lang, onClose, onOrder
         customerId: customer?.id,
         customerName: customer?.fullName,
         customerPhone: phone.trim(),
-        deliveryAddress: address.trim() || `${district}, Dar es Salaam`,
+        deliveryAddress: address.trim() || `${district}, Tanzania`,
         deliveryDistrict: district,
+        deliveryMethod,
+        deliverySchedulePreset: schedulePreset,
+        requestedDeliveryDate: schedulePreset === 'custom_date' ? customDateIso : undefined,
         paymentMethod: method,
       });
       setPendingOrder(order);
@@ -143,6 +182,16 @@ export function CheckoutModal({ visible, offer, customer, lang, onClose, onOrder
                   <Text style={styles.ledgerTotalKey}>{t.totalWithDelivery}</Text>
                   <Text style={styles.ledgerTotalVal}>{formatTzs(pendingOrder.totalTzs)}</Text>
                 </View>
+              </View>
+
+              {/* Buyer Protection Assurance */}
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 4 }}>
+                <Ionicons name="shield-checkmark-outline" size={16} color={TOKENS.color.positive} />
+                <Text style={{ flex: 1, fontSize: 12, color: TOKENS.color.textSecondary, lineHeight: 17 }}>
+                  {sw
+                    ? 'Malipo yako yanalindwa na ITAFUTE hadi utakapothibitisha kupokea bidhaa yako.'
+                    : 'Protected by ITAFUTE Buyer Protection — funds are safeguarded until you confirm receipt.'}
+                </Text>
               </View>
 
               {errorMsg ? <Text style={styles.errorText}>{errorMsg}</Text> : null}
@@ -210,9 +259,82 @@ export function CheckoutModal({ visible, offer, customer, lang, onClose, onOrder
                 </View>
               </View>
 
-              {/* Delivery Details */}
+              {/* Delivery Method, When to Deliver & Destination */}
               <View style={styles.card}>
                 <Text style={styles.cardTitle}>{t.deliveryDetails}</Text>
+
+                {/* Delivery Method */}
+                <View style={styles.fieldGroup}>
+                  <Text style={styles.fieldLabel}>
+                    {sw ? 'Njia ya Usafirishaji' : 'Delivery method'}
+                  </Text>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+                    {DELIVERY_METHODS.map((dm) => {
+                      const active = deliveryMethod === dm.id;
+                      return (
+                        <TouchableOpacity
+                          key={dm.id}
+                          style={[styles.chip, active && styles.chipActive]}
+                          onPress={() => {
+                            setDeliveryMethod(dm.id);
+                            if (dm.id === 'bus_upcountry' && !TANZANIA_REGIONS.includes(district as never)) {
+                              setDistrict('Arusha');
+                            }
+                          }}
+                          activeOpacity={0.75}
+                        >
+                          <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                            {sw ? dm.labelSw : dm.labelEn}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
+                </View>
+
+                {/* Delivery Scheduling (ASAP / Later Today / Tomorrow / Custom Date) */}
+                <View style={styles.fieldGroup}>
+                  <Text style={styles.fieldLabel}>
+                    {sw ? 'Unataka ifike lini?' : 'When do you want delivery?'}
+                  </Text>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+                    {SCHEDULE_PRESETS.map((sp) => {
+                      const active = schedulePreset === sp.id;
+                      return (
+                        <TouchableOpacity
+                          key={sp.id}
+                          style={[styles.chip, active && styles.chipActive]}
+                          onPress={() => setSchedulePreset(sp.id)}
+                          activeOpacity={0.75}
+                        >
+                          <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                            {sw ? sp.labelSw : sp.labelEn}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
+
+                  {schedulePreset === 'custom_date' ? (
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+                      {customDates.map((cd) => {
+                        const active = customDateIso === cd.iso;
+                        return (
+                          <TouchableOpacity
+                            key={cd.iso}
+                            style={[styles.chip, active && styles.chipActive]}
+                            onPress={() => setCustomDateIso(cd.iso)}
+                            activeOpacity={0.75}
+                          >
+                            <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                              {cd.label}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </ScrollView>
+                  ) : null}
+                </View>
 
                 <TextInput
                   style={styles.input}
@@ -227,14 +349,22 @@ export function CheckoutModal({ visible, offer, customer, lang, onClose, onOrder
                   style={styles.input}
                   value={address}
                   onChangeText={setAddress}
-                  placeholder={t.addressPlaceholder}
+                  placeholder={
+                    deliveryMethod === 'bus_upcountry'
+                      ? sw ? 'Kituo cha Basi / Maelezo ya Kupokelea' : 'Bus terminal / parcel stand & contact name'
+                      : t.addressPlaceholder
+                  }
                   placeholderTextColor={TOKENS.color.textMuted}
                 />
 
                 <View style={styles.fieldGroup}>
-                  <Text style={styles.fieldLabel}>{t.districtLabel}</Text>
+                  <Text style={styles.fieldLabel}>
+                    {deliveryMethod === 'bus_upcountry'
+                      ? sw ? 'Mkoa wa Kupokelea' : 'Destination Region'
+                      : t.districtLabel}
+                  </Text>
                   <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-                    {DAR_ES_SALAAM_DISTRICTS.map((d) => {
+                    {locationChoices.map((d) => {
                       const active = district === d;
                       return (
                         <TouchableOpacity
@@ -277,6 +407,16 @@ export function CheckoutModal({ visible, offer, customer, lang, onClose, onOrder
                     );
                   })}
                 </View>
+              </View>
+
+              {/* Buyer Protection Assurance */}
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 4 }}>
+                <Ionicons name="shield-checkmark-outline" size={16} color={TOKENS.color.positive} />
+                <Text style={{ flex: 1, fontSize: 12, color: TOKENS.color.textSecondary, lineHeight: 17 }}>
+                  {sw
+                    ? 'Malipo yako yanalindwa na ITAFUTE hadi utakapothibitisha kupokea bidhaa yako.'
+                    : 'Protected by ITAFUTE Buyer Protection — funds are safeguarded until you confirm receipt.'}
+                </Text>
               </View>
 
               {errorMsg ? <Text style={styles.errorText}>{errorMsg}</Text> : null}

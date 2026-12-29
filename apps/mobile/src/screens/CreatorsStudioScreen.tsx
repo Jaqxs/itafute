@@ -733,51 +733,36 @@ export function CreatorsStudioScreen({
                           </View>
                         </View>
 
-                        {/* Clickable Social Links Row (#8) */}
+                        {/* Read-only Social Media Details (keeps users inside ITAFUTE) */}
                         <View style={styles.compactFilterWrap}>
                           {creator.instagramUrl ? (
-                            <TouchableOpacity
-                              style={styles.socialChip}
-                              onPress={() => openExternalVideo(creator.instagramUrl)}
-                            >
-                              <Ionicons name="logo-instagram" size={12} color={ACCENT} />
+                            <View style={styles.socialChip}>
+                              <Ionicons name="logo-instagram" size={12} color={INK} />
                               <Text style={styles.socialChipText}>IG</Text>
-                            </TouchableOpacity>
+                            </View>
                           ) : null}
                           {creator.tiktokUrl ? (
-                            <TouchableOpacity
-                              style={styles.socialChip}
-                              onPress={() => openExternalVideo(creator.tiktokUrl)}
-                            >
+                            <View style={styles.socialChip}>
                               <Ionicons name="musical-notes-outline" size={12} color={INK} />
                               <Text style={styles.socialChipText}>TikTok</Text>
-                            </TouchableOpacity>
+                            </View>
                           ) : null}
                           {creator.youtubeUrl ? (
-                            <TouchableOpacity
-                              style={styles.socialChip}
-                              onPress={() => openExternalVideo(creator.youtubeUrl)}
-                            >
-                              <Ionicons name="logo-youtube" size={12} color="#DC2626" />
+                            <View style={styles.socialChip}>
+                              <Ionicons name="logo-youtube" size={12} color={INK} />
                               <Text style={styles.socialChipText}>YT</Text>
-                            </TouchableOpacity>
+                            </View>
                           ) : null}
                           {creator.twitterUrl ? (
-                            <TouchableOpacity
-                              style={styles.socialChip}
-                              onPress={() => openExternalVideo(creator.twitterUrl)}
-                            >
+                            <View style={styles.socialChip}>
                               <Text style={styles.socialChipText}>X</Text>
-                            </TouchableOpacity>
+                            </View>
                           ) : null}
                           {creator.facebookUrl ? (
-                            <TouchableOpacity
-                              style={styles.socialChip}
-                              onPress={() => openExternalVideo(creator.facebookUrl)}
-                            >
-                              <Ionicons name="logo-facebook" size={12} color="#1D4ED8" />
+                            <View style={styles.socialChip}>
+                              <Ionicons name="logo-facebook" size={12} color={INK} />
                               <Text style={styles.socialChipText}>FB</Text>
-                            </TouchableOpacity>
+                            </View>
                           ) : null}
                         </View>
 

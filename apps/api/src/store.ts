@@ -5,20 +5,37 @@ import type {
   AppNotification,
   CampaignCreatorInvite,
   CreatorCampaign,
+  CreatorDirectBooking,
+  CreatorFollow,
   CreatorPlatformConfig,
   CreatorProfile,
+  CreatorReview,
   CustomerProfile,
   InstagramConnection,
   InstagramMediaItem,
+  NewProfessionRequest,
   Order,
+  OrderDispute,
+  ProblemToProfessionRule,
   ProductListing,
   ProductRequest,
+  ProviderReview,
   PushDeviceRegistration,
+  RefundReserveState,
+  ReportedProviderListing,
   RiderProfile,
   SellerOffer,
   SellerProfile,
   ServiceBooking,
+  ServiceMainCategory,
+  ServiceProfession,
+  ShopFollow,
 } from '../../../packages/shared/src/types.ts';
+import {
+  INITIAL_PROBLEM_TO_PROFESSION_RULES,
+  INITIAL_SERVICE_MAIN_CATEGORIES,
+  INITIAL_SERVICE_PROFESSIONS,
+} from './serviceDirectorySeed.ts';
 
 export interface AuditLogEntry {
   id: string;
@@ -71,12 +88,24 @@ interface PersistedState {
   creatorAccounts: CreatorAccount[];
   creatorCampaigns: CreatorCampaign[];
   campaignInvites: CampaignCreatorInvite[];
+  creatorFollows: CreatorFollow[];
+  creatorReviews: CreatorReview[];
+  creatorBookings: CreatorDirectBooking[];
   creatorConfig: CreatorPlatformConfig;
   customers: CustomerProfile[];
   customerAccounts: CustomerAccount[];
   serviceBookings: ServiceBooking[];
   notifications: AppNotification[];
   pushDevices: PushDeviceRegistration[];
+  orderDisputes: OrderDispute[];
+  refundReserve: RefundReserveState;
+  serviceMainCategories: ServiceMainCategory[];
+  serviceProfessions: ServiceProfession[];
+  problemRules: ProblemToProfessionRule[];
+  professionRequests: NewProfessionRequest[];
+  providerReviews: ProviderReview[];
+  reportedProviders: ReportedProviderListing[];
+  shopFollows: ShopFollow[];
 }
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
@@ -99,11 +128,44 @@ export const creators: CreatorProfile[] = [];
 export const creatorAccounts: CreatorAccount[] = [];
 export const creatorCampaigns: CreatorCampaign[] = [];
 export const campaignInvites: CampaignCreatorInvite[] = [];
+export const creatorFollows: CreatorFollow[] = [];
+export const creatorReviews: CreatorReview[] = [];
+export const creatorBookings: CreatorDirectBooking[] = [];
 export const customers: CustomerProfile[] = [];
 export const customerAccounts: CustomerAccount[] = [];
 export const serviceBookings: ServiceBooking[] = [];
 export const notifications: AppNotification[] = [];
 export const pushDevices: PushDeviceRegistration[] = [];
+export const orderDisputes: OrderDispute[] = [];
+export const serviceMainCategories: ServiceMainCategory[] = INITIAL_SERVICE_MAIN_CATEGORIES.map((c) => ({ ...c }));
+export const serviceProfessions: ServiceProfession[] = INITIAL_SERVICE_PROFESSIONS.map((p) => ({
+  ...p,
+  aliases: [...p.aliases],
+  keywords: [...p.keywords],
+  problemPhrases: [...p.problemPhrases],
+}));
+export const problemRules: ProblemToProfessionRule[] = INITIAL_PROBLEM_TO_PROFESSION_RULES.map((r) => ({
+  ...r,
+  professionIds: [...r.professionIds],
+}));
+export const professionRequests: NewProfessionRequest[] = [];
+export const providerReviews: ProviderReview[] = [];
+export const reportedProviders: ReportedProviderListing[] = [];
+export const shopFollows: ShopFollow[] = [];
+export const refundReserve: RefundReserveState = {
+  balanceTzs: 2_000_000,
+  totalFundedTzs: 2_000_000,
+  totalDisbursedTzs: 0,
+  transactions: [
+    {
+      id: 'rsv-init',
+      kind: 'top_up',
+      amountTzs: 2_000_000,
+      note: 'Initial separately funded ITAFUTE Buyer Protection Reserve (segregated from seller payouts & customer funds)',
+      createdAt: new Date().toISOString(),
+    },
+  ],
+};
 export const creatorConfig: CreatorPlatformConfig = {
   defaultCommissionPct: 10,
   featuredCreatorWeeklyTzs: 75000,
@@ -175,11 +237,50 @@ function hydrateState(parsed: Partial<PersistedState>): void {
   creatorAccounts.splice(0, creatorAccounts.length, ...(parsed.creatorAccounts ?? []));
   creatorCampaigns.splice(0, creatorCampaigns.length, ...(parsed.creatorCampaigns ?? []));
   campaignInvites.splice(0, campaignInvites.length, ...(parsed.campaignInvites ?? []));
+  creatorFollows.splice(0, creatorFollows.length, ...(parsed.creatorFollows ?? []));
+  creatorReviews.splice(0, creatorReviews.length, ...(parsed.creatorReviews ?? []));
+  creatorBookings.splice(0, creatorBookings.length, ...(parsed.creatorBookings ?? []));
   customers.splice(0, customers.length, ...(parsed.customers ?? []));
   customerAccounts.splice(0, customerAccounts.length, ...(parsed.customerAccounts ?? []));
   serviceBookings.splice(0, serviceBookings.length, ...(parsed.serviceBookings ?? []));
   notifications.splice(0, notifications.length, ...(parsed.notifications ?? []));
   pushDevices.splice(0, pushDevices.length, ...(parsed.pushDevices ?? []));
+  orderDisputes.splice(0, orderDisputes.length, ...(parsed.orderDisputes ?? []));
+  if (parsed.serviceMainCategories && parsed.serviceMainCategories.length > 0) {
+    const byId = new Map<string, ServiceMainCategory>();
+    for (const seedCat of INITIAL_SERVICE_MAIN_CATEGORIES) byId.set(seedCat.id, { ...seedCat });
+    for (const savedCat of parsed.serviceMainCategories) byId.set(savedCat.id, savedCat);
+    serviceMainCategories.splice(0, serviceMainCategories.length, ...Array.from(byId.values()).sort((a, b) => a.sortOrder - b.sortOrder));
+  }
+  if (parsed.serviceProfessions && parsed.serviceProfessions.length > 0) {
+    const byId = new Map<string, ServiceProfession>();
+    for (const seedProf of INITIAL_SERVICE_PROFESSIONS) {
+      byId.set(seedProf.id, {
+        ...seedProf,
+        aliases: [...seedProf.aliases],
+        keywords: [...seedProf.keywords],
+        problemPhrases: [...seedProf.problemPhrases],
+      });
+    }
+    for (const savedProf of parsed.serviceProfessions) byId.set(savedProf.id, savedProf);
+    serviceProfessions.splice(0, serviceProfessions.length, ...Array.from(byId.values()));
+  }
+  if (parsed.problemRules && parsed.problemRules.length > 0) {
+    const byId = new Map<string, ProblemToProfessionRule>();
+    for (const seedRule of INITIAL_PROBLEM_TO_PROFESSION_RULES) byId.set(seedRule.id, { ...seedRule });
+    for (const savedRule of parsed.problemRules) byId.set(savedRule.id, savedRule);
+    problemRules.splice(0, problemRules.length, ...Array.from(byId.values()));
+  }
+  professionRequests.splice(0, professionRequests.length, ...(parsed.professionRequests ?? []));
+  providerReviews.splice(0, providerReviews.length, ...(parsed.providerReviews ?? []));
+  reportedProviders.splice(0, reportedProviders.length, ...(parsed.reportedProviders ?? []));
+  shopFollows.splice(0, shopFollows.length, ...(parsed.shopFollows ?? []));
+  if (parsed.refundReserve) {
+    refundReserve.balanceTzs = parsed.refundReserve.balanceTzs ?? 0;
+    refundReserve.totalFundedTzs = parsed.refundReserve.totalFundedTzs ?? 0;
+    refundReserve.totalDisbursedTzs = parsed.refundReserve.totalDisbursedTzs ?? 0;
+    refundReserve.transactions = parsed.refundReserve.transactions ?? [];
+  }
   if (parsed.creatorConfig) {
     Object.assign(creatorConfig, parsed.creatorConfig);
   }
@@ -201,12 +302,24 @@ function snapshotState(): PersistedState {
     creatorAccounts,
     creatorCampaigns,
     campaignInvites,
+    creatorFollows,
+    creatorReviews,
+    creatorBookings,
     creatorConfig,
     customers,
     customerAccounts,
     serviceBookings,
     notifications,
     pushDevices,
+    orderDisputes,
+    refundReserve,
+    serviceMainCategories,
+    serviceProfessions,
+    problemRules,
+    professionRequests,
+    providerReviews,
+    reportedProviders,
+    shopFollows,
   };
 }
 
@@ -330,11 +443,59 @@ export function resetStore(): void {
   creatorAccounts.length = 0;
   creatorCampaigns.length = 0;
   campaignInvites.length = 0;
+  creatorFollows.length = 0;
+  creatorReviews.length = 0;
+  creatorBookings.length = 0;
   creatorConfig.defaultCommissionPct = 10;
   creatorConfig.featuredCreatorWeeklyTzs = 75000;
   creatorConfig.creatorProMonthlyTzs = 45000;
   creatorConfig.businessProMonthlyTzs = 120000;
   creatorConfig.sponsoredCampaignTzs = 150000;
+  customers.length = 0;
+  customerAccounts.length = 0;
+  serviceBookings.length = 0;
+  notifications.length = 0;
+  pushDevices.length = 0;
+  orderDisputes.length = 0;
+  serviceMainCategories.splice(
+    0,
+    serviceMainCategories.length,
+    ...INITIAL_SERVICE_MAIN_CATEGORIES.map((c) => ({ ...c })),
+  );
+  serviceProfessions.splice(
+    0,
+    serviceProfessions.length,
+    ...INITIAL_SERVICE_PROFESSIONS.map((p) => ({
+      ...p,
+      aliases: [...p.aliases],
+      keywords: [...p.keywords],
+      problemPhrases: [...p.problemPhrases],
+    })),
+  );
+  problemRules.splice(
+    0,
+    problemRules.length,
+    ...INITIAL_PROBLEM_TO_PROFESSION_RULES.map((r) => ({
+      ...r,
+      professionIds: [...r.professionIds],
+    })),
+  );
+  professionRequests.length = 0;
+  providerReviews.length = 0;
+  reportedProviders.length = 0;
+  shopFollows.length = 0;
+  refundReserve.balanceTzs = 2_000_000;
+  refundReserve.totalFundedTzs = 2_000_000;
+  refundReserve.totalDisbursedTzs = 0;
+  refundReserve.transactions = [
+    {
+      id: 'rsv-init',
+      kind: 'top_up',
+      amountTzs: 2_000_000,
+      note: 'Initial separately funded ITAFUTE Buyer Protection Reserve (segregated from seller payouts & customer funds)',
+      createdAt: new Date().toISOString(),
+    },
+  ];
 }
 
 loadStore();

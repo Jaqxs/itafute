@@ -20,6 +20,7 @@ import { Ionicons } from '@expo/vector-icons';
 import type {
   CampaignCreatorInvite,
   CreatorCampaign,
+  CreatorDirectBooking,
   CreatorPlatformConfig,
   CreatorProfile,
   LanguageCode,
@@ -145,10 +146,15 @@ export function CreatorWorkspaceScreen({
     invite: CampaignCreatorInvite;
   } | null>(null);
   const [negotiateFee, setNegotiateFee] = useState('');
+  const [directBookings, setDirectBookings] = useState<CreatorDirectBooking[]>([]);
 
   const loadDashboard = useCallback(async () => {
     try {
-      const res = await creatorApi.getCreatorDashboard(authenticatedCreator.id);
+      const [res, bkgRes] = await Promise.all([
+        creatorApi.getCreatorDashboard(authenticatedCreator.id),
+        creatorApi.listCreatorBookings({ creatorId: authenticatedCreator.id }).catch(() => ({ bookings: [] })),
+      ]);
+      setDirectBookings(bkgRes.bookings);
       setCreator(res.creator);
       setConfig(res.config);
       setAssignments(res.assignments);
@@ -747,6 +753,69 @@ export function CreatorWorkspaceScreen({
         {/* ============================================================= */}
         {activeTab === 'jobs' ? (
           <View style={styles.gap}>
+            {directBookings.length > 0 ? (
+              <View style={styles.gap}>
+                <Text style={styles.sectionTitle}>
+                  {sw ? `Miadi ya Moja kwa Moja (${directBookings.length})` : `Direct Bookings (${directBookings.length})`}
+                </Text>
+                {directBookings.map((bkg) => (
+                  <View key={bkg.id} style={styles.card}>
+                    <View style={styles.rowBetween}>
+                      <Text style={styles.cardTitle}>{bkg.serviceTitle}</Text>
+                      <View style={styles.feeBadge}>
+                        <Text style={styles.feeBadgeText}>{bkg.status}</Text>
+                      </View>
+                    </View>
+                    <Text style={styles.mutedText}>
+                      {bkg.customerName} · {bkg.customerPhone} · {bkg.preferredDate}
+                    </Text>
+                    <Text style={styles.mutedText}>
+                      {sw ? 'Gharama' : 'Rate'}: {formatTzs(bkg.agreedPriceTzs)}
+                    </Text>
+                    {bkg.briefNotes ? <Text style={styles.mutedText}>{bkg.briefNotes}</Text> : null}
+                    {bkg.status === 'pending' ? (
+                      <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
+                        <TouchableOpacity
+                          style={[styles.primaryBtn, { flex: 1 }]}
+                          onPress={() => {
+                            void creatorApi
+                              .updateCreatorBooking(bkg.id, { status: 'confirmed' })
+                              .then(() => loadDashboard())
+                              .catch((err) => Alert.alert('Error', err instanceof Error ? err.message : 'Failed'));
+                          }}
+                        >
+                          <Text style={styles.primaryBtnText}>{sw ? 'Thibitisha' : 'Confirm'}</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[styles.outlineBtnSm, { flex: 1 }]}
+                          onPress={() => {
+                            void creatorApi
+                              .updateCreatorBooking(bkg.id, { status: 'declined' })
+                              .then(() => loadDashboard())
+                              .catch((err) => Alert.alert('Error', err instanceof Error ? err.message : 'Failed'));
+                          }}
+                        >
+                          <Text style={styles.outlineBtnSmText}>{sw ? 'Kataa' : 'Decline'}</Text>
+                        </TouchableOpacity>
+                      </View>
+                    ) : bkg.status === 'confirmed' ? (
+                      <TouchableOpacity
+                        style={[styles.primaryBtn, { marginTop: 6 }]}
+                        onPress={() => {
+                          void creatorApi
+                            .updateCreatorBooking(bkg.id, { status: 'completed' })
+                            .then(() => loadDashboard())
+                            .catch((err) => Alert.alert('Error', err instanceof Error ? err.message : 'Failed'));
+                        }}
+                      >
+                        <Text style={styles.primaryBtnText}>{sw ? 'Kamilisha' : 'Mark Completed'}</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+                ))}
+              </View>
+            ) : null}
+
             <Text style={styles.sectionTitle}>
               {sw ? `Kazi Zangu (${activeJobs.length})` : `My Active Jobs (${activeJobs.length})`}
             </Text>
@@ -1540,7 +1609,7 @@ const styles = StyleSheet.create({
   },
   coverPreviewBox: {
     width: '100%',
-    height: 146,
+    height: 220,
     backgroundColor: '#1E1B4B',
     position: 'relative',
   },
